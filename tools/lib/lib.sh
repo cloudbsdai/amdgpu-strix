@@ -62,17 +62,34 @@ size_of() { wc -c < "$1" | tr -d ' '; }
 
 # ---- providers -------------------------------------------------------
 # Each kind (pci kernel id fetch kmod kld panel) has implementations in
-# providers/<kind>.<name>.sh. STRIX_PROVIDER_<KIND> picks one; the search path
-# STRIX_PROVIDER_PATH (colon list) is tried before the installed directory.
+# providers/<kind>.<name>.sh. The installed tool always uses the real ones. A test
+# provider (a fixture or mock, kept under tests/) can be chosen only by the test
+# harness: STRIX_TEST_HARNESS=1, and either a scratch STRIX_ROOT or a real (not root) user
+# who cannot change the system anyway. Outside the harness, STRIX_PROVIDER_<KIND> and
+# STRIX_PROVIDER_PATH are refused, so root on the real system never runs a test provider.
+test_harness() { [ "${STRIX_TEST_HARNESS:-}" = 1 ] && { [ -n "$R" ] || [ "$(id -u)" != 0 ]; }; }
 load_provider() { # load_provider KIND DEFAULT
-	_k=$1
-	eval "_n=\${STRIX_PROVIDER_$(printf '%s' "$_k" | tr a-z A-Z):-$2}"
-	printf '%s\n' "$_n" | grep -Eq '^[a-z0-9]+$' || die 2 "provider name '$_n' for $_k is not [a-z0-9]+" "unset STRIX_PROVIDER_$_k"
+	_k=$1; _K=$(printf '%s' "$_k" | tr a-z A-Z)
+	eval "_e=\${STRIX_PROVIDER_$_K:-}"
+	if { [ -n "$_e" ] || [ -n "${STRIX_PROVIDER_PATH:-}" ]; } && ! test_harness; then
+		_what=
+		for _x in PATH PCI KERNEL ID FETCH KMOD KLD PANEL; do
+			eval "_v=\${STRIX_PROVIDER_$_x:-}"
+			[ -z "$_v" ] || _what="$_what${_what:+ }STRIX_PROVIDER_$_x"
+		done
+		die 2 "$_what select(s) a test provider; test providers are refused outside the test harness" "unset $_what; the installed tool uses the real providers"
+	fi
+	_n=${_e:-$2}
+	printf '%s\n' "$_n" | grep -Eq '^[a-z0-9]+$' || die 2 "provider name '$_n' for $_k is not [a-z0-9]+" "unset STRIX_PROVIDER_$_K"
 	_f=
-	for _d in $(printf '%s' "${STRIX_PROVIDER_PATH:-}" | tr ':' ' ') "$LIBEXEC/providers"; do
+	_dirs=
+	test_harness && _dirs=${STRIX_PROVIDER_PATH:-}
+	_ifs=$IFS; IFS=:   # a colon list; directory names may hold spaces
+	for _d in $_dirs "$LIBEXEC/providers"; do
 		[ -n "$_d" ] && [ -f "$_d/$_k.$_n.sh" ] && { _f=$_d/$_k.$_n.sh; break; }
 	done
-	[ -n "$_f" ] || die 2 "no $_k provider named '$_n'" "set STRIX_PROVIDER_$(printf '%s' "$_k" | tr a-z A-Z) to one of: $(ls "$LIBEXEC/providers" | sed -n "s/^$_k\\.\\(.*\\)\\.sh\$/\\1/p" | tr '\n' ' ')"
+	IFS=$_ifs
+	[ -n "$_f" ] || die 2 "no $_k provider named '$_n'" "unset STRIX_PROVIDER_$_K"
 	. "$_f"
 }
 
@@ -171,7 +188,8 @@ need_root() {
 LOCKED=0
 # The lock is the directory $STATE/lock holding a record "pid" (line 1: the pid, line 2: the
 # process start time, so a reused pid is not mistaken for the owner).
-proc_start() { ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//'; }
+# ps prints lstart in the caller's TZ and locale; pin both so the record compares equal in any environment.
+proc_start() { LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//'; }
 lock_live() { # lock_live PID START: is that process, started at that time, still running
 	printf '%s\n' "$1" | grep -Eq '^[0-9]+$' || return 1
 	kill -0 "$1" 2>/dev/null || return 1
@@ -180,12 +198,13 @@ lock_live() { # lock_live PID START: is that process, started at that time, stil
 lock_record() { # write this process as the owner, complete or not at all
 	{ echo $$; proc_start $$; } > "$1/pid.$$" && mv -f "$1/pid.$$" "$1/pid"
 }
-# Take over a lock judged stale. Only one taker at a time (the mutex is a mkdir), and the
-# lock is removed only if it still holds the very record that was judged stale, so a lock a
-# live run took in between is never removed.
+# Take over a lock judged stale. Only one taker at a time (the mutex is a mkdir whose record
+# holds the taker's pid and start time), and the lock is removed only if it still holds the
+# very record that was judged stale, so a lock a live run took in between is never removed.
 lock_takeover() { # lock_takeover PID START
+	_me=$(proc_start $$)   # before the mutex exists, so the record is written at once after the mkdir
 	mkdir "$STATE/lock.take" 2>/dev/null || return 1
-	echo $$ > "$STATE/lock.take/pid"
+	printf '%s\n%s\n' $$ "$_me" > "$STATE/lock.take/pid" 2>/dev/null
 	_done=1
 	if [ "$(sed -n 1p "$STATE/lock/pid" 2>/dev/null)" = "$1" ] && [ "$(sed -n 2p "$STATE/lock/pid" 2>/dev/null)" = "$2" ] && ! lock_live "$1" "$2"; then
 		rm -rf "${STATE:?}/lock"; _done=0
@@ -193,13 +212,37 @@ lock_takeover() { # lock_takeover PID START
 	rm -rf "${STATE:?}/lock.take"
 	return $_done
 }
+# A taker that crashed leaves its mutex behind. It is dead when its recorded pid is gone or now
+# belongs to another process (start time differs); a record not yet written gets a short grace.
+# Removal is one rename, so only one run wins it.
+lock_take_gone() { # lock_take_gone: is the takeover mutex's owner gone; if so remove it
+	_tp=$(sed -n 1p "$STATE/lock.take/pid" 2>/dev/null); _ts=$(sed -n 2p "$STATE/lock.take/pid" 2>/dev/null)
+	if [ -z "$_tp" ]; then
+		_tempty=$((_tempty + 1)); [ $_tempty -gt 5 ] || return 1
+	elif lock_live "$_tp" "$_ts"; then
+		return 1
+	fi
+	_tempty=0
+	mv "$STATE/lock.take" "$STATE/lock.take.gone.$$" 2>/dev/null && rm -rf "${STATE:?}/lock.take.gone.$$"
+	return 0
+}
+# Waits between failed passes grow, and the passes are capped: this runs from rc as root before
+# login, so it must end, with a message, rather than spin.
+LOCK_PASSES=6
+lock_nap() { # lock_nap PASS
+	case $1 in 1) sleep 0.1 ;; 2) sleep 0.2 ;; 3) sleep 0.4 ;; 4) sleep 0.8 ;; *) sleep 1 ;; esac
+}
 lock_take() { # lock_take [WAIT-SECONDS]
-	_w=${1:-0}; _nopid=0; _busy=0
+	_w=${1:-0}; _nopid=0; _tempty=0; _fail=0; _busy=0; _norec=0
 	mkdir -p "$STATE" 2>/dev/null || die 1 "cannot create $STATE" "check permissions and free space"
 	while :; do
 		if mkdir "$STATE/lock" 2>/dev/null; then
 			# if a taker removed the directory before the record was written, we do not hold it
 			if lock_record "$STATE/lock"; then LOCKED=1; return 0; fi
+			rm -rf "${STATE:?}/lock/pid.$$"; rmdir "$STATE/lock" 2>/dev/null
+			_norec=$((_norec + 1))
+			[ $_norec -lt $LOCK_PASSES ] || die 1 "cannot write the lock record in $STATE" "free space or fix permissions on $STATE, then run again"
+			lock_nap $_norec
 			continue
 		fi
 		_p=$(sed -n 1p "$STATE/lock/pid" 2>/dev/null); _st=$(sed -n 2p "$STATE/lock/pid" 2>/dev/null)
@@ -212,14 +255,24 @@ lock_take() { # lock_take [WAIT-SECONDS]
 			_stale=1
 		fi
 		if [ $_stale = 1 ]; then
-			# test hook (never runs on the real root): lets a test act between the judgement and the takeover
-			if [ -n "$R" ] && [ -n "${STRIX_MOCK_LOCK_RACE:-}" ]; then sh "$STRIX_MOCK_LOCK_RACE"; fi
-			if lock_takeover "$_p" "$_st"; then _nopid=0; _busy=0; continue; fi
+			# test hook (the harness on a scratch root only): lets a test act between the judgement and the takeover
+			if test_harness && [ -n "${STRIX_MOCK_LOCK_RACE:-}" ]; then sh "$STRIX_MOCK_LOCK_RACE"; fi
+			if lock_takeover "$_p" "$_st"; then _nopid=0; _busy=0; _fail=0; continue; fi
 			if [ -d "$STATE/lock.take" ]; then
-				# another taker is at work; a crashed one would leave its mutex behind
+				# another taker is at work, or a crashed one left its mutex behind
+				if lock_take_gone; then
+					_fail=$((_fail + 1))
+					[ $_fail -lt $LOCK_PASSES ] || die 1 "cannot remove the dead takeover record in $STATE" "make $STATE writable, then run again"
+					lock_nap $_fail; continue
+				fi
 				_busy=$((_busy + 1))
-				if [ $_busy -gt 10 ] && ! lock_live "$(sed -n 1p "$STATE/lock.take/pid" 2>/dev/null)" ""; then rm -rf "${STATE:?}/lock.take"; fi
-				sleep 1
+				[ $_busy -lt $LOCK_PASSES ] || die 6 "another strix-amdgpu run is taking over the lock in $STATE" "wait for it to finish, then run again"
+				lock_nap $_busy
+			else
+				# no taker holds the mutex and we could not make it: the state directory is not writable
+				_fail=$((_fail + 1))
+				[ $_fail -lt $LOCK_PASSES ] || die 1 "cannot recover the stale lock in $STATE (it is not writable or is full)" "make $STATE writable, then run again"
+				lock_nap $_fail
 			fi
 			continue
 		fi

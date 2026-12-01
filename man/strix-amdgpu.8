@@ -169,13 +169,20 @@ File that receives the operator message when the panel would stay dark
 .Pa /dev/console ) .
 .It Ev STRIX_FETCH_TIMEOUT
 Seconds before a download gives up.
+.It Ev STRIX_TEST_HARNESS
+Set to 1 by the test suite.
+Only with it (and a scratch
+.Ev STRIX_ROOT
+or a user who is not root) are the variables below honoured; without it
+they are refused with exit status 2.
 .It Ev STRIX_PROVIDER_PCI , STRIX_PROVIDER_KERNEL , STRIX_PROVIDER_ID , STRIX_PROVIDER_FETCH , STRIX_PROVIDER_KMOD , STRIX_PROVIDER_KLD , STRIX_PROVIDER_PANEL
-Select the implementation of each interface.
-Today the module build, the kldload and the panel check are mocks: the module
-installed is a placeholder, nothing is loaded, and no real driver is
-installed.
+Test only: select a test implementation of an interface.
+The installed tool always uses the real providers.
+The real module build, kldload and panel check are not written yet: they refuse
+with exit status 3 and say what is missing; nothing is loaded and no panel
+state is reported.
 .It Ev STRIX_PROVIDER_PATH
-Extra directories searched for providers first.
+Test only: extra directories searched for test providers first.
 .El
 .Sh FILES
 .Bl -tag -width Ds

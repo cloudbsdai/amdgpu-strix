@@ -54,9 +54,9 @@ load_provider pci pciconf
 load_provider kernel uname
 load_provider id id
 load_provider fetch fetch
-load_provider kmod mock
-load_provider kld dryrun
-load_provider panel mock
+load_provider kmod build
+load_provider kld real
+load_provider panel dmesg
 
 [ -n "$FROMDIR" ] && { check_safe --from-dir "$FROMDIR"; [ -d "$FROMDIR" ] || die 2 "--from-dir $FROMDIR is not a directory" "give the directory that holds the .bin files"; }
 case $URL in
@@ -121,7 +121,7 @@ kmod_obtain() {
 	fetch_verified "$URL/src/$4" "$WORK/src.txz" "$2" "$3" "the source archive"
 	archive_listing_ok "$WORK/src.txz" || die 4 "the source archive lists unsafe names ($ARCHIVE_WHY); refused" "report this; the source is not serving the pinned file"
 	mkdir "$WORK/src" && tar -xf "$WORK/src.txz" -C "$WORK/src" --no-same-owner 2>/dev/null || die 4 "the source archive does not unpack; refused" "run again"
-	kmod_build "$WORK/src" "$KMOD_FILE" "$K_ARCH" "$K_K" "$K_IDENT" || die 3 "building the module for kernel $K_K is not available yet" "use a kernel with a prebuilt module"
+	kmod_build "$WORK/src" "$KMOD_FILE" "$K_ARCH" "$K_K" "$K_IDENT" || die 3 "building the module for kernel $K_K is not available yet" "use a kernel with a prebuilt module, or stay on the firmware framebuffer until a release covers this kernel"
 	KMOD_HOW=built
 }
 
@@ -403,7 +403,8 @@ cmd_load() {
 		fi
 	fi
 	kld_load || { feedback "the module did not load." "check dmesg, then run: strix-amdgpu status"; die 1 "kldload failed" "dmesg | tail"; }
-	case $(panel_state) in
+	_ps=$(panel_state) || { _r=$?; say "the panel check did not complete" >&2; exit $_r; }
+	case $_ps in
 	lit) note "driver loaded; panel is lit" ;;
 	*) feedback "the driver loaded but the panel did not light." "dmesg | grep -i amdgpu; to back out: strix-amdgpu uninstall"
 	   die 1 "driver loaded but the panel stays dark" "dmesg | grep -i amdgpu" ;;

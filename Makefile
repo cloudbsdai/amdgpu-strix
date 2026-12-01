@@ -12,7 +12,7 @@ BUILD = build
 SH = sh
 STAGE = $(BUILD)/stage/usr/local
 
-.PHONY: help purpose arch preflight install-deps configure build dist test install uninstall clean
+.PHONY: help purpose arch preflight install-deps build dist test install uninstall clean
 
 help:
 	@printf "%s\n" "purpose: $(REPO_PURPOSE)"
@@ -20,10 +20,9 @@ help:
 	@printf "%s\n" ""
 	@printf "%s\n" "  make preflight      what this checkout needs (JSON=1 for machines)"
 	@printf "%s\n" "  make install-deps   install missing test tools (YES=1 skips the question)"
-	@printf "%s\n" "  make configure     nothing to configure"
 	@printf "%s\n" "  make arch           print the architecture in use (ARCH=amd64|arm64, default this machine)"
 	@printf "%s\n" "  make build          assemble the package tree and a mock release server in build/"
-	@printf "%s\n" "  make test           run every positive and negative test (mocks, no hardware); ARCH=amd64|arm64"
+	@printf "%s\n" "  make test           run every positive and negative test as a normal user (mocks, no hardware); ARCH=amd64|arm64"
 	@printf "%s\n" "  make install        install the package files (DESTDIR=dir stages a tree; YES=1)"
 	@printf "%s\n" "  make uninstall      remove what install put in place"
 	@printf "%s\n" "  make dist           the release directory in build/server (install.sh, package)"
@@ -43,9 +42,6 @@ install-deps:
 	  if [ -z "$(YES)" ]; then printf "Install python3 with pkg? [y/N] "; read a; case $$a in y|Y) ;; *) printf "%s\n" "nothing installed; make test needs python3"; exit 1;; esac; fi; \
 	  pkg install -y python3 || exit 1; fi
 	@if command -v mandoc >/dev/null 2>&1; then printf "%s\n" "tools present"; else printf "%s\n" "mandoc is part of the FreeBSD base system; install the base set that holds it"; exit 1; fi
-
-configure:
-	@printf "%s\n" "nothing to configure; no configuration to change"
 
 build:
 	@a=`$(SH) tools/arch.sh "$(ARCH)"` || exit 1; $(SH) tools/build.sh "$(VERSION)" "$(BUILD)" "$(STRIX_URL)" "$$a:1600030:GENERIC"

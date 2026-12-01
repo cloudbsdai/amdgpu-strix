@@ -6,10 +6,10 @@ separate kernel module on the stock LinuxKPI.
 
 Version 2026.12.01 (date based).
 
-**State today: everything below works, but the hardware-facing pieces are mocks.** The module
-it installs is a placeholder (it is not a loadable driver), nothing is `kldload`ed, and the
-firmware comes from stand-in files. Real providers plug in behind the same interfaces later.
-The installer, the checks, the hooks and the tests are real.
+**State today: a pre-release.** The installer, the checks, the hooks and the tests are real.
+The real module build, `kldload` and panel check are not written yet: those steps refuse with
+a clear message and never pretend. The mock release the tests use (placeholder module,
+stand-in firmware) is not shipped.
 
 ## Install from a live disk
 
@@ -99,12 +99,9 @@ to run the installer again.
 ## Trying it without the laptop
 
 The tests drive everything from saved `pciconf -lv` output and kernel fixtures
-(`tests/fixtures`). To run the installer against the mock release on any 16-CURRENT machine:
-
-    make build
-    STRIX_ROOT=/some/scratch STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=tests/fixtures/pci-strix.txt \
-    STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$PWD/build/server \
-    sh build/server/install.sh --dry-run
+(`tests/fixtures`) through test-only providers (`tests/providers`). The test harness is the
+only way to select them: the installed tool always uses the real providers and refuses a
+test provider outside the harness. Run `make test` as a normal user (not root) to see it work on any 16-CURRENT machine.
 
 ## Build and test matrix
 
@@ -115,9 +112,9 @@ never a separate target). The package is shell and data, so the same tree builds
 | Arch | Where | Command | Status |
 |---|---|---|---|
 | arm64 | the arm64 host, locally | `make test ARCH=arm64` | passes (bmake and GNU make) |
-| amd64 | fleet amd64 builder, from Jenkins | `make test ARCH=amd64` | passes locally on the mock fixtures; the builder run is not done yet |
+| amd64 | a FreeBSD amd64 build host | `make test ARCH=amd64` | passes on the mock fixtures; a run on an amd64 host is not done yet |
 
-Jenkins job step for both architectures (one job, an `ARCH` parameter):
+A CI step for both architectures (one job, an `ARCH` parameter):
 
     make preflight && make test ARCH="$ARCH" YES=1
 
