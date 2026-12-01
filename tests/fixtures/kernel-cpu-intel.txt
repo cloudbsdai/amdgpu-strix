@@ -1,0 +1,4 @@
+K=1600030
+IDENT=GENERIC
+ARCH=amd64
+CPU=Intel(R) Core(TM) i7

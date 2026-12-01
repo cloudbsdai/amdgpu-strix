@@ -1,0 +1,226 @@
+.Dd December 1, 2026
+.Dt STRIX-AMDGPU 8
+.Os
+.Sh NAME
+.Nm strix-amdgpu
+.Nd install and manage the amdgpu driver package for the Radeon 890M
+.Sh SYNOPSIS
+.Nm
+.Op Fl -json
+.Op Fl -dry-run
+.Op Fl -test-device
+.Op Fl -url Ar URL
+.Op Fl -from-dir Ar DIR
+.Ar command
+.Pp
+.Nm install.sh
+.Op Fl -dry-run | Fl -uninstall | Fl -test-device
+.Sh DESCRIPTION
+.Nm
+sets up the amdgpu display driver on a Framework Laptop 16 with a
+Ryzen AI 9 HX 370 (Radeon 890M, Strix Point) running
+.Fx
+16-CURRENT.
+It is one package.
+The base kernel is not changed; amdgpu is a separate kernel module on the stock
+LinuxKPI.
+.Pp
+The installer script
+.Nm install.sh
+is meant to be piped from a one-line download on a live disk:
+.Bd -literal -offset indent
+fetch -qo - URL/install.sh | sh -s -- [--dry-run | --uninstall]
+.Ed
+.Pp
+It needs root (except with
+.Fl -dry-run ) .
+It refuses a machine without a Strix Point GPU with one line, downloads the
+package, checks its size and sha256 against values written into the script,
+refuses archives with unsafe names or links, and runs
+.Nm Cm install .
+.Pp
+The commands are:
+.Bl -tag -width Ds
+.It Cm install Op Fl -files-only
+Resolve the GPU, pick the module that matches this kernel, fetch and check the
+firmware, then put everything in place in one transaction.
+If any step fails every change is undone.
+Running it again when everything is in place changes nothing.
+.Fl -files-only
+installs only the package files (this is what
+.Dq make install
+does, and the only form that works without a Strix GPU).
+.It Cm uninstall
+Remove what
+.Cm install
+put in place.
+Firmware files that no longer match the manifest are left and named.
+.It Cm firmware
+Fetch and check only the firmware files.
+.It Cm check
+Report whether this is a supported laptop and what module the kernel needs.
+Exit status 3 when it is not.
+.It Cm status
+Report what is installed and whether it is healthy.
+.It Cm load Op Fl -fetch Op Fl -wait Ar seconds
+Check the installed module against the running kernel and every firmware file
+against the manifest, then load the driver.
+With
+.Fl -fetch
+missing firmware is fetched first.
+This is what the rc script and the devd rule run.
+amdgpu is not in
+.Va kld_list ;
+nothing loads it without these checks.
+.It Fl -test-device
+Accept a test target (see
+.Sx SUPPORTED DEVICES ) .
+.It Cm hook Ar vendor V device D class C
+Run by devd for an AMD display device without a driver.
+Arguments are checked strictly; anything that is not an AMD display device is
+ignored.
+Waits for the lock like
+.Cm load Fl -fetch .
+.It Cm version
+Print the version.
+.El
+.Pp
+.Fl -json
+makes
+.Cm status ,
+.Cm check
+and
+.Cm version
+print one JSON object.
+Versions appear as a string and as integer major, minor and patch.
+The schema for
+.Cm status
+is installed under
+.Pa share/strix-amdgpu/schemas .
+.Sh SUPPORTED DEVICES
+The package carries a table of supported chips in its manifest: a family
+base (shared flags) and, per chip, a decorator with the PCI IDs, a CPU pattern,
+feature flags, the expected IP blocks and the firmware set.
+The GPU is resolved from the live PCI list each time; no bus address is used.
+.Bl -tag -width Ds
+.It Radeon 890M (Strix Point)
+The product target (Framework Laptop 16).
+.It Radeon RX 7600 (Navi 33)
+A test target only, accepted with
+.Fl -test-device ;
+the tool says so plainly.
+It exists so the same install, kernel-match, firmware and load paths can be run
+on a machine that has no Strix laptop.
+.El
+.Pp
+Any other device is refused, with or without the flag.
+After installing, the chip is recorded and
+.Cm load
+refuses if the GPU is a different one.
+.Sh KERNEL MATCH
+The
+.Fx
+CURRENT branch has no stable kernel interface, so the module must match the
+running kernel exactly.
+The key is the architecture, the number printed by
+.Ic uname -K
+and the kernel ident
+.Pq Ic uname -i .
+If the package has a prebuilt module for exactly that key it is used.
+Otherwise the module is built from the source archive.
+With neither, installation stops.
+If the kernel changes later,
+.Cm load
+refuses and says to run
+.Cm install
+again.
+.Sh FIRMWARE
+Firmware is never part of the package.
+The manifest in the package names every file with its size and sha256.
+Files are fetched into
+.Pa /boot/firmware/amdgpu ,
+checked against the manifest, and only then moved into place.
+A name not in the manifest, or not of the form
+.Ql [a-z0-9_]+.bin ,
+is never used.
+Before every load all files are checked again.
+Without a network, copy the files to a directory and run
+.Nm Cm firmware Fl -from-dir Ar DIR .
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev STRIX_URL
+Where the release is served (https:// or file://).
+.It Ev STRIX_ROOT
+Install under this directory instead of /; no root needed.
+.It Ev STRIX_FWDIR
+Firmware directory.
+.It Ev TMPDIR
+Work directory for downloads.
+.It Ev STRIX_PCI_FILE , STRIX_KERNEL_FILE
+With the fixture providers: saved
+.Ic pciconf -lv
+output, and key=value lines (K, IDENT, ARCH, CPU) describing a kernel.
+Used by the tests.
+.It Ev STRIX_UID
+With the fixture id provider: the user id to act as.
+.It Ev STRIX_CONSOLE
+File that receives the operator message when the panel would stay dark
+(default
+.Pa /dev/console ) .
+.It Ev STRIX_FETCH_TIMEOUT
+Seconds before a download gives up.
+.It Ev STRIX_PROVIDER_PCI , STRIX_PROVIDER_KERNEL , STRIX_PROVIDER_ID , STRIX_PROVIDER_FETCH , STRIX_PROVIDER_KMOD , STRIX_PROVIDER_KLD , STRIX_PROVIDER_PANEL
+Select the implementation of each interface.
+Today the module build, the kldload and the panel check are mocks: the module
+installed is a placeholder, nothing is loaded, and no real driver is
+installed.
+.It Ev STRIX_PROVIDER_PATH
+Extra directories searched for providers first.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /var/db/strix-amdgpu
+State, the list of installed files, the lock and the last error.
+The lock is a directory that records the owner's process id and start time.
+A lock whose owner is gone, or whose process id now belongs to a different
+process, is taken over by exactly one waiting run; a lock held by a running
+owner is never taken.
+.It Pa /usr/local/etc/devd/strix-amdgpu.conf
+Runs
+.Nm Cm hook
+for an AMD display device without a driver.
+.It Pa /usr/local/etc/rc.d/strix_amdgpu
+Fetches missing firmware, checks it and loads the driver at boot.
+.It Pa /etc/rc.conf.d/strix_amdgpu
+Enables the rc script.
+.El
+.Sh EXIT STATUS
+.Bl -tag -width Ds -compact
+.It 0
+Success.
+.It 1
+Error.
+.It 2
+Usage.
+.It 3
+Refused: not a Strix laptop, not root, or no module for this kernel.
+.It 4
+Integrity: a size or hash check failed.
+This includes an optional firmware file that is present with the wrong hash:
+the message names the file and the expected sha256.
+An absent optional file is not an error.
+.It 5
+Network failure.
+.It 6
+Another run holds the lock.
+.El
+Every failure prints one message and one
+.Dq next:
+line.
+When the panel cannot be lit, the message also goes to the console.
+.Sh SEE ALSO
+.Xr fetch 1 ,
+.Xr devd 8 ,
+.Xr kldload 8 ,
+.Xr rc 8 ,
+.Xr firmware 9

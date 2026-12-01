@@ -1,2 +1,0 @@
-Reason: no build step yet; the Makefile and installer arrive with the packaging change. Tests run through tests/run.sh.
-Ticket: #2297

@@ -1,0 +1,24 @@
+#!/bin/sh
+# PROVIDE: strix_amdgpu
+# REQUIRE: NETWORKING FILESYSTEMS
+# BEFORE: LOGIN
+# KEYWORD: nojail
+#
+# amdgpu is never in kld_list: this script fetches missing firmware, re-hashes
+# every manifest file, and only then loads the driver.
+
+. /etc/rc.subr
+
+name=strix_amdgpu
+rcvar=strix_amdgpu_enable
+start_cmd="${name}_start"
+stop_cmd=":"
+
+strix_amdgpu_start()
+{
+	/usr/local/sbin/strix-amdgpu load --fetch --wait 60
+}
+
+load_rc_config $name
+: ${strix_amdgpu_enable:=NO}
+run_rc_command "$1"

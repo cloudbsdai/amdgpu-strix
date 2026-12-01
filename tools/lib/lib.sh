@@ -1,0 +1,300 @@
+# shellcheck shell=sh
+# strix-amdgpu shared functions (sourced by sbin/strix-amdgpu).
+# SPDX-License-Identifier: BSD-2-Clause
+
+PATH=$PATH:/sbin:/usr/sbin:/usr/local/sbin:/usr/local/bin
+export PATH
+
+# Exit codes: 1 error, 2 usage, 3 refused (hardware, kernel, not root),
+# 4 integrity (size or hash), 5 network, 6 another run holds the lock.
+. "$LIBEXEC/archive.sh"   # archive_listing_ok, capped_fetch
+safe_re='^[A-Za-z0-9._/+-]*$'
+
+say() { printf '%s\n' "$PROG: $*"; }
+note() { [ -n "${QUIET:-}" ] || printf '%s\n' "$*"; }
+
+# die CODE MESSAGE [NEXT-STEP]: one message, one next step, exit.
+die() {
+	_c=$1; _m=$2; _n=${3:-}
+	ERR_MSG=$_m; ERR_NEXT=$_n
+	printf '%s\n' "$PROG: $_m" >&2
+	[ -n "$_n" ] && printf '%s\n' "next: $_n" >&2
+	exit "$_c"
+}
+
+check_safe() { # check_safe NAME VALUE
+	printf '%s\n' "$2" | grep -Eq "$safe_re" || die 2 "$1 contains characters outside A-Za-z0-9._/+-" "use a plain path"
+}
+
+# ---- paths -----------------------------------------------------------
+R=${STRIX_ROOT:-}
+R=${R%/}
+PREFIX=/usr/local   # fixed: the rc script and devd rule name this path
+check_safe STRIX_ROOT "$R"
+DEST=$R$PREFIX
+STATE=$R/var/db/strix-amdgpu
+FWDIR=${STRIX_FWDIR:-$R/boot/firmware/amdgpu}
+check_safe STRIX_FWDIR "$FWDIR"
+if [ -n "$R" ]; then case $FWDIR in "$R"/*) ;; *) die 2 "STRIX_FWDIR must be inside STRIX_ROOT" "unset STRIX_FWDIR" ;; esac; fi
+RCCONF=$R/etc/rc.conf.d/strix_amdgpu
+URL=${STRIX_URL:-@URL@}
+MANIFEST=$SHARE/devices.manifest
+KINDEX=$SHARE/kmods.index
+VERSION=$(cat "$SHARE/VERSION" 2>/dev/null) || VERSION=unknown
+
+# ---- versions as string plus integers --------------------------------
+ver_part() { # ver_part N
+	printf '%s' "$VERSION" | awk -F. -v n="$1" '{ v = $n + 0; printf "%d", v }'
+}
+VER_MAJOR=$(ver_part 1); VER_MINOR=$(ver_part 2); VER_PATCH=$(ver_part 3)
+
+# ---- JSON ------------------------------------------------------------
+jstr() { printf '"%s"' "$(printf '%s' "$1" | tr '\001-\037\177' ' ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"; }
+jbool() { [ "$1" = 1 ] && printf true || printf false; }
+jver() { printf '{"string":%s,"major":%s,"minor":%s,"patch":%s}' "$(jstr "$VERSION")" "$VER_MAJOR" "$VER_MINOR" "$VER_PATCH"; }
+
+# ---- hashing ---------------------------------------------------------
+sha_of() { # sha_of FILE
+	if command -v sha256 >/dev/null 2>&1; then sha256 -q "$1"
+	else sha256sum "$1" | awk '{print $1}'; fi
+}
+size_of() { wc -c < "$1" | tr -d ' '; }
+
+# ---- providers -------------------------------------------------------
+# Each kind (pci kernel id fetch kmod kld panel) has implementations in
+# providers/<kind>.<name>.sh. STRIX_PROVIDER_<KIND> picks one; the search path
+# STRIX_PROVIDER_PATH (colon list) is tried before the installed directory.
+load_provider() { # load_provider KIND DEFAULT
+	_k=$1
+	eval "_n=\${STRIX_PROVIDER_$(printf '%s' "$_k" | tr a-z A-Z):-$2}"
+	printf '%s\n' "$_n" | grep -Eq '^[a-z0-9]+$' || die 2 "provider name '$_n' for $_k is not [a-z0-9]+" "unset STRIX_PROVIDER_$_k"
+	_f=
+	for _d in $(printf '%s' "${STRIX_PROVIDER_PATH:-}" | tr ':' ' ') "$LIBEXEC/providers"; do
+		[ -n "$_d" ] && [ -f "$_d/$_k.$_n.sh" ] && { _f=$_d/$_k.$_n.sh; break; }
+	done
+	[ -n "$_f" ] || die 2 "no $_k provider named '$_n'" "set STRIX_PROVIDER_$(printf '%s' "$_k" | tr a-z A-Z) to one of: $(ls "$LIBEXEC/providers" | sed -n "s/^$_k\\.\\(.*\\)\\.sh\$/\\1/p" | tr '\n' ' ')"
+	. "$_f"
+}
+
+# ---- manifest --------------------------------------------------------
+# devices.manifest lines: "revision R", "id VVVV:DDDD", "cpu REGEX",
+# "file NAME SIZE SHA256", "optional NAME SIZE SHA256".
+man_revision() { sed -n 's/^revision //p' "$MANIFEST" | sed -n 1p; }
+# firmware lines of the selected chip's set (FWSET): "kind name size sha"
+man_files() { awk -v s="$FWSET" '($1=="file"||$1=="optional") && $2==s {print $1, $3, $4, $5}' "$MANIFEST"; }
+man_all_files() { awk '$1=="file"||$1=="optional"{print $1, $3, $4, $5}' "$MANIFEST"; }
+# the device table: "family NAME flags ..." and "chip NAME" blocks of "key value" lines
+tbl_chips() { awk '$1=="chip"{print $2}' "$MANIFEST"; }
+chip_field() { # chip_field CHIP KEY: the rest of the line (several lines are joined by spaces)
+	awk -v c="$1" -v k="$2" '$1=="chip"{cur=$2; next} cur==c && $1==k { $1=""; sub(/^ /,""); printf "%s%s", (n++ ? " " : ""), $0 } END{print ""}' "$MANIFEST"
+}
+family_flags() { awk -v f="$1" '$1=="family" && $2==f { $1=$2=""; sub(/^ +/,""); print }' "$MANIFEST"; }
+chip_flags() { echo "$(family_flags "$(chip_field "$1" family)") $(chip_field "$1" flags)" | tr -s ' '; }
+# select a chip: sets CHIP, CHIP_NAME, CHIP_TARGET, FWSET
+CHIP= CHIP_NAME= CHIP_TARGET= FWSET=
+chip_select() {
+	CHIP=$1; CHIP_NAME=$(chip_field "$1" name); CHIP_TARGET=$(chip_field "$1" target); FWSET=$(chip_field "$1" fwset)
+}
+chip_ip_json() { # {"gc":"11.5.0",...} from the chip's ip line
+	printf '{'; _first=1
+	for _kv in $(chip_field "$1" ip); do
+		printf '%s"%s":"%s"' "$([ $_first = 1 ] || printf ,)" "${_kv%%=*}" "${_kv#*=}"; _first=0
+	done
+	printf '}'
+}
+name_ok() { printf '%s\n' "$1" | grep -Eq '^[a-z0-9_]+\.bin$'; }
+man_check() { # the manifest is part of the package; refuse a malformed one
+	[ -r "$MANIFEST" ] || die 1 "manifest missing at $MANIFEST" "reinstall the package"
+	man_all_files | while read _kind _n _s _h; do
+		name_ok "$_n" && printf '%s\n' "$_s" | grep -Eq '^[0-9]+$' && printf '%s\n' "$_h" | grep -Eq '^[0-9a-f]{64}$' || exit 1
+	done || die 1 "manifest has a malformed file line" "reinstall the package"
+	for _c in $(tbl_chips); do
+		printf '%s\n' "$_c" | grep -Eq '^[a-z0-9]+$' && [ -n "$(chip_field "$_c" fwset)" ] && [ -n "$(chip_field "$_c" name)" ] || die 1 "manifest has a malformed chip entry" "reinstall the package"
+		case $(chip_field "$_c" target) in product|test) ;; *) die 1 "manifest chip $_c has no valid target" "reinstall the package" ;; esac
+	done
+}
+
+# ---- hardware gate ---------------------------------------------------
+# Keys on the AMD display class plus the manifest (its id list, or its cpu
+# pattern), not on one hard-coded device ID. The device is resolved live.
+HW_VENDOR= HW_DEVICE= HW_STRIX=0 HW_CHIP=
+TESTDEV=
+# Resolve the GPU live from the PCI list against the device table: first an ID the
+# table lists (product chips first), then a chip's cpu pattern as a fallback.
+# Sets HW_*, and selects the chip.
+hw_resolve() {
+	HW_VENDOR= HW_DEVICE= HW_STRIX=0 HW_CHIP=
+	_cpu=$(cpu_model)
+	_pcilist=$(pci_list) || exit $?
+	_amd=$(printf '%s\n' "$_pcilist" | awk '$1=="1002" && substr($3,1,2)=="03" {print $1, $2}')
+	[ -n "$_amd" ] || return 1
+	for _pass in product test; do
+		for _c in $(tbl_chips); do
+			[ "$(chip_field "$_c" target)" = $_pass ] || continue
+			while read _v _d; do
+				for _i in $(chip_field "$_c" id); do
+					[ "$_i" = "$_v:$_d" ] && { HW_VENDOR=$_v HW_DEVICE=$_d HW_CHIP=$_c; chip_select "$_c"; HW_STRIX=1; return 0; }
+				done
+			done <<EOT
+$_amd
+EOT
+		done
+	done
+	read HW_VENDOR HW_DEVICE <<EOT
+$_amd
+EOT
+	for _c in $(tbl_chips); do
+		_re=$(chip_field "$_c" cpu)
+		if [ -n "$_re" ] && printf '%s\n' "$_cpu" | grep -Eq -- "$_re"; then HW_CHIP=$_c; chip_select "$_c"; HW_STRIX=1; return 0; fi
+	done
+	return 1
+}
+# The gate: a supported chip is required; a test chip also needs --test-device.
+gate_hardware() {
+	if ! hw_resolve; then
+		if [ -n "$HW_VENDOR" ]; then
+			die 3 "AMD display device $HW_VENDOR:$HW_DEVICE is not in this package's supported-device table" "this package supports the Radeon 890M (Strix Point, Framework Laptop 16) only"
+		fi
+		die 3 "no Radeon 890M (Strix Point) found; this package supports the Framework Laptop 16 (Ryzen AI 9 HX 370) only" "nothing to do on this machine"
+	fi
+	if [ "$CHIP_TARGET" = test ]; then
+		[ -n "$TESTDEV" ] || die 3 "found $CHIP_NAME ($HW_VENDOR:$HW_DEVICE): a test device, not the product target (Radeon 890M, Strix Point)" "to test the package on it, run again with --test-device"
+		note "NOTE: $CHIP_NAME is a test target, not the product target (Radeon 890M, Strix Point)."
+	fi
+}
+
+# ---- root, lock ------------------------------------------------------
+need_root() {
+	[ -z "$R" ] || return 0
+	[ "$(id_uid)" = 0 ] || die 3 "must run as root" "run again as root: su root -c 'strix-amdgpu $CMD'"
+}
+LOCKED=0
+# The lock is the directory $STATE/lock holding a record "pid" (line 1: the pid, line 2: the
+# process start time, so a reused pid is not mistaken for the owner).
+proc_start() { ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//'; }
+lock_live() { # lock_live PID START: is that process, started at that time, still running
+	printf '%s\n' "$1" | grep -Eq '^[0-9]+$' || return 1
+	kill -0 "$1" 2>/dev/null || return 1
+	[ -z "$2" ] || [ "$(proc_start "$1")" = "$2" ]
+}
+lock_record() { # write this process as the owner, complete or not at all
+	{ echo $$; proc_start $$; } > "$1/pid.$$" && mv -f "$1/pid.$$" "$1/pid"
+}
+# Take over a lock judged stale. Only one taker at a time (the mutex is a mkdir), and the
+# lock is removed only if it still holds the very record that was judged stale, so a lock a
+# live run took in between is never removed.
+lock_takeover() { # lock_takeover PID START
+	mkdir "$STATE/lock.take" 2>/dev/null || return 1
+	echo $$ > "$STATE/lock.take/pid"
+	_done=1
+	if [ "$(sed -n 1p "$STATE/lock/pid" 2>/dev/null)" = "$1" ] && [ "$(sed -n 2p "$STATE/lock/pid" 2>/dev/null)" = "$2" ] && ! lock_live "$1" "$2"; then
+		rm -rf "${STATE:?}/lock"; _done=0
+	fi
+	rm -rf "${STATE:?}/lock.take"
+	return $_done
+}
+lock_take() { # lock_take [WAIT-SECONDS]
+	_w=${1:-0}; _nopid=0; _busy=0
+	mkdir -p "$STATE" 2>/dev/null || die 1 "cannot create $STATE" "check permissions and free space"
+	while :; do
+		if mkdir "$STATE/lock" 2>/dev/null; then
+			# if a taker removed the directory before the record was written, we do not hold it
+			if lock_record "$STATE/lock"; then LOCKED=1; return 0; fi
+			continue
+		fi
+		_p=$(sed -n 1p "$STATE/lock/pid" 2>/dev/null); _st=$(sed -n 2p "$STATE/lock/pid" 2>/dev/null)
+		_stale=0
+		if [ -z "$_p" ]; then
+			# the owner may be between mkdir and writing its record; give it a moment
+			_nopid=$((_nopid + 1))
+			if [ $_nopid -gt 3 ]; then _stale=1; else sleep 1; continue; fi
+		elif ! lock_live "$_p" "$_st"; then
+			_stale=1
+		fi
+		if [ $_stale = 1 ]; then
+			# test hook (never runs on the real root): lets a test act between the judgement and the takeover
+			if [ -n "$R" ] && [ -n "${STRIX_MOCK_LOCK_RACE:-}" ]; then sh "$STRIX_MOCK_LOCK_RACE"; fi
+			if lock_takeover "$_p" "$_st"; then _nopid=0; _busy=0; continue; fi
+			if [ -d "$STATE/lock.take" ]; then
+				# another taker is at work; a crashed one would leave its mutex behind
+				_busy=$((_busy + 1))
+				if [ $_busy -gt 10 ] && ! lock_live "$(sed -n 1p "$STATE/lock.take/pid" 2>/dev/null)" ""; then rm -rf "${STATE:?}/lock.take"; fi
+				sleep 1
+			fi
+			continue
+		fi
+		[ "$_w" -gt 0 ] 2>/dev/null || die 6 "another strix-amdgpu run (pid ${_p:-unknown}) holds the lock" "wait for it to finish, then run again"
+		_w=$((_w - 1)); sleep 1
+	done
+}
+lock_drop() { [ $LOCKED = 1 ] && rm -rf "$STATE/lock"; LOCKED=0; }
+
+# ---- journal: every change is undoable ------------------------------
+WORK= TXN=0 NBAK=0
+jr() { [ $TXN = 1 ] && printf '%s\n' "$1" >> "$WORK/journal"; }
+mkdirs() {
+	[ -d "$1" ] && return 0
+	mkdirs "$(dirname "$1")"
+	mkdir "$1" 2>/dev/null || die 1 "cannot create directory $1" "check permissions and free space"
+	jr "rmdir $1"; echo "$1" >> "$WORK/newdirs"
+}
+place() { # place SRC DEST MODE
+	_d=$(dirname "$2")
+	mkdirs "$_d"
+	[ -L "$_d" ] && die 1 "$_d is a symbolic link; refusing to write through it" "replace it with a real directory"
+	[ -L "$2" ] && die 1 "$2 is a symbolic link; refusing to write through it" "remove it, then run again"
+	if [ -e "$2" ]; then
+		NBAK=$((NBAK + 1)); mkdir -p "$WORK/bak"
+		cp -p "$2" "$WORK/bak/$NBAK" || die 1 "cannot back up $2" "check free space"
+		jr "restore $2 $WORK/bak/$NBAK"
+	else
+		jr "rm $2"
+	fi
+	_t=$(mktemp "$_d/.strix.XXXXXX") || die 1 "cannot write in $_d" "check permissions and free space"
+	if cp "$1" "$_t" && chmod "$3" "$_t" && mv -f "$_t" "$2"; then :; else
+		rm -f "$_t"; die 1 "cannot write $2" "check permissions and free space"
+	fi
+	echo "$2" >> "$WORK/newfiles"
+}
+rollback() {
+	[ -s "$WORK/journal" ] || return 0
+	awk '{a[NR]=$0} END{for(i=NR;i>0;i--)print a[i]}' "$WORK/journal" | while read _op _a _b; do
+		case $_op in
+		rm) rm -f "$_a" ;;
+		restore) cp -p "$_b" "$_a" ;;
+		rmdir) rmdir "$_a" 2>/dev/null ;;
+		esac
+	done
+	say "install failed part way; every change was undone" >&2
+}
+cleanup() {
+	_rc=$?
+	trap - EXIT INT TERM HUP
+	[ $TXN = 1 ] && rollback
+	if [ $_rc -ne 0 ] && [ -n "$ERR_MSG" ] && [ -d "$STATE" ] && [ -w "$STATE" ]; then
+		printf '%s\n%s\n' "$ERR_MSG" "$ERR_NEXT" > "$STATE/last_error" 2>/dev/null
+	fi
+	lock_drop
+	[ -n "$WORK" ] && [ -d "$WORK" ] && rm -rf "$WORK"
+	exit $_rc
+}
+ERR_MSG= ERR_NEXT=
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+mkwork() {
+	WORK=$(mktemp -d "${TMPDIR:-/var/tmp}/strix-amdgpu.XXXXXX") || die 1 "cannot create a work directory in ${TMPDIR:-/var/tmp}" "set TMPDIR to a writable directory"
+	: > "$WORK/journal"; : > "$WORK/newfiles"; : > "$WORK/newdirs"
+}
+
+# ---- operator feedback ----------------------------------------------
+# Errors reach the person looking at a dark panel: stderr, syslog (real root
+# only) and the console, which is the only place a dark-panel user can read.
+feedback() { # feedback MESSAGE NEXT
+	_msg="$PROG: $1 The panel stays on the firmware framebuffer or dark. Next: $2"
+	printf '%s\n' "$_msg" >&2
+	_con=${STRIX_CONSOLE:-}
+	[ -z "$_con" ] && [ -z "$R" ] && _con=/dev/console
+	[ -n "$_con" ] && [ -w "$_con" ] && printf '\n%s\n' "$_msg" >> "$_con" 2>/dev/null
+	[ -z "$R" ] && command -v logger >/dev/null 2>&1 && logger -t strix-amdgpu -- "$_msg"
+	return 0
+}

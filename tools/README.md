@@ -7,12 +7,36 @@ Run them from the repository root as `sh tools/<name>`; the tests are in
 
 | Tool | What it is for |
 |---|---|
+| `strix-amdgpu` | the installed tool: status, load, firmware, uninstall (see `man strix-amdgpu`) |
+| `lib/`, `providers/` | shared shell functions and the pluggable providers (pci, kernel, id, firmware fetch, module build, load, panel) behind the tool; each has a real and a mock or fixture variant |
+| `build.sh` | assemble the package tree and a mock release directory from this checkout |
+| `mkfw.sh` | write the stand-in firmware files and manifest lines the mock release uses |
+| `preflight.sh` | say what this checkout needs (`--json` for machines) |
+| `arch.sh` | print the architecture to build and test for (`amd64` or `arm64`): the one definition behind `make arch`, `make build` and `make test` |
 | `kmod-symbols.sh` | check that a kernel module's undefined symbols all resolve; diff two modules |
 | `strix-objects.sh` | check that a build holds the objects the Strix Point IP blocks need |
 | `summarize-build-log.sh` | reduce a build log to its exit status, modules and diagnostics |
 | `strix-delta-scan.sh` | rank the scoped amdgpu files that differ between two source trees |
 | `fetch-scope-commits.sh` | list upstream commit subjects touching the scope in a date window |
 | `scope.manifest` | the path scope the two delta tools read |
+
+## strix-amdgpu, build.sh, mkfw.sh, preflight.sh
+
+`strix-amdgpu` is the tool the installer puts in `/usr/local/sbin`; its
+commands, settings and exit statuses are in `man/strix-amdgpu.8`. Its
+hardware-facing steps go through the scripts in `providers/` (named
+`<kind>.<variant>.sh`), so a fixture or mock variant replaces the real one
+without changing the tool; `lib/lib.sh` holds the shared functions and `lib/archive.sh` the archive-name check and the capped download that both the tool and `install.sh` use (the build inlines it into `install.sh`).
+
+    sh tools/build.sh VERSION BUILDDIR URL [arch:K:ident ...]   # or: make build
+    sh tools/mkfw.sh files DIR | manifest
+    sh tools/preflight.sh [--json] --purpose tool               # or: make preflight
+
+`build.sh` writes `BUILDDIR/stage` (the package tree) and `BUILDDIR/server` (the
+release directory the installer downloads, with mock modules and stand-in
+firmware). `mkfw.sh` writes synthetic stand-in files: they are not firmware.
+`arch.sh` takes the architecture from its argument, then `ARCH`, then this machine, and refuses anything but amd64 and arm64 (Linux spellings x86_64 and aarch64 are accepted). `preflight.sh` lists what is present and missing and exits nonzero when
+something is missing.
 
 ## kmod-symbols.sh
 
@@ -207,8 +231,10 @@ Note that the FreeBSD port's `master` branch is not an upstream branch: it is
 
 ## Tests
 
-`sh tests/run.sh` runs every test script. `tests/test-build-tools.sh` covers
-the first three tools (it needs `cc` and `nm`) and `tests/test-delta-tools.sh`
+`make test` (or `sh tests/run.sh [BUILDDIR]` after `make build`) runs every
+test script. `tests/test-package.sh` covers the package, the installer and the
+strix-amdgpu tool on mocks (`ARCH=amd64|arm64` picks the kernel fixtures).
+`tests/test-build-tools.sh` covers the three build helpers (it needs `cc` and `nm`) and `tests/test-delta-tools.sh`
 covers the delta tools with a fake `gh`. Each has positive and negative cases:
 good input succeeds, and each error path (usage errors, missing manifest, bad
 tree, missing `gh`, API failure leaving the old output untouched, unresolved

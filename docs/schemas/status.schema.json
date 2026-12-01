@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "strix-amdgpu status --json",
+  "type": "object",
+  "required": ["schema", "version", "hardware", "installed", "mode", "kernel", "firmware", "last_error", "next"],
+  "properties": {
+    "schema": {"const": 1},
+    "version": {"$ref": "#/$defs/version"},
+    "hardware": {"type": "object", "required": ["supported", "vendor", "device", "chip", "target", "ip"],
+      "properties": {"supported": {"type": "boolean"}, "vendor": {"type": "string"}, "device": {"type": "string"}, "chip": {"type": "string"}, "target": {"type": "string"}, "ip": {"type": "object"}}},
+    "installed": {"type": "boolean"},
+    "mode": {"type": "string"},
+    "kernel": {"type": "object", "required": ["arch", "k", "ident", "matches_install"],
+      "properties": {"arch": {"type": "string"}, "k": {"type": "integer"}, "ident": {"type": "string"}, "matches_install": {"type": "boolean"}}},
+    "firmware": {"type": "object", "required": ["revision", "files", "verified", "bad"],
+      "properties": {"revision": {"type": "string"}, "files": {"type": "integer"}, "verified": {"type": "boolean"}, "bad": {"type": "array", "items": {"type": "string"}}}},
+    "last_error": {"type": "string"},
+    "next": {"type": "string"}
+  },
+  "$defs": {"version": {"type": "object", "required": ["string", "major", "minor", "patch"],
+    "properties": {"string": {"type": "string"}, "major": {"type": "integer"}, "minor": {"type": "integer"}, "patch": {"type": "integer"}}}}
+}
