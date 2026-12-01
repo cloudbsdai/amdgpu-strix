@@ -21,7 +21,7 @@ untested. [docs/plan.md](docs/plan.md) lists what comes next.
 | `overlay/` | drm-kmod port patches (the pin bump to `drm_v6.12.110_2`) and how to apply them |
 | `tools/` | helper scripts: symbol and object checks for a built module, build-log summaries, delta scans; see `tools/README.md` |
 | `tests/` | positive and negative tests for every tool; `sh tests/run.sh` runs them all |
-| `docs/` | the plan, the base update, the backport list, the licence audit and the build evidence; see `docs/README.md` |
+| `docs/` | the plan, the power-save design and test matrix, the base update, the backport list, the licence audit and the build evidence; see `docs/README.md` |
 
 ## Running the tests
 
