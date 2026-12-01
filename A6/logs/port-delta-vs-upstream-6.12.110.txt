@@ -1,0 +1,12 @@
+Port delta: upstream v6.12.110 -> freebsd drm_v6.12.110_2, scoped.
+Only 6 files differ and every difference is the port's own build or
+ACPI-API adaptation, not upstream logic: amdgpu_acpi.c renames ACPI
+count/pointer to Count/Pointer, pm/amdgpu_pm.c and dml21_wrapper.c are small,
+and three Makefiles exist only in the port.
+
+114 drivers/gpu/drm/amd/amdgpu/amdgpu_acpi.c
+20 drivers/gpu/drm/amd/pm/amdgpu_pm.c
+2 drivers/gpu/drm/amd/display/dc/dml2/dml21/dml21_wrapper.c
+ONLY-A drivers/gpu/drm/amd/pm/swsmu/smu14/Makefile
+ONLY-A drivers/gpu/drm/amd/display/dc/hwss/dcn351/Makefile
+ONLY-A drivers/gpu/drm/amd/display/dc/dml2/Makefile
