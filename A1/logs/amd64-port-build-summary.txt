@@ -1,4 +1,4 @@
-# Written on the fleet amd64 builder at build time, before summarize-build-log.sh
+# Written on the amd64 builder at build time, before summarize-build-log.sh
 # reached its current form. This file says "modules produced"; the current tool
 # prints "modules staged". The raw log was not retained.
 log: port-build.log

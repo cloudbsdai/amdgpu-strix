@@ -3,7 +3,7 @@
 # strix-delta-scan.sh - walk the shared scope manifest over two amdgpu source
 # trees and rank the files that differ, by changed-line count.
 #
-# Part of A6 (Track #2614, child of #2297). Reading tool: it changes nothing, it
+# Part of work package A6. Reading tool: it changes nothing, it
 # only reads two trees and prints a table.
 #
 # Usage:

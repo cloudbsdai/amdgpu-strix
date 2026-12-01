@@ -1,10 +1,10 @@
-# Report: Track #2297 initial investigation
+# Report: initial investigation
 
 ## Read
-/home/mlapointe/work/gb10/briefs/amdgpu-2297-plan.md; /home/mlapointe/rx7600/{REPRODUCE.md,RESULT.md,drmbuild.sh,patches/};
+the arm64 build notes and overlay patches;
 drm-kmod MIT sources (amd/amdgpu/Makefile, kconfig.mk, linuxkpi_version.mk, amdgpu_discovery.c, amdgpu_drv.c, amdgpu_psp.c,
 psp_v13_0.c, psp_v14_0.c, gfx_v11_0.c, mes_v11_0.c, sdma_v6_0.c, vpe_v6_1.c, amdgpu_acpi.c, amdgpu_dm.c, amdgpu_smu.c);
-drm-kmod-firmware-20260519 (Makefile, file list); /usr/ports graphics/drm-*-kmod, mesa-dri, gpu-firmware-amd-kmod, Mk default
+drm-kmod-firmware-20260519 (Makefile, file list); <ports> graphics/drm-*-kmod, mesa-dri, gpu-firmware-amd-kmod, Mk default
 versions; Mesa 26.3 branchpoint distfile (amd_family.h only, extracted into tmp/); public web search results.
 
 Note: the first-pass "Could not determine", "Top 5 risks" and numbered work-package list were superseded by the
@@ -25,7 +25,7 @@ ACPI build wiring: amd/amdgpu/Makefile:1169-1170 (amdgpu_acpi.c when KCONFIG has
 aarch64 and DRM_AMD_DC_FP on amd64 (:80) and, through our overlay patch b3-dc-fp-aarch64.diff, on aarch64 (:59-61).
 
 Corrected: IMU firmware is requested by imu_v11_0.c, not gfx_v11_0.c. The "LinuxKPI symbols not determinable"
-claim: every suspect is present in /usr/src/sys/compat/linuxkpi (BSD-2-Clause), several suspects are not called by
+claim: every suspect is present in <src>/sys/compat/linuxkpi (BSD-2-Clause), several suspects are not called by
 amdgpu at all; the gap is semantic (ACPI notify delivery for ATIF) plus the unbuilt amd64 link. The Framework mux:
 a BIOS "NVIDIA Mux" with Hybrid (panel on iGPU) and Discrete (iGPU fully disabled) modes, no "Advanced Optimus"
 mode found; community source, Framework pages returned 408. Mesa/LLVM minimums from release notes: LLVM 17.0.1,
@@ -47,7 +47,7 @@ ppfeaturemask, dpm, aspm, runpm, gttsize, verbose_attach).
 
 Still open: exact PCI ID and IP versions on the laptop (public snippet only; class match makes the ID moot);
 Framework wiring from official docs; whether acpi_video(4) competes with amdgpu's backlight on this DSDT; an amd64
-fleet host with an AMD GPU; the native NVIDIA buffer-export interface. (The mesa Makefile.common:82 -Dvideo-codecs=all line is now read; the built-package option check is in A4.)
+test host with an AMD GPU; the native NVIDIA buffer-export interface. (The mesa Makefile.common:82 -Dvideo-codecs=all line is now read; the built-package option check is in A4.)
 
 Work packages, critical-path order: A1 base bump to 6.12.110_2 and amd64 build-only with nm -u; A2 DC_FP audit and
 fix dcn35/dcn351/dml2 (dcfpcheck tool); A3 gpufw firmware fetch tool and manifest (/boot/firmware files, no runtime latest channel); A4

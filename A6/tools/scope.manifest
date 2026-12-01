@@ -1,4 +1,4 @@
-# Scope manifest for the A6 Strix delta tools (Track #2614).
+# Scope manifest for the A6 Strix delta tools.
 #
 # One manifest, used by both strix-delta-scan.sh and fetch-scope-commits.sh, so
 # the documented scope and the implemented scope cannot drift apart.

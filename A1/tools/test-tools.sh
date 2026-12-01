@@ -1,5 +1,5 @@
 #!/bin/sh
-# test-tools.sh - positive and negative tests for the A1 tools (Track #2609).
+# test-tools.sh - positive and negative tests for the A1 tools.
 # Positive cases feed each tool good input and require success; negative
 # cases drive it into an error and require the documented status.
 # usage: test-tools.sh      (needs cc and nm; scratch under the repo's tmp/

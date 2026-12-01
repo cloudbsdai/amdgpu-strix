@@ -13,7 +13,7 @@ module was attached, no kernel was rebooted, no package was installed.
 2. Bumped the overlay pin from drm_v6.12.110_1 to drm_v6.12.110_2 in
    cloudbsd-ports-overlay (graphics/drm-612-kmod), with the new distinfo.
 3. Confirmed the four overlay patches still apply to the _2 tree.
-4. Built drm-kmod _2 for amd64 on a fleet amd64 builder, with the Strix IP
+4. Built drm-kmod _2 for amd64 on an amd64 builder, with the Strix IP
    objects in the build, and did not load it.
 5. Built drm-kmod _2 for arm64 on the RX 7600 host, with the same overlay
    patches plus the arm64 DC_FP patch.
@@ -43,7 +43,7 @@ module was attached, no kernel was rebooted, no package was installed.
 | The symbol diff is recorded | met | FINDINGS.md, "Symbol diff" |
 | The overlay patches still apply to _2 | met | FINDINGS.md, "Overlay patches against _2" |
 | The arm64 build's object list contains amdgpu_acpi.o and the dcn35/dcn351 objects (checked by a grep that fails if they are absent) | met | FINDINGS.md, "Strix IP objects in the build" |
-| The RX 7600 attaches and modesets on amp001 with the _2 arm64 build | NOT met | see "What is left" in FINDINGS.md |
+| The RX 7600 attaches and modesets on the arm64 build host with the _2 arm64 build | NOT met | see "What is left" in FINDINGS.md |
 
 The last item is not met, and the reason is stated in FINDINGS.md: it needs a
 kernel module load on the shared host, which this round was not allowed to do.

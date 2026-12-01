@@ -1,6 +1,6 @@
 # A1 findings: base bump to drm_v6.12.110_2, amd64 and arm64 build-only
 
-Track #2609 (child of #2297). Scope and done-when: PLAN.md section 8, entry A1.
+Scope and done-when: PLAN.md section 8, entry A1.
 
 Every command output below was produced on the hosts named. Nothing was loaded,
 no module was attached, no kernel was rebooted, no package was installed.
@@ -190,15 +190,15 @@ defined once, at its first use.
 
 | Symbol | What it is |
 |---|---|
-| `$SRC_AMD64` | the amd64 kernel source tree on freedev006, which carries `compat/linuxkpi` and a `conf/kmod.mk` that defines `LINUXKPI_GENSRCS` |
+| `$SRC_AMD64` | the amd64 kernel source tree on the amd64 builder, which carries `compat/linuxkpi` and a `conf/kmod.mk` that defines `LINUXKPI_GENSRCS` |
 | `$KERN_AMD64` | the built amd64 kernel directory matching `$SRC_AMD64`, holding the `kernel` binary |
-| `$SRC_ARM64` | the arm64 kernel source tree on amp001, the one the running kernel was built from |
+| `$SRC_ARM64` | the arm64 kernel source tree on the arm64 build host, the one the running kernel was built from |
 | `$KERN_ARM64` | the built arm64 kernel directory matching `$SRC_ARM64` |
 | `$OBJ_AMD64`, `$OBJ_ARM64` | the `MAKEOBJDIRPREFIX` of each build, where the object files land |
 
-### amd64, on freedev006
+### amd64, on the amd64 builder
 
-freedev006 is FreeBSD 16.0-CURRENT amd64, 64 CPUs, idle. The `LINUXKPI_GENSRCS`
+The amd64 builder is FreeBSD 16.0-CURRENT amd64, 64 CPUs, idle. The `LINUXKPI_GENSRCS`
 in its `conf/kmod.mk` is what the _2 build-system change needs.
 
     make SYSDIR=$SRC_AMD64 \
@@ -212,7 +212,7 @@ Result: `ALL_EXIT=0`. Built modules:
     amd/amdgpu/amdgpu.ko   drm/drm.ko   ttm/ttm.ko   dmabuf/dmabuf.ko
     radeon/radeonkms.ko   i915/i915kms.ko
 
-freedev006 has no display-class device at all (`pciconf -lv` reports 0), which
+The amd64 builder has no display-class device at all (`pciconf -lv` reports 0), which
 is why the build could not be load-tested there; this is the same gap PLAN.md
 section 7 records ("any amd64 host with an AMD GPU: OPEN, none were
 enumerated").
@@ -255,9 +255,9 @@ source tree.
 
 The package was staged, not installed: nothing was installed on the host.
 
-### arm64, on amp001
+### arm64, on the arm64 build host
 
-amp001 is the RX 7600 host, arm64, 128 CPUs. The build used the same kernel
+The arm64 build host is the RX 7600 host, arm64, 128 CPUs. The build used the same kernel
 source tree the running kernel was built from, so the module matches the kernel
 it will eventually be loaded into:
 
@@ -327,7 +327,7 @@ will be loaded with it, plus `__this_linker_file`, which the loader resolves
 itself (`sys/kern/kern_linker.c`, `linker_file_lookup_symbol`).
 
 The model was validated against the module that is loaded and running on
-amp001 right now, the amdgpu.ko in the RX 7600 test kernel directory, which is
+the arm64 build host right now, the amdgpu.ko in the RX 7600 test kernel directory, which is
 the known-good answer:
 
     undefined symbols: 725
@@ -480,7 +480,7 @@ emits for the module link and which are benign.
 
 ### The RX 7600 attach-and-modeset run (the done-when item not met)
 
-PLAN.md section 8 A1 also asks that the RX 7600 attaches and modesets on amp001
+PLAN.md section 8 A1 also asks that the RX 7600 attaches and modesets on the arm64 build host
 with the _2 arm64 build. That was not done, because it needs a kernel module
 load on the shared host, which this round was not permitted to do.
 
@@ -507,8 +507,8 @@ recorded in section 2 and needs a pull request against
 
 ### Not attempted
 
-- The amd64 build was not load-tested: no fleet amd64 host has an AMD GPU
-  (freedev006 has no display device at all), and the Strix laptop is not
+- The amd64 build was not load-tested: no amd64 host has an AMD GPU
+  (the amd64 builder has no display device at all), and the Strix laptop is not
   reachable.
 - The firmware set was not checked against the _2 tree. The driver requests
   firmware by name and the names did not change between the tags, so the

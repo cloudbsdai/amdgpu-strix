@@ -3,7 +3,7 @@
 # strix-objects.sh - check that a built drm-kmod module really contains the
 # Strix Point IP blocks.
 #
-# Part of the amdgpu Strix Point work package A1 (Track #2609).
+# Part of the amdgpu Strix Point work package A1.
 #
 # usage:
 #   strix-objects.sh <amdgpu.ko>

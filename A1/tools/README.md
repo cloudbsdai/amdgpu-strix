@@ -63,8 +63,8 @@ the LinuxKPI module layout produced the model above.
 The tool was then validated against that same known-good module, which is the
 only honest way to trust a checker:
 
-    $ sh kmod-symbols.sh check <rx7600>/amdgpu.ko \
-        <arm64-kernel-dir>/kernel <rx7600-module-dir>
+    $ sh kmod-symbols.sh check <test-kernel-dir>/amdgpu.ko \
+        <arm64-kernel-dir>/kernel <test-kernel-module-dir>
     undefined symbols: 725
     resolvable: 725
     unresolved: 0
@@ -98,7 +98,7 @@ Check a freshly built amdgpu.ko against the kernel it will be loaded into:
 
 Diff a new build against the one already running:
 
-    sh kmod-symbols.sh diff obj/.../amdgpu.ko <rx7600>/amdgpu.ko
+    sh kmod-symbols.sh diff obj/.../amdgpu.ko <test-kernel-dir>/amdgpu.ko
 
 ## strix-objects.sh
 

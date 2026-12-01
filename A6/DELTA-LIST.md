@@ -1,6 +1,6 @@
 # A6. Strix delta list: 6.12.110 -> 6.14 -> current upstream
 
-Work package A6 of #2297 (child #2614). Reading task: diff the MIT amdgpu/DC/PM sources that
+Work package A6. Reading task: diff the MIT amdgpu/DC/PM sources that
 Strix Point (Radeon 890M, Ryzen AI 9 HX 370) actually executes, list the backport candidates with
 a file path and a one-line reason each, and record the base decision.
 

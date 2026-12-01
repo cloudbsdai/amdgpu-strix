@@ -1,13 +1,13 @@
-# Track #2297: Radeon 890M (Strix Point) on CloudBSD, initial plan
+# Radeon 890M (Strix Point) on CloudBSD, initial plan
 
 Evidence revisions (so file:line claims can be re-checked): drm-kmod is the tree at
-/home/mlapointe/rx7600/drm-kmod on amp001, tag drm_v6.12.110_1 (REPRODUCE.md:34) plus the overlay patches in
-/home/mlapointe/rx7600/patches (including b3-dc-fp-aarch64.diff, which adds DRM_AMD_DC_FP for aarch64); it is a
+<drm-kmod checkout> on the arm64 build host, tag drm_v6.12.110_1 (REPRODUCE.md:34) plus the overlay patches in
+<overlay patches> (including b3-dc-fp-aarch64.diff, which adds DRM_AMD_DC_FP for aarch64); it is a
 plain copy with no .git directory, so there is no commit hash; LINUXKPI_VERSION_NUMBER 61200. Firmware snapshot:
-/home/mlapointe/rx7600/drm-kmod-firmware-20260519. FreeBSD side: /usr/src is not a git tree (git log is not
+<firmware snapshot>. FreeBSD side: <src> is not a git tree (git log is not
 available); it is FreeBSD 16.0-CURRENT, REVISION 16.0 (sys/conf/newvers.sh), the running kernel is
-"#2: Fri Nov 13 00:11:58 UTC 2026" on amp001. Mesa: distfile 26.3-branchpoint in /home/mlapointe/work/gpu/distfiles;
-ports files under /usr/ports. These paths are host-local to amp001, not in this repository; line numbers refer to
+"#2: Fri Nov 13 00:11:58 UTC 2026" on the arm64 build host. Mesa: distfile 26.3-branchpoint in <distfiles>;
+ports files under <ports>. These paths are host-local to the arm64 build host, not in this repository; line numbers refer to
 those revisions.
 
 Status: first investigation, by reading only. Nothing was built, loaded or run. The laptop (Framework Laptop 16,
@@ -19,8 +19,8 @@ sources, no GPL files, no nouveau. Facts that live only in Linux core (for examp
 pci_upstream_bridge semantics) are recorded as open questions.
 
 Refinement pass (second reader): the tree claims below were re-checked by grep against
-/home/mlapointe/rx7600/drm-kmod and the firmware snapshot, the FreeBSD side against the BSD-licensed
-/usr/src/sys/compat/linuxkpi and /usr/src/sys/kern, and the public facts against GitHub, Mesa, LLVM and
+<drm-kmod checkout> and the firmware snapshot, the FreeBSD side against the BSD-licensed
+<src>/sys/compat/linuxkpi and <src>/sys/kern, and the public facts against GitHub, Mesa, LLVM and
 Framework community pages. Lines marked **[corrected]** replace a first-pass claim; **[resolved]** closes an OPEN
 or UNVERIFIED item; items still open are marked OPEN. Section 8 is re-ordered into the critical path and section
 8a adds the knob tables and man pages every work package must ship.
@@ -34,7 +34,7 @@ is no PCI ID table entry to add. The work is therefore not "port a new Linux ver
 existing 6.12 code probe, attach and survive on an APU on amd64 (a path never run on this host, which has only the
 discrete RX 7600 on arm64), (2) pick up Strix fixes made after 6.12.110, (3) the APU-only and mobile-only pieces
 (ACPI, backlight, s2idle, USB4/DP alt mode), and (4) the iGPU/dGPU seam. The riskiest unknown is that nothing in
-the fleet is an RDNA 3.5 APU, so APU-specific code gets its first real run on the laptop.
+the test hosts are an RDNA 3.5 APU, so APU-specific code gets its first real run on the laptop.
 
 ## 1. Hardware identity
 
@@ -58,7 +58,7 @@ What the HX 370 iGPU is (public data; verify on the laptop with the test kit):
 Exact IP versions must be read from the live device (IP discovery table in the BIOS-provided binary or
 amdgpu's own dmesg lines) before relying on the table above. Strix Halo is GC 11.5.1, Krackan GC 11.5.2.
 
-Presence in the drm-kmod tree (paths under /home/mlapointe/rx7600/drm-kmod/drivers/gpu/drm/amd):
+Presence in the drm-kmod tree (paths under <drm-kmod checkout>/drivers/gpu/drm/amd):
 
 | IP | Status | Evidence (file:line) |
 |---|---|---|
@@ -74,8 +74,8 @@ Presence in the drm-kmod tree (paths under /home/mlapointe/rx7600/drm-kmod/drive
 | DCN 3.5 | present for 3.5.0 and 3.5.1 | amdgpu_dm/amdgpu_dm.c:1283, 1902, 2381, 2503, 5063; resource/dcn35 and dcn351; Makefile dml/dcn35, dml/dcn351, dml2, clk_mgr/dcn35 etc. |
 | DMUB firmware | present | amdgpu_dm.c:150 (dcn_3_5_dmcub.bin), :153 (dcn_3_5_1) |
 | IH/NBIO/MMHUB/HDP/UMSCH | present | Makefile lines 449-571 (ih_v6_1, nbio_v7_11, mmhub_v3_3, hdp_v6_0, umsch_mm_v4_0, isp_v4_1_x) |
-| ACPI (ATIF/ATCS/VFCT) | built on amd64 and on aarch64; only an amd64 laptop has the ATIF/ATCS objects to run it against **[corrected]** | kconfig.mk:64-68 (ACPI, ACPI_SLEEP on amd64/i386), :55-58 (ACPI on aarch64); amd/amdgpu/Makefile:1169-1170 builds amdgpu_acpi.c when KCONFIG has ACPI*; amdgpu_acpi.c:42-50 has a FreeBSD block; the existing arm64 object tree (rx7600/drmobj-arm64gpu) already holds amdgpu_acpi.o |
-| s0ix helpers | present; the sleep-state variable is provided by FreeBSD linuxkpi **[resolved]** | amdgpu_acpi.c:1403, 1504, 1517 read pm_suspend_target_state (the s0ix function is defined at :1514, its test at :1517); /usr/src/sys/compat/linuxkpi/common/src/linux_acpi.c:62,132,136,150 defines it and sets PM_SUSPEND_TO_IDLE on POWER_STYPE_SUSPEND_TO_IDLE, PM_SUSPEND_MEM on POWER_STYPE_FW_SUSPEND, PM_SUSPEND_ON at resume |
+| ACPI (ATIF/ATCS/VFCT) | built on amd64 and on aarch64; only an amd64 laptop has the ATIF/ATCS objects to run it against **[corrected]** | kconfig.mk:64-68 (ACPI, ACPI_SLEEP on amd64/i386), :55-58 (ACPI on aarch64); amd/amdgpu/Makefile:1169-1170 builds amdgpu_acpi.c when KCONFIG has ACPI*; amdgpu_acpi.c:42-50 has a FreeBSD block; the existing arm64 object tree (the arm64 object tree) already holds amdgpu_acpi.o |
+| s0ix helpers | present; the sleep-state variable is provided by FreeBSD linuxkpi **[resolved]** | amdgpu_acpi.c:1403, 1504, 1517 read pm_suspend_target_state (the s0ix function is defined at :1514, its test at :1517); <src>/sys/compat/linuxkpi/common/src/linux_acpi.c:62,132,136,150 defines it and sets PM_SUSPEND_TO_IDLE on POWER_STYPE_SUSPEND_TO_IDLE, PM_SUSPEND_MEM on POWER_STYPE_FW_SUSPEND, PM_SUSPEND_ON at resume |
 | DCN 3.6 / GC 11.5.3 | lacking (not Strix Point) | no dcn36 directory in display/dc/resource; firmware dcn_3_6_dmcub.bin and gc_11_5_3 exist in the firmware tree for a later part |
 | Newer RDNA 3.5 / 4m parts | lacking, not needed for 890M | public Phoronix notes on GFX 11.5.6 and GFX12.1 |
 
@@ -84,11 +84,11 @@ Partly present or risky inside "present":
   our overlay patch b3-dc-fp-aarch64.diff, on aarch64 (:59-61; upstream drm-kmod does not set it there). Both
   architectures build the dcn35/dcn351/dml2 objects (the arm64 object tree holds dcn35_*.o), so the amd64 path needs
   kernel FPU save/restore in the DC_FP_START wrapper and every fix in A2 changes arm64-built code too. On arm64 the RX 7600 work found an
-  unguarded dml_init_instance (see /home/mlapointe/rx7600/RESULT.md step 3); the same class of bug may exist in the
+  unguarded dml_init_instance (see the arm64 build notes step 3); the same class of bug may exist in the
   dcn35/dcn351/dml2 code but amd64 behaviour is unproven here. **[resolved: yes]** The same bug is present:
   display/dc/resource/dcn35/dcn35_resource.c:1972 and dcn351/dcn351_resource.c:1950 call dml_init_instance()
   (FP code) with no DC_FP_START/END around it, exactly the dcn321 case fixed by
-  /home/mlapointe/rx7600/patches/patch-dcn321-dml-init-fp.diff. The other dcn35 FP entry points are guarded:
+  <overlay patches>/patch-dcn321-dml-init-fp.diff. The other dcn35 FP entry points are guarded:
   dcn35_resource.c:1749-1751 (dcn35_decide_zstate_support), dml2/dml2_wrapper.c:739-747 and 789-797
   (dml2_init), dml/dcn35/dcn35_fpu.c:501-503; the resource funcs point at *_fpu functions that callers wrap.
   dcn35_clk_mgr.c and dcn35_smu.c contain no float/double. A full static scan (every double/float user in
@@ -139,8 +139,8 @@ Recommended approach:
    chase "latest" blindly.
 
 LinuxKPI functions needed that FreeBSD may lack **[corrected: mostly resolved by reading
-/usr/src/sys/compat/linuxkpi (BSD-2-Clause)]**. Every symbol the APU-only paths call was looked up in
-/usr/src/sys/compat/linuxkpi/common/{include,src}; all of the first-pass suspects are present:
+<src>/sys/compat/linuxkpi (BSD-2-Clause)]**. Every symbol the APU-only paths call was looked up in
+<src>/sys/compat/linuxkpi/common/{include,src}; all of the first-pass suspects are present:
 
 | Symbol (caller) | linuxkpi | Note |
 |---|---|---|
@@ -161,14 +161,14 @@ LinuxKPI functions needed that FreeBSD may lack **[corrected: mostly resolved by
 Not called by amdgpu at all (first-pass suspects struck): acpi_get_first_physical_node, acpi_video_get_backlight_type,
 acpi_lid_open, cpu_feature_enabled, pm_suspend_via_firmware (declared in linuxkpi but unused here). So the expected
 gap is not missing symbols but semantics: (a) ACPI notify delivery for ATIF, (b) a FreeBSD build has never linked
-the Strix IP objects on amd64 here, so the nm -u check (build-only, fleet amd64 host) stays as the proof, (c) TTM
+the Strix IP objects on amd64 here, so the nm -u check (build-only, amd64 host) stays as the proof, (c) TTM
 GTT behaviour with a large UMA/GTT split (section 5). Standing rule: AMD stays on drm-kmod/LinuxKPI; any LinuxKPI
 addition is for AMD/Intel only, nothing new for NVIDIA.
 
 ## 3. Firmware
 
 The firmware is loaded by name through request_firmware. Files per IP block for Strix Point (names exist in
-/home/mlapointe/rx7600/drm-kmod-firmware-20260519/amdgpukmsfw-files and the ports flavours of
+<firmware snapshot>/amdgpukmsfw-files and the ports flavours of
 graphics/gpu-firmware-amd-kmod):
 
 | Block | Files | Where requested |
@@ -192,7 +192,7 @@ vpe_6_1_0, dcn_3_5, isp_4_1_1, umsch_mm_4_0_0). Comparison with the RX 7600 set 
 gc_11_0_2, psp_13_0_7, smu_13_0_7, sdma_6_0_2, vcn_4_0_4, dcn_3_2_1. Strix adds vpe_6_1_0, isp, umsch_mm and drops
 smu_*; psp changes from sos+ta to toc+ta; gc adds a mes_2 file alongside mes1.
 
-Delivery rule (Mark): we never commit or package the firmware blobs. Existing FreeBSD practice is to ship them as
+Delivery rule (project owner): we never commit or package the firmware blobs. Existing FreeBSD practice is to ship them as
 kmods built from a committed copy of linux-firmware; that does not satisfy our rule. Plan: a small fetch tool
 (devd-driven, auto, no manual step) gpufw that on attach of 1002:150e downloads the manifest's files from the
 linux-firmware repository over HTTPS, verifies each sha256 against the manifest committed in our repo, and installs
@@ -216,9 +216,9 @@ Design rules **[corrected after review]**:
   on the console and in --json names the missing file, the target directory and the command to run
   (gpufw fetch --device 1002:150e).
 **[resolved]** Lookup order on FreeBSD (BSD sources): linuxkpi request_firmware
-(/usr/src/sys/compat/linuxkpi/common/src/linux_firmware.c:59-130) calls firmware_get_flags() with the name as
+(<src>/sys/compat/linuxkpi/common/src/linux_firmware.c:59-130) calls firmware_get_flags() with the name as
 requested ("amdgpu/gc_11_5_0_pfp.bin"), then the basename, then the '/', '.', '-' flattened forms. firmware(9)
-(/usr/src/sys/kern/subr_firmware.c:340-372) first tries to kldload a module named after the image, and when that
+(<src>/sys/kern/subr_firmware.c:340-372) first tries to kldload a module named after the image, and when that
 fails reads the plain file /boot/firmware/<imagename> (fw_path at :267, try_binary_file at :270-299; the single
 path element is a documented TODO). Registered names that look like absolute paths also match requests for the
 trailing components (:160-176). So the fetch tool writes exactly /boot/firmware/amdgpu/<file>.bin, no kmods, no
@@ -232,7 +232,7 @@ The 20260519 snapshot is recent. Record the sha256 of each file the laptop test 
 ## 4. Userspace
 
 Mesa in ports: graphics/mesa-dri, mesa-libs MESAVERSION 26.2.2; graphics/mesa-devel tracks 26.3-branchpoint;
-libdrm 2.4.134. Mesa source seen (distfile 26.3-branchpoint in /home/mlapointe/work/gpu/distfiles): Strix Point is CHIP_STRIX1
+libdrm 2.4.134. Mesa source seen (distfile 26.3-branchpoint in <distfiles>): Strix Point is CHIP_STRIX1
 ("Ryzen AI 360-375") in src/amd/common/amd_family.h:130; Strix Halo is CHIP_STRIX_HALO. So the identifier Mesa
 uses is STRIX1, GFX level 11.5.
 
@@ -265,7 +265,7 @@ same stack is untested on AMD hardware here.
   performance, power) objects are on the iGPU device node. VFCT (VBIOS image in ACPI) is the VBIOS source on APUs;
   amdgpu_bios.c reads it. The Radeon expansion-card VBIOS is not applicable. Needs: ACPI namespace lookup for the PCI
   device via the FreeBSD acpi_get_handle path used by the amdgpu_acpi.c FreeBSD block (line 42). Can be tested
-  on a fleet host as a compile check only; the objects are in the laptop's tables. Dump the laptop DSDT/SSDT/VFCT with
+  on a test host as a compile check only; the objects are in the laptop's tables. Dump the laptop DSDT/SSDT/VFCT with
   the test kit (acpidump) to read ATIF/ATCS presence, without reading any GPL code.
 - Backlight **[resolved]**: amdgpu_dm.c:4853-4877 registers a native backlight device; linuxkpi answers
   acpi_video_backlight_use_native() = true unconditionally (include/acpi/video.h:77-81) and
@@ -286,7 +286,7 @@ same stack is untested on AMD hardware here.
 - USB4 and DP alt mode: the Framework 16 USB-C ports drive DP alt mode through the AMD USB4 router and the PD
   controller. Display over USB-C (DCN DIO link encoders, USB4 DPIA in DC: dcn35 dpia code in dc/link) requires
   a working USB4 host router driver and a PD driver on FreeBSD. **[resolved, partly]** FreeBSD CURRENT has
-  thunderbolt(4) (/usr/src/sys/dev/thunderbolt, BSD-2-Clause, amd64 only per conf/files.amd64:390-393) with a
+  thunderbolt(4) (<src>/sys/dev/thunderbolt, BSD-2-Clause, amd64 only per conf/files.amd64:390-393) with a
   generic USB4 NHI class match (nhi_pci.c:101-102, PCIP_SERIALBUS_USB_USB4), so the AMD USB4 host router would
   attach; it is commented out of GENERIC because it "breaks suspend/resume in some instances"
   (amd64/conf/GENERIC:346-348). There is no Type-C port manager or PD/UCSI driver in the tree (no dev/typec,
@@ -338,8 +338,8 @@ same stack is untested on AMD hardware here.
 ## 6. arm64
 
 The HX 370 is amd64 only. For arm64 this means: the same amdgpu driver and firmware on arm64 hosts with discrete cards
-of the same RDNA generation. The RX 7600 (Navi 33, gc_11_0_2, DCN 3.2.1) on amp001 (Ampere Altra) already runs
-console and a Wayfire desktop (RESULT.md), using the arm64 patches in /home/mlapointe/rx7600/patches
+of the same RDNA generation. The RX 7600 (Navi 33, gc_11_0_2, DCN 3.2.1) on the arm64 build host (Ampere Altra) already runs
+console and a Wayfire desktop (the arm64 build notes), using the arm64 patches in <overlay patches>
 (linuxkpi io, align fixup, DC_FP on aarch64). Phoenix/Hawk Point/Strix are APUs with no arm64 host. Consequences:
 - Everything Strix-specific (GC 11.5, DCN 3.5, SMU 14.0.0 APU path, ACPI ATIF on the iGPU node) cannot run against
   hardware on arm64 that we have, even though the objects are compiled there.
@@ -347,22 +347,22 @@ console and a Wayfire desktop (RESULT.md), using the arm64 patches in /home/mlap
   (build-only check for the new overlay patches). Keep new APU code behind generic IP-version checks so it does not
   break arm64.
 - Dedicated RDNA 3.5 cards do not exist. The closest dGPU generations are RDNA 3 (RX 7600 here). The DCN 3.5 display code is not
-  exercised by any fleet card; DCN 3.2.1 is the nearest (shared hwss, dio, dccg, dml2 core).
+  exercised by any test card; DCN 3.2.1 is the nearest (shared hwss, dio, dccg, dml2 core).
 Not every WP is behaviour-neutral on arm64: A1 (base pin _2) and A2 (DC_FP guards in dcn35_resource.c and
 dcn351_resource.c) change code that arm64 also compiles and links (amdgpu_acpi.c and the dcn35/dcn351 objects are
-in the arm64 build; DC_FP is on there through our overlay patch). The RX 7600 attach-and-modeset run on amp001 is
+in the arm64 build; DC_FP is on there through our overlay patch). The RX 7600 attach-and-modeset run on the arm64 build host is
 therefore a done-when item of both A1 and A2, and each WP carries an arm64 build check.
 
 ## 7. Fleet-first test path
 
 Fleet GPUs sharing IP with Strix Point:
-- RX 7600 on amp001 (arm64): GC 11.0.2, SDMA 6.0.2, VCN 4.0.4, DCN 3.2.1, PSP 13.0.7, SMU 13.0.7, MES 11.0.2, IH 6.0,
+- RX 7600 on the arm64 build host (arm64): GC 11.0.2, SDMA 6.0.2, VCN 4.0.4, DCN 3.2.1, PSP 13.0.7, SMU 13.0.7, MES 11.0.2, IH 6.0,
   NBIO 7.x. Shared code: soc21, gfx_v11_0 (same file, different IP-version branches), mes_v11_0, sdma_v6_0, vcn_v4_0
   family, DC core, amdgpu_dm, DML2, memory manager, PM framework. It can prove: GFX11/MES/SDMA ring bring-up, command
   submission with RADV and radeonsi, DC atomic modeset, dma-buf import/export, video decode on VCN 4.x, the generic
   amdgpu suspend/resume path, the firmware fetch tool end to end (with RX 7600 firmware names), and the JSONL test
   recorder.
-- Any other AMD GPU on amd64 fleet hosts (OPEN: none were enumerated in this pass). If an amd64 host with Phoenix
+- Any other AMD GPU on amd64 hosts (OPEN: none were enumerated in this pass). If an amd64 host with Phoenix
   or Hawk Point APU (GC 11.0.1/11.0.4, DCN 3.1.4 or 3.5) existed it would be the best APU proxy; none known.
 - What cannot be proven off-laptop: APU memory (UMA carve-out), PSP 14.0.0 TOC load, SMU 14.0.0 APU interface, DCN 3.5
   display paths, ATIF, eDP PSR/Panel Replay, USB4/DPIA, s2idle on this firmware, the NVIDIA seam.
@@ -371,7 +371,7 @@ Fleet GPUs sharing IP with Strix Point:
   handling is the first thing to prove). Static scan of dcn35/dcn351/dml2 call sites for FP outside DC_FP_START
   (as done for dcn32). QEMU does not model amdgpu hardware; no virtual proof.
 
-Live-image test kit (a stripped-down CloudBSD live image from the normal release flow, run by Mark):
+Live-image test kit (a stripped-down CloudBSD live image from the normal release flow, run by the project owner):
 contents: the drm-kmod amd64 build, the firmware fetch tool and manifest, mesa-dri/mesa-libs/vulkan-tools/libva-utils/mesa-demos,
 drm_info, acpidump/devinfo, a one-shot boot entry, a self-recording runner. It records JSONL, one object per test,
 fields: version (schema number plus integer parts), host identity (DMI product, BIOS version, kernel, drm-kmod
@@ -384,28 +384,28 @@ and without NVIDIA present, (8) S0ix residency counters if exposed, (9) hot-plug
 with iGPU scanout via buffer sharing, (11) PSR on/off compare, (12) tunable read-back: after load, every tunable the profile set is read back with sysctl
 compat.linuxkpi.<name> and the step fails if it is absent or its value differs from the profile, and the kit validates
 the profile against the accepted-value table before writing loader.conf. Results are reported with the one-shot boot environment (BE) approach
-(self-recording, return to the normal BE); the kit must mark each test as unreachable-without-laptop where fleet hosts
+(self-recording, return to the normal BE); the kit must mark each test as unreachable-without-laptop where test hosts
 cannot run it.
 
-## 8. Work packages (proposed children of #2297), critical-path order
+## 8. Work packages (proposed work packages), critical-path order
 
-Ordering rule: everything provable on fleet hosts comes first and must be green before the live image is cut;
+Ordering rule: everything provable on test hosts comes first and must be green before the live image is cut;
 the first laptop milestone is a KMS console on the eDP panel; Vulkan/GL, video, s2idle and the NVIDIA seam follow
 and each only needs the previous laptop result. Every WP: amd64 and arm64 build check (the Strix files must stay
 buildable on arm64 even though nothing arm64 runs them), negative unit tests for every error path, man page
 (mandoc -T lint) for every user-visible interface, --json/--jsonl with a versioned schema for every tool, versions
-as string plus integer parts, no vendor lists in shared tooling (provider registry). Phases: A fleet-only,
+as string plus integer parts, no vendor lists in shared tooling (provider registry). Phases: A host-only,
 B first laptop boot, C laptop follow-ups.
 
 ### A1. Base bump and amd64 build-only of the Strix IP blocks
 Scope: move the overlay pin from drm_v6.12.110_1 to drm_v6.12.110_2 (read the delta first; it is the head of
-upstream 6.12-lts), build drm-kmod for amd64 on a fleet amd64 builder with the Strix objects (gfx_v11_0 11.5.0
+upstream 6.12-lts), build drm-kmod for amd64 on an amd64 builder with the Strix objects (gfx_v11_0 11.5.0
 branches, psp 14.0.0 via psp_v13_0, smu_v14_0_0_ppt, vcn_v4_0_5, vpe_v6_1, dcn35/dcn351/dml2, amdgpu_acpi.c), do
 not load it; run nm -u against the target kernel and diff with the arm64 RX 7600 build's list; build arm64 too.
 Depends on: none. Done when: both builds link with zero unresolved symbols outside the kernel/linuxkpi export set,
 the symbol diff is recorded, the overlay patches still apply to _2, the arm64 build's object list contains
 amdgpu_acpi.o and the dcn35/dcn351 objects (checked by a grep that fails if they are absent), and the RX 7600 attaches
-and modesets on amp001 with the _2 arm64 build (the base bump changes arm64 source). Test without laptop: build checks
+and modesets on the arm64 build host with the _2 arm64 build (the base bump changes arm64 source). Test without laptop: build checks
 plus the RX 7600 run. Test on laptop: none.
 
 ### A2. DC_FP audit and fix for dcn35, dcn351, dml2 and dml21
@@ -414,7 +414,7 @@ dml/dcn35,dml/dcn351,dml2,dml2/dml21,clk_mgr/dcn35} for calls outside DC_FP_STAR
 small tool (dcfpcheck, table + --json, man page) so it reruns on every base bump; fix the two confirmed sites
 (dcn35_resource.c:1972, dcn351_resource.c:1950 dml_init_instance) as overlay patches like patch-dcn321-dml-init-fp.
 Depends on: A1. Done when: the scanner reports zero unguarded sites for dcn32/dcn321/dcn35/dcn351/dml2, the RX 7600
-on amp001 attaches and modesets with the patched tree (the guards are compiled on arm64 too), and arm64 builds. Test without laptop: RX 7600 attach and modeset
+on the arm64 build host attaches and modesets with the patched tree (the guards are compiled on arm64 too), and arm64 builds. Test without laptop: RX 7600 attach and modeset
 (shares dml2 and the DC core). Test on laptop: covered by B1 (no FP panic during DC init).
 
 ### A3. Firmware fetch tool (gpufw) and manifest
@@ -427,9 +427,9 @@ temp name with O_EXCL|O_NOFOLLOW, verify sha256, rename() into /boot/firmware/am
 target_dir. devd rule on attach of vendor 0x1002 display class; an rc script (REQUIRE NETWORKING) that fetches, re-hashes
 every manifest file and only then kldloads amdgpu (amdgpu is not in kld_list); a failure message naming the file,
 the directory and the command to run; --json status; man pages gpufw(8), gpufw.conf(5). Knobs in 8a. Depends on:
-A1, whose built driver objects carry the MODULE_FIRMWARE strings the manifest is generated from. Done when: on amp001
+A1, whose built driver objects carry the MODULE_FIRMWARE strings the manifest is generated from. Done when: on the arm64 build host
 the amdgpukmsfw kmods are removed, gpufw places the Navi 33 set, amdgpu attaches from the
-files (dmesg shows the firmware versions); the Strix set resolves and verifies on a fleet host without a device (dry
+files (dmesg shows the firmware versions); the Strix set resolves and verifies on a test host without a device (dry
 run by PCI ID 1002:150e) and the dry run fails unless the PCI-ID-derived set equals the set extracted from the driver
 objects; and these negative tests pass: (1) a manifest or listing entry named ../../tmp/pwn.bin is refused and
 nothing is written outside target_dir; (2) a source serving a modified blob with a recomputed manifest is refused
@@ -442,7 +442,7 @@ dmesg shows every Strix firmware loaded from /boot/firmware.
 ### A4. Userspace verification set on amd64 and the RX 7600
 Scope: confirm mesa-dri radv/radeonsi/VAAPI options and the LLVM used on amd64 packages, libva and libva-utils,
 vulkan-tools, mesa-demos, drm_info, ffmpeg with vaapi; headless RADV compute and radeonsi EGL smoke tests that need
-no display; run them on amp001 (arm64 RX 7600) and on an amd64 host with llvmpipe as the baseline. Depends on:
+no display; run them on the arm64 build host (arm64 RX 7600) and on an amd64 host with llvmpipe as the baseline. Depends on:
 none. Done when: the package list and options are fixed in the overlay, the mesa-dri build options are checked
 (radv, radeonsi, VAAPI and -Dvideo-codecs=all from Makefile.common:82 are present in the built package, not only
 in the ports Makefile), the smoke tests pass on the RX 7600 and emit JSONL. Test without laptop: all. Test on laptop: C1 and C2 reuse the same steps.
@@ -452,7 +452,7 @@ Scope: the stripped-down CloudBSD live image through the normal release flow wit
 devinfo, pciconf, backlight(8); a self-recording runner with a versioned JSON Schema, one object per step, the
 fields listed in section 7; a one-shot boot entry that returns to the normal BE; a loader profile "first light"
 (8a); each step marks itself pass/fail/skip/unreachable; man page gpukit(8), schema shipped and validated. Depends
-on: A1, A2, A3, A4. Done when: the kit runs unattended on a fleet amd64 host (llvmpipe, no AMD GPU) and on amp001, the
+on: A1, A2, A3, A4. Done when: the kit runs unattended on a amd64 host (llvmpipe, no AMD GPU) and on the arm64 build host, the
 output validates against the schema, and the image builds through the release job for amd64. Test without laptop:
 all. Test on laptop: every B/C step is a kit step.
 
@@ -520,7 +520,7 @@ Done when: a USB-C display works, or the gap (Type-C/PD manager, thunderbolt(4) 
 evidence. Test without laptop: none. Test on laptop: as scoped.
 
 ### C7. Strix backports and regression run
-Scope: apply the A6 candidates as overlay patches, rerun the RX 7600 kit on amp001 and the laptop kit, arm64 build
+Scope: apply the A6 candidates as overlay patches, rerun the RX 7600 kit on the arm64 build host and the laptop kit, arm64 build
 check. Depends on: A6, A5, B1. Done when: no regression on the RX 7600, the laptop kit is at least as green, arm64
 builds.
 
@@ -552,9 +552,9 @@ carries return_be or verify is rejected by the schema). Changing either is a cod
 
 Man pages: gpufw(8), gpufw.conf(5), gpukit(8), dcfpcheck(1), plus the loader.conf profile documented in a
 cloudbsd-amdgpu(7) page that lists the tunables above with the same tables. READMEs carry our date-based version,
-no Track numbers.
+no ticket numbers.
 
-## 9. Open questions for Mark (with recommendations)
+## 9. Open questions for the project owner (with recommendations)
 
 1. Baseline: stay on 6.12-lts (now drm_v6.12.110_2) with backports, or move to the drm_v6.14 tag (master, no lts
    branch)? Recommend: stay on 6.12-lts; the RX 7600, arm64 patches and i915 depend on it, and 6.14 has no upstream
@@ -571,7 +571,7 @@ no Track numbers.
    module.
 7. BIOS mode on the laptop: Hybrid first (iGPU owns the panel, the dGPU offloads), Discrete ("NVIDIA GPU-Only",
    iGPU disabled) only for the NVIDIA work? Recommend: yes; Discrete mode has no amdgpu content.
-8. Is there an amd64 fleet host with any AMD GPU for the amd64 DC_FP and load proof? None was enumerated here.
+8. Is there an amd64 test host with any AMD GPU for the amd64 DC_FP and load proof? None was enumerated here.
    Recommend: if none, accept that B1 is the first amd64 AMD load and keep A1/A2 as build-and-scan only.
 9. Sleep: the platform s2idle work (LPS0, EC, wake sources) is owned by the sleep program; may C3 land after it, with
    fw_suspend cycles on the RX 7600 earlier? Recommend: yes.
