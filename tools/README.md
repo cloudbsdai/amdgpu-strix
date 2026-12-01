@@ -18,8 +18,8 @@ Run them from the repository root as `sh tools/<name>`; the tests are in
 
 ### What it does
 
-    kmod-symbols.sh check <module.ko> <kernel-binary> <resolver-dir> [<resolver.ko> ...]
-    kmod-symbols.sh diff  <module-a.ko> <module-b.ko>
+    sh tools/kmod-symbols.sh check <module.ko> <kernel-binary> <resolver-dir> [<resolver.ko> ...]
+    sh tools/kmod-symbols.sh diff  <module-a.ko> <module-b.ko>
 
 `check` prints the undefined symbols of the module that nothing can resolve.
 A module is loadable only when that list is empty. It prints the count of
@@ -94,18 +94,18 @@ with the elftoolchain `nm`.
 
 Check a freshly built amdgpu.ko against the kernel it will be loaded into:
 
-    sh kmod-symbols.sh check \
+    sh tools/kmod-symbols.sh check \
         obj/.../amd/amdgpu/amdgpu.ko \
         <kernel-dir>/kernel \
         <module-dir>
 
 Diff a new build against the one already running:
 
-    sh kmod-symbols.sh diff obj/.../amdgpu.ko <test-kernel-dir>/amdgpu.ko
+    sh tools/kmod-symbols.sh diff obj/.../amdgpu.ko <test-kernel-dir>/amdgpu.ko
 
 ## strix-objects.sh
 
-    strix-objects.sh <object-dir> [<object-dir> ...]
+    sh tools/strix-objects.sh <object-dir> [<object-dir> ...]
 
 Searches an object tree (the `MAKEOBJDIRPREFIX` of a drm-kmod build) for the
 object files the Strix Point IP blocks need, and exits nonzero when any of
@@ -125,11 +125,11 @@ when an object is missing.
 The check is proved falsifiable: pointed at an empty directory it reports all
 eleven objects missing and exits 2.
 
-    sh strix-objects.sh <object-dir>
+    sh tools/strix-objects.sh <object-dir>
 
 ## summarize-build-log.sh
 
-    summarize-build-log.sh <build.log>
+    sh tools/summarize-build-log.sh <build.log>
 
 A drm-kmod build log is mostly compiler command lines: megabytes of it, and
 none of it evidence. This prints what is evidence - the log size, every
@@ -137,7 +137,7 @@ compile diagnostic (`error:` and `warning:`, with the compiler command lines
 filtered out), the modules produced, and the exit status - so the result can
 be kept in a repository instead of the raw log.
 
-    sh summarize-build-log.sh <build.log>
+    sh tools/summarize-build-log.sh <build.log>
 
 Used to make the summaries in `docs/build-evidence/`.
 
