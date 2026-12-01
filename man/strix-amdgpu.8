@@ -74,7 +74,10 @@ there (see
 .Sx MODULE BUILD ) .
 .It Cm tunables
 Print each loader tunable the package writes, what values it accepts, and the
-value chosen for the GPU found.
+value chosen for the GPU found, then the runtime settings (see
+.Sx PANEL CHECK ) .
+Refused with exit status 3 when no supported GPU is found or the table has no
+row for it: nothing is printed then, never an empty value or another chip's.
 With
 .Fl -json
 one object.
@@ -91,7 +94,7 @@ Report whether this is a supported laptop and what module the kernel needs.
 Exit status 3 when it is not.
 .It Cm status
 Report what is installed and whether it is healthy.
-.It Cm load Op Fl -fetch Op Fl -wait Ar seconds
+.It Cm load Op Fl -auto Op Fl -fetch Op Fl -wait Ar seconds
 Check the installed module against the running kernel and every firmware file
 against the manifest, print what will be loaded, load the driver, then read
 the kernel messages and the sysctl tree to see whether the panel lit
@@ -104,7 +107,13 @@ needed.
 With
 .Fl -fetch
 missing firmware is fetched first.
-This is what the rc script and the devd rule run.
+This is what the rc script and the devd rule run, with
+.Fl -auto :
+a boot-time load that finds the boot guard does not load amdgpu (see
+.Sx BOOT GUARD ) .
+A plain
+.Nm Cm load
+is the retry and ignores the guard.
 amdgpu is not in
 .Va kld_list ;
 nothing loads it without these checks.
@@ -195,6 +204,10 @@ set to half of
 .Va hw.ncpu .
 A module not marked as linked by LLD is refused: a GNU-linked module will not
 unload.
+The build is reproducible: the compiler maps the work directory, the object
+directory and the kernel source path to fixed names
+.Pq Fl ffile-prefix-map , Fl fdebug-prefix-map ,
+so two builds of the same sources give modules with the same sha256.
 Each refusal is one message and one next step: no network, source that does
 not match, missing compiler, a full disk, a patch that does not apply.
 The result is installed into
@@ -224,15 +237,73 @@ After the load the check reads
 and the sysctl tree, looking for the patterns in
 .Pa share/strix-amdgpu/panel.markers :
 amdgpu registered, the display core initialised, and a connector reported
-connected or the console moved onto the amdgpu frame buffer.
+connected, and the backlight device
+.Pq Pa /dev/backlight , Xr backlight 8
+reporting a brightness above zero.
+The panel is
+.Em lit
+only when all of these hold, so a connected connector with the backlight off
+is not lit.
 It waits up to
 .Ev STRIX_PANEL_WAIT
-seconds.
+seconds for the driver to attach, then up to
+.Ev STRIX_PANEL_CONNECTOR_WAIT
+seconds for a connector and the backlight that appear late.
+Both are runtime settings in the table of accepted values: an integer from 0
+to 999 and from 0 to 300 (defaults 20 and 30); anything else is refused with
+exit status 2, never clamped.
+.Nm Cm tunables
+lists them.
+The result is one of
+.Em lit ,
+.Em dark
+(the reasons are printed), or
+.Em unknown :
+a kernel message buffer, sysctl tree or backlight that cannot be read is
+unknown, never dark, unless the evidence that could be read already shows the
+panel dark.
 If the panel would stay dark it says why, on the console as well, with the
 one-line way back
 .Pq Ic strix-amdgpu uninstall && shutdown -r now .
 The matched lines are kept in
 .Pa /var/db/strix-amdgpu/panel.evidence .
+.Sh BOOT GUARD
+Loading a graphics driver can leave a laptop with a dark panel.
+Before it loads amdgpu,
+.Nm Cm load
+records
+.Pa /var/db/strix-amdgpu/boot-guard
+as
+.Em loading .
+A lit panel removes the file.
+Otherwise it stays, as
+.Em failed
+(the module did not load),
+.Em dark
+(the panel check said dark),
+.Em unconfirmed
+(the panel check could not tell) or still
+.Em loading
+(the machine hung or lost power during the load).
+At the next boot the rc script and the devd rule run
+.Nm Cm load Fl -auto ,
+which does not load amdgpu while the file exists.
+It prints why, on the console as well, and how to retry:
+.Pp
+.Dl strix-amdgpu load
+.Pp
+The machine then starts on the firmware frame buffer.
+A plain
+.Cm load
+ignores the guard: it loads the driver if it is not loaded (it does not unload
+one that is) and checks the panel again, which may leave the panel dark again;
+a lit panel clears it, and the next boot loads the driver again.
+If the guard cannot be written, nothing is loaded.
+After a dark panel the next boot is already safe; run
+.Nm Cm uninstall
+only to remove the driver.
+.Cm uninstall
+removes the guard.
 .Sh FIRMWARE
 Firmware is never part of the package.
 The manifest in the package names every file with its size and sha256, and the
@@ -292,7 +363,14 @@ before a build (default 6144).
 .It Ev STRIX_BUILD_LOG
 Where the build log goes (default beside the built modules).
 .It Ev STRIX_PANEL_WAIT
-Seconds the panel check waits for the driver to finish attaching (default 20).
+Seconds the panel check waits for the driver to finish attaching
+(0 to 999, default 20).
+.It Ev STRIX_PANEL_CONNECTOR_WAIT
+Seconds the panel check waits for a connector and the backlight after the
+display core is up (0 to 300, default 30).
+.It Ev STRIX_BACKLIGHT_DIR
+Test only: the directory the panel check reads backlight nodes from (default
+.Pa /dev/backlight ) .
 .It Ev STRIX_TOOLBIN
 Test only: the directory holding the toolchain (default
 .Pa /usr/bin ) .

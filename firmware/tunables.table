@@ -12,3 +12,11 @@ knob compat.linuxkpi.amdgpu_runpm set -2 -1 0 1 2
 first strix compat.linuxkpi.amdgpu_dcdebugmask 0xc10
 first strix compat.linuxkpi.amdgpu_runpm 0
 first navi33 compat.linuxkpi.amdgpu_dcdebugmask 0x410
+# Runtime settings the tool reads when it runs (not loader tunables, never written to
+# loader.conf). Each is overridden by the environment variable STRIX_ plus the name in
+# capitals; a value outside LO..HI is refused, never clamped. Seconds.
+#   runtime NAME range LO HI default D
+runtime panel_wait           range 0 999 default 20
+runtime panel_connector_wait range 0 300 default 30
+describe panel_wait seconds to wait for the driver to attach and the display core to start
+describe panel_connector_wait seconds to wait for a connector and the backlight after the display core is up

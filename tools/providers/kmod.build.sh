@@ -189,7 +189,12 @@ kmod_build() { # kmod_build SRCDIR OUT ARCH K IDENT
 	_log=${STRIX_BUILD_LOG:-$_od/build.log}
 	_obj=$WORK/obj; mkdir -p "$_obj"
 	say "building amdgpu for $K_ARCH kernel $K_K ($K_IDENT) with -j$_j; this takes a while" >&2
-	kb_make() { env PATH="$_b:/bin:$PATH" LD=ld.lld OBJCOPY="$_b/objcopy" MAKEOBJDIRPREFIX="$_obj" "$_b/make" SYSDIR="$_sys" WITHOUT_CTF=yes DEBUG_FLAGS= KMODS="dmabuf ttm drm amd" "$@"; }
+	# Reproducible: the work directory is random, so the paths it holds are mapped to fixed ones in
+	# everything the compiler embeds (__FILE__, assert text, debug info). Two builds of the same
+	# tree then give the same bytes.
+	case "$KB_TREE$_obj$_sys" in *[!A-Za-z0-9._/+-]*) die 2 "the build paths contain characters outside A-Za-z0-9._/+-" "set TMPDIR to a plain path" ;; esac
+	_cc="$_b/cc -ffile-prefix-map=$KB_TREE=/drm-kmod -ffile-prefix-map=$_obj=/obj -ffile-prefix-map=$_sys=/sys -fdebug-prefix-map=$KB_TREE=/drm-kmod -fdebug-prefix-map=$_obj=/obj -fdebug-prefix-map=$_sys=/sys"
+	kb_make() { env PATH="$_b:/bin:$PATH" LC_ALL=C TZ=UTC LD=ld.lld OBJCOPY="$_b/objcopy" MAKEOBJDIRPREFIX="$_obj" "$_b/make" SYSDIR="$_sys" CC="$_cc" WITHOUT_CTF=yes DEBUG_FLAGS= KMODS="dmabuf ttm drm amd" "$@"; }
 	( cd "$KB_TREE" && kb_make obj && kb_make -j"$_j" all ) > "$_log" 2>&1
 	_rc=$?
 	if [ $_rc -ne 0 ]; then

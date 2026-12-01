@@ -49,7 +49,17 @@ kld_loaded() { kldstat -qn "$1" 2>/dev/null || kldstat -qm "$1" 2>/dev/null; }
 kld_load() {
 	kld_check
 	kld_summary
-	[ -z "$DRYRUN" ] || { say "dry run: would kldload $(kld_order | tr '\n' ' ')"; return 0; }
+	if [ -n "$DRYRUN" ]; then
+		# the same decisions as a real load, nothing executed
+		if kld_loaded amdgpu; then say "dry run: amdgpu is already loaded; would load nothing"; return 0; fi
+		_would=; _skip=
+		for _m in $(kld_order); do
+			if kld_loaded "$_m"; then _skip="$_skip $_m"; else _would="$_would $_m"; fi
+		done
+		[ -z "$_skip" ] || say "dry run: already loaded, skipped:$_skip"
+		say "dry run: would kldload${_would:- nothing}"
+		return 0
+	fi
 	if kld_loaded amdgpu; then note "amdgpu is already loaded"; return 0; fi
 	_done=
 	for _m in $(kld_order); do
@@ -59,7 +69,7 @@ kld_load() {
 			_done="$_m $_done"
 		else
 			say "kldload $_m failed: $_e" >&2
-			for _u in $_done; do kldunload "$_u" 2>/dev/null; done
+			for _u in $_done; do kldunload "$_u" 2>/dev/null || say "could not unload $_u again; it is still loaded" >&2; done
 			return 1
 		fi
 	done

@@ -1,0 +1,5 @@
+#!/bin/sh
+# fake backlight(8): "-f NODE" prints the brightness in FAKE_BRIGHTNESS (default 50); fails when
+# FAKE_BACKLIGHT_FAIL is set.
+[ -z "${FAKE_BACKLIGHT_FAIL:-}" ] || { echo "backlight: cannot read $2" >&2; exit 1; }
+echo "${FAKE_BRIGHTNESS:-50}"

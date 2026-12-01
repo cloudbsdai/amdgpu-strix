@@ -97,9 +97,43 @@ tune_first() { awk -v c="$1" '$1=="first" && $2==c {print $3, $4}' "$TUNABLES"; 
 # tune_table_ok: the table itself is well formed and every first-light value passes it
 tune_table_ok() {
 	[ -r "$TUNABLES" ] || { TUNE_WHY="tunables table missing at $TUNABLES"; return 1; }
+	rt_table_ok || return 1
 	for _c in $(tbl_chips); do
 		tune_first "$_c" | while read -r _n _v; do tune_check "$_n" "$_v" || { echo "$TUNE_WHY" >&2; exit 1; }; done || { TUNE_WHY="first-light value for $_c fails the table"; return 1; }
 	done
+}
+# Runtime settings: "runtime NAME range LO HI default D" rows in the same table, each with a
+# "describe NAME TEXT" line. The environment variable STRIX_<NAME in capitals> overrides the
+# default and is checked against the row: an integer from LO to HI (a variable that is set but
+# empty is refused too), otherwise refused, never clamped. The names are the ones the tool
+# consumes; the table must hold exactly these, each once.
+RT_REQUIRED="panel_wait panel_connector_wait"
+rt_names() { awk '$1=="runtime"{print $2}' "$TUNABLES"; }
+rt_row() { awk -v n="$1" '$1=="runtime" && $2==n && $3=="range" && $5 ~ /^-?[0-9]+$/ && $4 ~ /^-?[0-9]+$/ && $6=="default" && $7 ~ /^-?[0-9]+$/ {print $4 + 0, $5 + 0, $7 + 0; exit}' "$TUNABLES"; }
+rt_desc() { awk -v n="$1" '$1=="describe" && $2==n { $1=$2=""; sub(/^ +/,""); print; exit }' "$TUNABLES"; }
+rt_env() { printf 'STRIX_%s' "$(printf '%s' "$1" | tr 'a-z' 'A-Z')"; }
+# rt_table_ok: only the runtime rows; the panel check depends on these and on no loader row
+rt_table_ok() {
+	[ -r "$TUNABLES" ] || { TUNE_WHY="tunables table missing at $TUNABLES"; return 1; }
+	awk -v req="$RT_REQUIRED" 'BEGIN { nr = split(req, R, " "); for (i = 1; i <= nr; i++) need[R[i]] = 1 }
+		$1=="runtime" { if (NF != 7 || $3 != "range" || $6 != "default" || $4 !~ /^-?[0-9]+$/ || $5 !~ /^-?[0-9]+$/ || $7 !~ /^-?[0-9]+$/ || $7 + 0 < $4 + 0 || $7 + 0 > $5 + 0 || seen[$2]++ || !($2 in need)) bad = 1 }
+		END { for (k in need) if (!(k in seen)) bad = 1; exit bad }' "$TUNABLES" || { TUNE_WHY="the runtime rows are malformed, repeated, unknown, missing (need: $RT_REQUIRED) or have a default outside their range"; return 1; }
+}
+RT_V=
+rt_get() { # rt_get NAME: sets RT_V to the value in force (environment, else the table default); call it directly, not in $( )
+	_row=$(rt_row "$1")
+	[ -n "$_row" ] || die 1 "the tunables table has no valid runtime row for $1" "reinstall the package"
+	set -- "$1" $_row
+	_ev=$(rt_env "$1")
+	if eval "[ \"\${$_ev+set}\" = set ]"; then
+		eval "_v=\${$_ev}"
+		printf '%s\n' "$_v" | grep -Eq '^-?[0-9]{1,6}$' || die 2 "$_ev must be an integer from $2 to $3 (got '$_v')" "unset $_ev"
+		_v=$(printf '%s\n' "$_v" | sed -e 's/^\(-\{0,1\}\)0*\([0-9]\)/\1\2/' -e 's/^-0$/0/')   # canonical decimal: no leading zeros (also not octal)
+		[ "$_v" -ge "$2" ] && [ "$_v" -le "$3" ] || die 2 "$_ev must be an integer from $2 to $3 (got '$_v')" "unset $_ev"
+		RT_V=$_v
+	else
+		RT_V=$4
+	fi
 }
 # tune_effective CHIP "NAME=VALUE ...": first-light values with the overrides applied, "NAME VALUE" lines
 tune_effective() {

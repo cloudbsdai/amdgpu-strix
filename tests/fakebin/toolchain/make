@@ -1,14 +1,27 @@
 #!/bin/sh
 # fake make(1) for the module build: records its arguments and environment, then writes the four
-# modules (marked as linked by LLD unless FAKE_NOLLD is set) under MAKEOBJDIRPREFIX.
+# modules (marked as linked by LLD unless FAKE_NOLLD is set) under MAKEOBJDIRPREFIX. Like a real
+# compiler it embeds the build paths in the module, mapped by every -ffile-prefix-map FROM=TO in
+# the CC given on the command line, so a build without the maps differs with the work directory.
 echo "make $* | PATH=$PATH LD=${LD:-} OBJCOPY=${OBJCOPY:-} OBJ=${MAKEOBJDIRPREFIX:-}" >> "${FAKE_LOG:-/dev/null}"
 [ -f hello.txt ] && { printf 'hello.txt: '; tr '\n' ' ' < hello.txt; echo; } >> "${FAKE_LOG:-/dev/null}"
 case $* in *" obj"|obj) exit 0 ;; esac
 [ -z "${FAKE_MAKE_FAIL:-}" ] || { echo "$FAKE_MAKE_FAIL" | tr _ " "; exit 1; }
+cc=; sysdir=
+for a in "$@"; do case $a in CC=*) cc=${a#CC=} ;; SYSDIR=*) sysdir=${a#SYSDIR=} ;; esac; done
+embed() { # embed PATH: the path as the compiler would record it
+	_p=$1
+	for w in $cc; do case $w in -ffile-prefix-map=*)
+		_m=${w#-ffile-prefix-map=}; _f=${_m%%=*}; _t=${_m#*=}
+		case $_p in "$_f"*) _p=$_t${_p#"$_f"}; break ;; esac ;;
+	esac; done
+	printf '%s' "$_p"
+}
 mkdir -p "$MAKEOBJDIRPREFIX/x/amd/amdgpu" "$MAKEOBJDIRPREFIX/x/drm" "$MAKEOBJDIRPREFIX/x/ttm" "$MAKEOBJDIRPREFIX/x/dmabuf"
 for m in amd/amdgpu:amdgpu drm:drm ttm:ttm dmabuf:dmabuf; do
 	d=${m%%:*}; n=${m#*:}
-	if [ -n "${FAKE_NOLLD:-}" ]; then printf 'ELF fake module %s\nGNU ld 2.17\n' "$n" > "$MAKEOBJDIRPREFIX/x/$d/$n.ko"
-	else printf 'ELF fake module %s\nLinker: LLD 19.1.0\n' "$n" > "$MAKEOBJDIRPREFIX/x/$d/$n.ko"; fi
+	paths="src=$(embed "$PWD/$n.c") obj=$(embed "$MAKEOBJDIRPREFIX/x/$d") sys=$(embed "$sysdir/sys/param.h")"
+	if [ -n "${FAKE_NOLLD:-}" ]; then printf 'ELF fake module %s\n%s\nGNU ld 2.17\n' "$n" "$paths" > "$MAKEOBJDIRPREFIX/x/$d/$n.ko"
+	else printf 'ELF fake module %s\n%s\nLinker: LLD 19.1.0\n' "$n" "$paths" > "$MAKEOBJDIRPREFIX/x/$d/$n.ko"; fi
 done
 exit 0

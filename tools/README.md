@@ -42,7 +42,7 @@ firmware). `mkfw.sh` writes synthetic stand-in files: they are not firmware.
 
 The file names come from the manifest given (default `firmware/devices.manifest`). Each file is downloaded from the URL
 template (`@COMMIT@` and `@NAME@`; default the upstream linux-firmware tree) or read from `--from-dir`; its size and sha256
-are written, with the `revision` and `fwsource` lines. A required file that cannot be had fails the run and nothing is written;
+are written, with the `revision` and `fwsource` lines. A template without `@COMMIT@` (or without `@NAME@`) in the part before any `#` is refused with exit status 2: the files fetched would not be the ones at the pinned revision. A required file that cannot be had fails the run and nothing is written;
 an optional file the source lacks is left out and reported. Fetched files are deleted. Exit status: 0, 1 (a file is missing), 2 (usage).
 
 `arch.sh` takes the architecture from its argument, then `ARCH`, then this machine, and refuses anything but amd64 and arm64 (Linux spellings x86_64 and aarch64 are accepted). `preflight.sh` lists what is present and missing and exits nonzero when

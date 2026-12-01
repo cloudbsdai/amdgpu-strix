@@ -1,4 +1,5 @@
 #!/bin/sh
-# fake dmesg(8): the saved text in FAKE_DMESG.
+# fake dmesg(8): the saved text in FAKE_DMESG; fails when FAKE_DMESG_FAIL is set.
+[ -z "${FAKE_DMESG_FAIL:-}" ] || { echo "dmesg: cannot read kernel message buffer" >&2; exit 1; }
 [ -r "${FAKE_DMESG:-}" ] && cat "$FAKE_DMESG"
 exit 0

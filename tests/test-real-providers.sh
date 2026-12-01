@@ -86,12 +86,14 @@ DM_GOOD=$T/dmesg.good; cat > "$DM_GOOD" <<'EOF'
 [drm] Initialized amdgpu 3.57.0 20150101 for drmn0 on minor 0
 fb0: amdgpudrmfb frame buffer device
 EOF
+SC_NOCONN=$T/sysctl.noconn; printf 'kern.ostype: FreeBSD\n' > "$SC_NOCONN"
+mkdir -p "$T/bl" "$T/nobl"; : > "$T/bl/backlight0"
 SC_GOOD=$T/sysctl.good; printf 'kern.ostype: FreeBSD\nsys.device.drmn0.card0-eDP-1.status: connected\n' > "$SC_GOOD"
 : > "$T/empty"
 
-HARN="STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$T/kernel-newk.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console STRIX_SRC=$T/src STRIX_TOOLBIN=$T/tb FAKE_LOG=$T/fake.log FAKE_DMESG=$DM_GOOD FAKE_SYSCTL=$SC_GOOD STRIX_PANEL_WAIT=1"
+HARN="STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$T/kernel-newk.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console STRIX_SRC=$T/src STRIX_TOOLBIN=$T/tb FAKE_LOG=$T/fake.log FAKE_DMESG=$DM_GOOD FAKE_SYSCTL=$SC_GOOD STRIX_PANEL_WAIT=1 STRIX_PANEL_CONNECTOR_WAIT=1 STRIX_BACKLIGHT_DIR=$T/bl"
 XENV=
-newroot() { N=$((N + 1)); ROOT=$T/r$N; mkdir -p "$ROOT"; XENV=; : > "$T/console"; : > "$T/fake.log"; }
+newroot() { N=$((N + 1)); ROOT=$T/r$N; mkdir -p "$ROOT"; XENV=; : > "$T/console"; : > "$T/fake.log"; rm -f "$T/fake.log.sc"; }
 run() { OUT=$(env $HARN $XENV PATH="$T/fb:$PATH" STRIX_ROOT=$ROOT timeout 120 "$TOOL" "$@" 2>&1); RC=$?; }
 S=var/db/strix-amdgpu
 B=boot/modules
@@ -378,11 +380,12 @@ run load
 t "panel: lit (0)" rc 0
 t "panel: the evidence was kept" grep -q "Initialized amdgpu" "$ROOT/$S/panel.evidence"
 t "panel: the connector is reported" has "connector:"
-inst; XENV="FAKE_SYSCTL=$T/empty"; run load
-t "panel: lit with no connector in sysctl but the console on the amdgpu frame buffer" rc 0
+inst; XENV="FAKE_SYSCTL=$SC_NOCONN"; run load
+t "panel: the console on the amdgpu frame buffer without a connected connector is not lit: dark (1)" rc 1
+t "panel dark (console only): says no connector reports connected" has "no connector reports connected"
 inst; XENV="FAKE_DMESG=$T/dm.noconsole"; grep -v "frame buffer" "$DM_GOOD" > "$T/dm.noconsole"; run load
 t "panel: lit when only the sysctl connector shows" rc 0
-inst; XENV="FAKE_DMESG=$T/dm.nofb FAKE_SYSCTL=$T/empty"; grep -v "frame buffer" "$DM_GOOD" > "$T/dm.nofb"; run load
+inst; XENV="FAKE_DMESG=$T/dm.nofb FAKE_SYSCTL=$SC_NOCONN"; grep -v "frame buffer" "$DM_GOOD" > "$T/dm.nofb"; run load
 t "panel: attach and display core ok but no connector or console: dark (1)" rc 1
 t "panel dark: says no connector reports connected" has "no connector reports connected"
 t "panel dark: the console has the message" grep -q "panel did not light" "$T/console"
@@ -394,7 +397,7 @@ t "panel dark: quotes the failure" has "amdgpu_device_ip_init failed"
 inst; XENV="FAKE_DMESG=$T/dm.dcfail"; { grep -v "Display Core" "$DM_GOOD"; echo "[drm] Display Core failed to initialize with v3.2.301!"; } > "$T/dm.dcfail"; run load
 t "panel: a display core failure makes it dark (1)" rc 1
 t "panel dark: says the display core failed" has "display core failed"
-inst; XENV="FAKE_DMESG=$T/empty"; run load
+inst; XENV="FAKE_DMESG=$T/dm.other"; echo "nothing about the gpu here" > "$T/dm.other"; run load
 t "panel: no sign of attach at all: dark (1)" rc 1
 t "panel dark: says amdgpu never reported" has "never reported that it registered"
 inst; XENV="FAKE_DMESG=$T/dm.nodc"; grep -v "Display Core" "$DM_GOOD" > "$T/dm.nodc"; run load
@@ -405,6 +408,232 @@ inst; XENV="STRIX_PANEL_WAIT=1000"; run load
 t "panel: a wait over 999 is a usage error (2)" rc 2
 inst; run load
 t "panel: lit: no 'dark' message on the console" sh -c "! grep -q 'did not light' $T/console"
+
+echo "== 7. panel: backlight, a late connector, unreadable evidence"
+inst; run load
+t "lit: the backlight is reported" has "backlight: backlight0 brightness 50"
+t "lit: the evidence records the backlight" grep -q "^backlight ok backlight0 50" "$ROOT/$S/panel.evidence"
+inst; XENV="STRIX_BACKLIGHT_DIR=$T/nobl"; run load
+t "no backlight device: not lit even with a connected connector (1)" rc 1
+t "no backlight device: says so" has "no backlight device exists"
+t "no backlight device: never claims the panel is lit" hasnt "panel is lit"
+inst; XENV="FAKE_BRIGHTNESS=0"; run load
+t "a backlight at brightness 0: dark (1)" rc 1
+t "a backlight at brightness 0: says so" has "reads brightness 0"
+inst; XENV="FAKE_BACKLIGHT_FAIL=1"; run load
+t "an unreadable backlight is unknown, never dark (0)" rc 0
+t "an unreadable backlight: says unknown" has "UNKNOWN"
+t "an unreadable backlight: not the dark message" hasnt "did not light"
+t "an unreadable backlight: not reported lit" hasnt "panel is lit"
+inst; XENV="FAKE_SYSCTL=$SC_GOOD FAKE_LATE_AFTER=1 STRIX_PANEL_CONNECTOR_WAIT=3"; run load
+t "a connector that appears late is waited for: lit (0)" rc 0
+t "a late connector: reported lit" has "panel is lit"
+inst; XENV="FAKE_SYSCTL=$SC_GOOD FAKE_LATE_AFTER=1 STRIX_PANEL_CONNECTOR_WAIT=0"; run load
+t "no wait for a connector (0 s): dark when it is not there yet (1)" rc 1
+t "no wait: says how long it waited" has "waited 0s"
+inst; XENV="STRIX_PANEL_CONNECTOR_WAIT=abc"; run load
+t "panel connector wait: not a number is a usage error (2)" rc 2
+t "panel connector wait: refused before anything loads" notinlog "kldload"
+inst; XENV="STRIX_PANEL_CONNECTOR_WAIT=301"; run load
+t "panel connector wait: above its range is a usage error (2)" rc 2
+t "panel connector wait: the message names the range" has "from 0 to 300"
+inst; XENV="STRIX_PANEL_CONNECTOR_WAIT=-1"; run load
+t "panel connector wait: below its range is a usage error (2)" rc 2
+inst; XENV="FAKE_DMESG_FAIL=1"; run load
+t "dmesg that cannot be read is unknown, never dark (0)" rc 0
+t "dmesg unreadable: says unknown" has "UNKNOWN"
+t "dmesg unreadable: not the dark message" hasnt "did not light"
+t "dmesg unreadable: says the buffer could not be read" has "could not be read"
+inst; XENV="FAKE_DMESG=$T/empty"; run load
+t "an empty dmesg is unknown, never dark (0)" rc 0
+t "an empty dmesg: not the dark message" hasnt "did not light"
+inst; XENV="FAKE_SYSCTL_FAIL=1"; run load
+t "a sysctl tree that cannot be read is unknown (0)" rc 0
+t "sysctl unreadable: says unknown" has "UNKNOWN"
+inst; XENV="FAKE_SYSCTL=$T/empty"; run load
+t "an empty sysctl tree is unknown (0)" rc 0
+inst; XENV="FAKE_DMESG_FAIL=1 FAKE_SYSCTL=$SC_NOCONN"; run load
+t "unreadable dmesg plus no connector stays unknown (0)" rc 0
+
+echo "== 8. the boot guard: a dark panel or a failed load is not retried at the next boot"
+GF=$S/boot-guard
+inst; XENV="FAKE_SYSCTL=$SC_NOCONN"; run load
+t "a dark panel: load fails (1)" rc 1
+t "a dark panel: the guard is recorded in the state directory" exists "$ROOT/$GF"
+t "a dark panel: the guard says dark" grep -q '^state=dark$' "$ROOT/$GF"
+t "a dark panel: the guard keeps the reason" grep -q 'no connector reports connected' "$ROOT/$GF"
+: > "$T/fake.log"; : > "$T/console"; XENV=; run --auto load
+t "the next boot (--auto) skips the load without failing (0)" rc 0
+t "the skip loads nothing" notinlog "kldload"
+t "the skip prints why" has "NOT loaded at boot"
+t "the skip names the dark panel and its reason" has "dark panel"
+t "the skip says how to retry" has "strix-amdgpu load"
+t "the skip tells the console too" grep -q "NOT loaded at boot" "$T/console"
+t "the guard stays after a skip" exists "$ROOT/$GF"
+: > "$T/fake.log"; run hook vendor 0x1002 device 0x150e class 0x030000
+t "the devd hook skips too (0)" rc 0
+t "the devd hook loads nothing under a guard" notinlog "kldload"
+: > "$T/fake.log"; run load
+t "a plain load is the retry: it ignores the guard (0)" rc 0
+t "the retry loads the driver" inlog "kldload"
+t "a lit panel clears the guard" absent "$ROOT/$GF"
+: > "$T/fake.log"; run --auto load
+t "after a confirmed boot the next boot loads again (0)" rc 0
+t "the next boot loads the driver or finds it loaded" has "panel is lit"
+t "no guard is left behind after a good boot" absent "$ROOT/$GF"
+inst; XENV="FAKE_KLDLOAD_FAIL=amdgpu"; run load
+t "a failed load: fails (1)" rc 1
+t "a failed load: the guard says failed" grep -q '^state=failed$' "$ROOT/$GF"
+: > "$T/fake.log"; XENV=; run --auto load
+t "a failed attach is not retried at the next boot (0)" rc 0
+t "a failed attach: nothing loaded" notinlog "kldload"
+t "a failed attach: says why" has "could not load amdgpu"
+inst; XENV="FAKE_BACKLIGHT_FAIL=1"; run load
+t "an unconfirmed panel: the guard says unconfirmed" grep -q '^state=unconfirmed$' "$ROOT/$GF"
+t "an unconfirmed panel: says how to confirm" has "strix-amdgpu load"
+: > "$T/fake.log"; XENV=; run --auto load
+t "an unconfirmed panel is not auto loaded again (0)" rc 0
+t "an unconfirmed panel: nothing loaded" notinlog "kldload"
+inst; printf 'state=loading\nreason=amdgpu was being loaded\ntime=2026-01-01T00:00:00Z\n' > "$ROOT/$GF"
+: > "$T/fake.log"; run --auto load
+t "a load that never finished (hang, power loss) blocks the next boot (0)" rc 0
+t "a load that never finished: nothing loaded" notinlog "kldload"
+t "a load that never finished: says so" has "never finished"
+inst; : > "$T/fake.log"; run --auto load
+t "no guard: a boot-time load loads (0)" rc 0
+t "no guard: the driver loaded" inlog "kldload"
+t "no guard: lit leaves no guard" absent "$ROOT/$GF"
+inst; XENV="FAKE_SYSCTL=$SC_NOCONN"; run --dry-run load
+t "load --dry-run writes no guard" absent "$ROOT/$GF"
+inst; XENV="FAKE_SYSCTL=$SC_NOCONN"; run load; XENV=; run uninstall
+t "uninstall removes the guard" absent "$ROOT/$GF"
+t "uninstall leaves no state directory" absent "$ROOT/$S"
+t "the rc script boot load is a guarded one" grep -q 'load --auto' "$SRC/rc.d/strix_amdgpu"
+t "the man page documents the boot guard" grep -q 'BOOT GUARD' "$SRC/man/strix-amdgpu.8"
+t "the README documents the boot guard" grep -q 'boot guard' "$SRC/README.md"
+
+echo "== 9. tunables: refused when no GPU or no table row matches"
+newroot; XENV="STRIX_PCI_FILE=$FX/pci-nvidia.txt"; run tunables
+t "no supported GPU: tunables refuses (3)" rc 3
+t "no supported GPU: says so" has "no supported GPU"
+t "no supported GPU: prints no knob or value" hasnt "amdgpu_dcdebugmask"
+newroot; XENV="STRIX_PCI_FILE=$FX/pci-nvidia.txt"; run --json tunables
+t "no supported GPU: tunables --json refuses (3)" rc 3
+t "no supported GPU: tunables --json prints no chip or knobs" hasnt '"knobs"'
+inst; XENV="STRIX_PCI_FILE=$FX/pci-nvidia.txt"; run tunables
+t "installed once, GPU now absent: refused (3), not the recorded chip's values" rc 3
+t "installed once, GPU absent: prints no values" hasnt "0xc10"
+cp "$SH/tunables.table" "$T/tunables.keep"; grep -v '^first strix ' "$T/tunables.keep" > "$SH/tunables.table"
+newroot; run tunables
+t "a GPU whose chip has no table row: refused (3)" rc 3
+t "a chip without a row: names the chip and says the table lacks it" has "has no row"
+t "a chip without a row: no empty value is printed" hasnt "amdgpu_runpm ="
+newroot; run --json tunables
+t "a chip without a row: --json refuses (3)" rc 3
+cp "$T/tunables.keep" "$SH/tunables.table"
+newroot; run tunables
+t "tunables with a matching GPU and row (0)" rc 0
+t "tunables: shows the first-light value" has "amdgpu_dcdebugmask = 0xc10"
+t "tunables: lists the runtime settings" has "an integer from 0 to 300 (default 30)"
+run --json tunables
+t "tunables --json: the runtime settings are listed" has '"env":"STRIX_PANEL_CONNECTOR_WAIT","description":"seconds to wait for a connector and the backlight after the display core is up","range":{"min":0,"max":300},"default":30,"value":1'
+XENV="STRIX_PANEL_CONNECTOR_WAIT=45"; run tunables
+t "tunables shows the value in force" has "STRIX_PANEL_CONNECTOR_WAIT = 45"
+echo 'runtime panel_wait range 0 999 default 5000' >> "$SH/tunables.table"
+newroot; run install
+t "a runtime default outside its range makes the table broken (1)" rc 1
+t "that refusal names the table" has "tunables table is broken"
+cp "$T/tunables.good" "$SH/tunables.table"
+
+echo "== 10. load --dry-run mirrors a real load"
+inst; XENV="FAKE_LOADED=dmabuf,ttm"; run --dry-run load
+t "dry run with two modules loaded: succeeds (0)" rc 0
+t "dry run: would load only what is not loaded" has "would kldload drm amdgpu"
+t "dry run: does not list a loaded module as to be loaded" hasnt "would kldload dmabuf"
+t "dry run: names the modules it skips" has "already loaded, skipped: dmabuf ttm"
+t "dry run: loads nothing" notinlog "kldload"
+: > "$T/fake.log"; run load
+t "the real load loads exactly what the dry run listed" same "$(grep '^kldload' "$T/fake.log" | sed 's|.*/||' | tr '\n' ' ')" "drm.ko amdgpu.ko "
+inst; XENV="FAKE_LOADED=amdgpu"; run --dry-run load
+t "dry run with amdgpu loaded: succeeds (0)" rc 0
+t "dry run with amdgpu loaded: would load nothing" has "already loaded; would load nothing"
+t "dry run with amdgpu loaded: no would-kldload line" hasnt "would kldload"
+inst; XENV="FAKE_KLDLOAD_FAIL=amdgpu FAKE_KLDUNLOAD_FAIL=drm"; run load
+t "a failed kldunload during cleanup is reported, not swallowed" has "could not unload drm"
+t "cleanup still tries the other modules" inlog "kldunload ttm"
+
+echo "== 11. gen-manifest: the url template must carry @COMMIT@"
+rm -f "$T/gen4.manifest"; OUT=$(sh "$SRC/tools/gen-manifest.sh" --commit $COMMIT --manifest "$T/mock.manifest" --url-template "file://$T/other/@NAME@" --out "$T/gen4.manifest" 2>&1); RC=$?
+t "a template without @COMMIT@ is refused (2)" rc 2
+t "a template without @COMMIT@: says why" has "@COMMIT@"
+t "a template without @COMMIT@: writes nothing" absent "$T/gen4.manifest"
+OUT=$(sh "$SRC/tools/gen-manifest.sh" --commit $COMMIT --manifest "$T/mock.manifest" --url-template "file://$T/other/@COMMIT@" 2>&1); RC=$?
+t "a template without @NAME@ is still refused (2)" rc 2
+OUT=$(sh "$SRC/tools/gen-manifest.sh" --commit $COMMIT --manifest "$T/mock.manifest" --from-dir "$T/other" 2>&1); RC=$?
+t "the default template (it carries both) is accepted (0)" rc 0
+OUT=$(sh "$SRC/tools/gen-manifest.sh" --commit $COMMIT --manifest "$T/mock.manifest" --from-dir "$T/other" --url-template "file://$T/other/@NAME@" 2>&1); RC=$?
+t "a template without @COMMIT@ is refused with --from-dir too (2)" rc 2
+
+echo "== 12. reproducible builds: the work directory does not reach the modules"
+mkdir -p "$T/tmpA" "$T/tmpB"
+newroot; XENV="TMPDIR=$T/tmpA"; run build --out "$T/oA"
+t "build A succeeds" rc 0
+newroot; XENV="TMPDIR=$T/tmpB"; run build --out "$T/oB"
+t "build B (another work directory) succeeds" rc 0
+for m in amdgpu drm ttm dmabuf; do t "two builds of one tree give the same $m.ko" same "$(sha "$T/oA/$m.ko")" "$(sha "$T/oB/$m.ko")"; done
+t "no module holds the work directory path" sh -c "! grep -aq '$T/tmp' $T/oA/amdgpu.ko $T/oB/drm.ko"
+t "the compiler is told to map the build paths (-ffile-prefix-map)" inlog "-ffile-prefix-map="
+t "the compiler is told to map the build paths (-fdebug-prefix-map)" inlog "-fdebug-prefix-map="
+t "the object directory is mapped" grep -aq "obj=/obj" "$T/oA/amdgpu.ko"
+t "the module sha256 in build.json is the same for both builds" same "$(sed 's/.*"name":"amdgpu.ko","size":[0-9]*,"sha256":"\([0-9a-f]*\)".*/\1/' "$T/oA/build.json")" "$(sed 's/.*"name":"amdgpu.ko","size":[0-9]*,"sha256":"\([0-9a-f]*\)".*/\1/' "$T/oB/build.json")"
+mkdir -p "$T/tmp sp"; newroot
+OUT=$(env $HARN PATH="$T/fb:$PATH" STRIX_ROOT=$ROOT TMPDIR="$T/tmp sp" timeout 120 "$TOOL" build --out "$T/oC" 2>&1); RC=$?
+t "a work directory with odd characters is refused (2)" rc 2
+t "that refusal says why" has "characters outside"
+
+echo "== 13. second review: guard write failure, check failure, runtime table, JSON, copy"
+inst; mkdir "$ROOT/$S/boot-guard.new"; run load
+t "a boot guard that cannot be recorded stops the load (1)" rc 1
+t "a boot guard that cannot be recorded: nothing loaded" notinlog "kldload"
+t "a boot guard that cannot be recorded: says so on the console" grep -q "boot guard could not be recorded" "$T/console"
+inst; mv "$SH/panel.markers" "$T/panel.markers.keep"; run load; mv "$T/panel.markers.keep" "$SH/panel.markers"
+t "a panel check that cannot run fails the load (1)" rc 1
+t "a panel check that cannot run leaves the guard unconfirmed, not loading" grep -q '^state=unconfirmed$' "$ROOT/$GF"
+: > "$T/fake.log"; XENV=; run --auto load
+t "the next boot does not say the load never finished" hasnt "never finished"
+t "the next boot does not load" notinlog "kldload"
+inst; XENV="STRIX_PANEL_CONNECTOR_WAIT="; run load
+t "a set but empty panel connector wait is refused (2)" rc 2
+t "the empty wait: the message names the range" has "from 0 to 300"
+inst; XENV="STRIX_PANEL_CONNECTOR_WAIT=030"; run --json tunables
+t "a value with a leading zero is emitted as a canonical JSON number" has '"value":30}'
+t "a leading zero is not read as octal" hasnt '"value":24'
+XENV="STRIX_PANEL_CONNECTOR_WAIT=301"; run --json tunables
+t "an invalid runtime setting: tunables --json refuses (2)" rc 2
+t "an invalid runtime setting: no half-written JSON" hasnt '"knobs"'
+inst; echo 'first navi33 compat.linuxkpi.amdgpu_dcdebugmask 0x4' >> "$SH/tunables.table"; XENV=; run load
+t "a broken loader row of another chip does not break the panel check (0)" rc 0
+t "the healthy panel still reports lit" has "panel is lit"
+cp "$T/tunables.good" "$SH/tunables.table"
+grep -v '^runtime panel_wait ' "$T/tunables.good" > "$SH/tunables.table"; newroot; run install
+t "a table without the panel_wait row is broken (1)" rc 1
+t "a table without a required row: nothing installed" absent "$ROOT/boot"
+echo 'runtime panel_bogus range 0 1 default 0' >> "$T/tunables.good"; cp "$T/tunables.good" "$SH/tunables.table"; newroot; run install
+t "a table with a runtime row nothing consumes is broken (1)" rc 1
+cp "$T/tunables.keep" "$SH/tunables.table"; cp "$T/tunables.keep" "$T/tunables.good"
+inst; XENV="FAKE_BACKLIGHT_FAIL=1"; run load
+t "unknown: the console has the message" grep -q "could not be confirmed" "$T/console"
+t "unknown: the text does not end mid-sentence" hasnt "panel.;"
+inst; XENV="FAKE_SYSCTL=$SC_NOCONN"; run load
+t "dark: the console says the next boot will not load amdgpu" grep -q "next boot will not load amdgpu" "$T/console"
+: > "$T/console"; XENV=; run --auto load
+t "the skip says retrying may leave the panel dark again" grep -q "dark again" "$T/console"
+run tunables
+t "tunables says what each runtime setting waits for" has "wait for the driver to attach"
+run --json tunables
+t "tunables --json carries the description" has '"description":"seconds to wait for a connector and the backlight'
+OUT=$(sh "$SRC/tools/gen-manifest.sh" --commit $COMMIT --manifest "$T/mock.manifest" --url-template "https://cdn.example/fw/@NAME@#@COMMIT@" 2>&1); RC=$?
+t "a template whose @COMMIT@ is only in the fragment is refused (2)" rc 2
 
 echo "== 6. the stubs are gone"
 t "the real providers do not say not implemented" sh -c "! grep -rq 'not implemented\|not written yet\|not available yet' $SRC/tools/providers $SRC/README.md $SRC/man"

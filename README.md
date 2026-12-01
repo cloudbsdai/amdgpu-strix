@@ -68,7 +68,7 @@ The same install, kernel-match, firmware-verify and load paths run; only the chi
 
     strix-amdgpu status           # what is installed and whether it is healthy (--json for tools)
     strix-amdgpu build --out DIR  # only build or fetch the modules for this kernel, install nothing
-    strix-amdgpu tunables         # the loader settings, what each accepts, the value chosen
+    strix-amdgpu tunables         # the loader settings, what each accepts, the value chosen (refused when no GPU or table row matches)
     strix-amdgpu load             # check the module and every firmware file, then load amdgpu and check the panel
     strix-amdgpu load --dry-run   # the same checks and the load plan; nothing is loaded
     strix-amdgpu firmware         # fetch or repair the firmware
@@ -77,7 +77,18 @@ The same install, kernel-match, firmware-verify and load paths run; only the chi
 
 amdgpu is not in `kld_list`. At boot the rc script re-checks every firmware file against the
 manifest (fetching what is missing once the network is up) and loads the driver only if all
-pass. If the panel would stay dark the reason and the way out are printed on the console.
+pass. The panel counts as lit only when the driver attached, a connector is connected and the
+backlight reads above zero; a connector that comes up late is waited for (`STRIX_PANEL_CONNECTOR_WAIT`,
+0 to 300 seconds, default 30). If the panel would stay dark the reason and the way out are printed
+on the console, and an unreadable kernel message buffer is reported as unknown, never as dark.
+
+The boot guard: before it loads amdgpu the tool records `/var/db/strix-amdgpu/boot-guard`. A lit panel
+removes it. If the load failed, the panel was dark or could not be confirmed, or the machine hung
+during the load, the file stays, and the next boot does not load amdgpu: it prints why on the
+console and says how to retry with `strix-amdgpu load`. A plain `load` is the retry; once the
+panel is lit the next boot loads the driver again.
+
+The module build is reproducible: build paths are mapped to fixed names, so two builds of the same sources give the same sha256.
 
 If the kernel is updated, the installed module no longer matches: `load` refuses and tells you
 to run the installer again.
