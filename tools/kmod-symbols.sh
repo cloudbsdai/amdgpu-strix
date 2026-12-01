@@ -3,7 +3,7 @@
 # kmod-symbols.sh - check that a FreeBSD kernel module's undefined symbols can
 # all be resolved, and diff two modules' undefined-symbol sets.
 #
-# Part of the amdgpu Strix Point work package A1.
+# Part of the amdgpu Strix Point tooling.
 #
 # usage:
 #   kmod-symbols.sh check <module.ko> <kernel-binary> <resolver-dir> [<resolver.ko> ...]

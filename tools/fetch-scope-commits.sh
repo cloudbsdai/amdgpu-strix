@@ -3,7 +3,7 @@
 # fetch-scope-commits.sh - list upstream Linux commit subjects that touch the
 # Strix-relevant amdgpu paths, in a date window.
 #
-# Part of work package A6. Reading tool.
+# Part of the backport scan. Reading tool.
 #
 # Usage:
 #   fetch-scope-commits.sh <since> <until> [output-file]

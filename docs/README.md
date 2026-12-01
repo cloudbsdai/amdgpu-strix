@@ -1,0 +1,11 @@
+# Documentation
+
+| Document | What it covers |
+|---|---|
+| [plan.md](plan.md) | The plan for the Radeon 890M (Strix Point) port: hardware, risks, work packages, test path |
+| [base-update.md](base-update.md) | Moving the drm-kmod pin to drm_v6.12.110_2 and building the Strix IP blocks on amd64 and arm64 |
+| [backports.md](backports.md) | The delta from 6.12.110 to 6.14 and current upstream, the backport candidates and the base decision |
+| [licence-audit.md](licence-audit.md) | The licence header of every source file read for the backport list |
+| [build-evidence/](build-evidence/) | Build summaries and scoped-delta logs behind the two documents above |
+
+The helper scripts are described in [../tools/README.md](../tools/README.md).

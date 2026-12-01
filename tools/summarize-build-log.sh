@@ -3,7 +3,7 @@
 # summarize-build-log.sh - reduce a drm-kmod build log to the lines that say
 # whether the build worked.
 #
-# Part of the amdgpu Strix Point work package A1.
+# Part of the amdgpu Strix Point tooling.
 #
 # usage:
 #   summarize-build-log.sh <build.log> [<module-dir>]

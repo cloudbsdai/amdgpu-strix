@@ -1,19 +1,22 @@
-# kmod-symbols.sh, strix-objects.sh and summarize-build-log.sh
+# Tools
 
-Three small checkers for a built drm-kmod:
+Helper scripts for the Strix Point (Radeon 890M) work. Each is a POSIX sh
+script, BSD-2-Clause, and none of them loads a module or installs anything.
+Run them from the repository root as `sh tools/<name>`; the tests are in
+`tests/` (see the last section).
 
-- `kmod-symbols.sh` checks that every undefined symbol of a kernel module can
-  be resolved, and diffs two modules' undefined-symbol sets.
-- `strix-objects.sh` checks that a build's object tree holds the objects the
-  Strix Point IP blocks need.
-- `summarize-build-log.sh` reduces a build log to the lines that say whether
-  the build worked.
-
-Part of the amdgpu Strix Point work package A1.
+| Tool | What it is for |
+|---|---|
+| `kmod-symbols.sh` | check that a kernel module's undefined symbols all resolve; diff two modules |
+| `strix-objects.sh` | check that a build holds the objects the Strix Point IP blocks need |
+| `summarize-build-log.sh` | reduce a build log to its exit status, modules and diagnostics |
+| `strix-delta-scan.sh` | rank the scoped amdgpu files that differ between two source trees |
+| `fetch-scope-commits.sh` | list upstream commit subjects touching the scope in a date window |
+| `scope.manifest` | the path scope the two delta tools read |
 
 ## kmod-symbols.sh
 
-## What it does
+### What it does
 
     kmod-symbols.sh check <module.ko> <kernel-binary> <resolver-dir> [<resolver.ko> ...]
     kmod-symbols.sh diff  <module-a.ko> <module-b.ko>
@@ -29,7 +32,7 @@ B but not in A, and how many are in both.
 Exit status: 0 on success, 1 on a usage or tool error, 2 (from `check`) when an
 unresolved symbol is found.
 
-## The resolver model
+### The resolver model
 
 The loader resolves an undefined symbol of a module from three places, and the
 tool models all three:
@@ -52,7 +55,7 @@ tool models all three:
 The resolver directory is scanned for `*.ko`, and any extra files named on the
 command line are added to the same set.
 
-## Why it is built this way
+### Why it is built this way
 
 A first version of this tool took the resolver set from the kernel binary's
 full symbol table and reported 14 "unresolved" symbols on the RX 7600's
@@ -69,7 +72,7 @@ only honest way to trust a checker:
     resolvable: 725
     unresolved: 0
 
-## What it does not do
+### What it does not do
 
 - It does not load the module, and it does not prove the module will attach to
   any device. It proves only that every symbol it needs has a definition
@@ -82,12 +85,12 @@ only honest way to trust a checker:
   a directory holding unrelated ones: a stale `drm.ko` there would satisfy
   symbols the real `drm.ko` does not.
 
-## Requirements
+### Requirements
 
 `nm` and `sort`/`comm` (the base system tools). Tested on FreeBSD 16.0-CURRENT
 with the elftoolchain `nm`.
 
-## Example
+### Example
 
 Check a freshly built amdgpu.ko against the kernel it will be loaded into:
 
@@ -136,14 +139,78 @@ be kept in a repository instead of the raw log.
 
     sh summarize-build-log.sh <build.log>
 
-Used to make the summaries in A1/logs/.
+Used to make the summaries in `docs/build-evidence/`.
 
-## Requirements
+### Requirements
 
 `nm`, `find`, `sort`, `comm` and `grep` (the base system tools). Tested on
 FreeBSD 16.0-CURRENT with the elftoolchain `nm`.
 
-## test-tools.sh
+## strix-delta-scan.sh
 
-Positive and negative tests for the three tools above. Run `sh A1/tools/test-tools.sh`;
-it needs cc and nm and uses the repository tmp/ directory unless TMPDIR is set.
+Ranks the scoped amdgpu files that differ between two trees, by changed-line
+count. The scope is the set of paths the Strix Point (Radeon 890M) actually
+executes: GC 11.5, DCN 3.5/3.5.1, SMU 14.0, VCN 4.0.5, VPE 6.1, IPS/PSR/Panel
+Replay and the APU suspend path.
+
+```
+sh tools/strix-delta-scan.sh <treeA> <treeB> [scope-list]
+```
+
+Each tree must contain `drivers/gpu/drm/amd/...`. A FreeBSD `drm-kmod`
+checkout works directly. An upstream Linux tree can be exported with
+`git archive <ref> drivers/gpu/drm/amd | tar x -C <dir>`.
+
+Output is `<changed-lines> <path>` sorted descending; a path present only in
+treeA is reported as `ONLY-A <path>`, one present only in treeB as `ONLY-B <path>`.
+
+## fetch-scope-commits.sh
+
+Lists the upstream Linux commit subjects that touch the scoped paths inside a
+date window, so a line count becomes a named, attributable candidate.
+
+```
+sh tools/fetch-scope-commits.sh <since> <until> [output-file]
+```
+
+Timestamps are ISO-8601, e.g. `2025-03-25T00:00:00Z`. Needs `gh` with read
+access to the public GitHub API. Output lines are
+`<sha12> <date> <scoped-paths, comma-separated> <subject>`, one line per commit, sorted.
+
+The two windows used for the delta list were 6.12.110 -> 6.14 (200 commits)
+and 6.14 -> master (759 commits).
+
+## Reproducing the backport list
+
+The trees used, and where they came from:
+
+| Label | Source |
+|---|---|
+| `up-6.12.110` | upstream Linux `v6.12.110` (gregkh/linux, 2026-09-14) |
+| `up-v6.14` | upstream Linux `v6.14` (2025-03-24) |
+| `up-master` | upstream Linux `master`, 19cc08c1a6a6 (2026-11-30, 7.4-rc5) |
+| `drm-v6.12.110_2` | freebsd/drm-kmod tag `drm_v6.12.110_2` |
+| `drm-v6.14` | freebsd/drm-kmod tag `drm_v6.14` |
+| `master` | freebsd/drm-kmod branch `master` |
+
+Then:
+
+```
+sh tools/strix-delta-scan.sh up-6.12.110 up-v6.14
+sh tools/strix-delta-scan.sh up-v6.14 up-master
+sh tools/fetch-scope-commits.sh 2024-11-18T00:00:00Z 2025-03-25T00:00:00Z w1.txt
+sh tools/fetch-scope-commits.sh 2025-03-25T00:00:00Z 2026-12-01T00:00:00Z w2.txt
+```
+
+Note that the FreeBSD port's `master` branch is not an upstream branch: it is
+`drm_v6.14` plus the FreeBSD port commits.
+
+## Tests
+
+`sh tests/run.sh` runs every test script. `tests/test-build-tools.sh` covers
+the first three tools (it needs `cc` and `nm`) and `tests/test-delta-tools.sh`
+covers the delta tools with a fake `gh`. Each has positive and negative cases:
+good input succeeds, and each error path (usage errors, missing manifest, bad
+tree, missing `gh`, API failure leaving the old output untouched, unresolved
+or missing objects) is driven and its documented status checked. Scratch
+space is a `mktemp -d` directory, so `TMPDIR` decides where it goes.
