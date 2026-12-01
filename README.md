@@ -6,10 +6,11 @@ separate kernel module on the stock LinuxKPI.
 
 Version 2026.12.01 (date based).
 
-**State today: a pre-release.** The installer, the checks, the hooks and the tests are real.
-The real module build, `kldload` and panel check are not written yet: those steps refuse with
-a clear message and never pretend. The mock release the tests use (placeholder module,
-stand-in firmware) is not shipped.
+**State today: a pre-release.** The installer, the module build, the firmware fetch, the loader, the
+panel check, the hooks and the tests are written, and tested on fakes. A real module build against a
+real kernel has been run; loading it on the laptop and on the test host has not been done yet, so treat
+first light as an experiment: every failure prints one message and the one-line way back. The mock
+release the tests use (placeholder module, stand-in firmware) is not shipped.
 
 ## Install from a live disk
 
@@ -39,11 +40,17 @@ What it does:
 2. Downloads the package, checks its size and sha256 (both are written into `install.sh`),
    refuses archives with odd names, links or devices, and unpacks it.
 3. Matches the module to the running kernel exactly. CURRENT has no stable kernel interface,
-   so the key is architecture, `uname -K` and the kernel ident. A prebuilt module is used if one
-   matches exactly; otherwise it is built from the source archive.
-4. Fetches the firmware files named in the manifest, checks each size and sha256, and only then
-   puts them in `/boot/firmware/amdgpu`. Firmware is never in the package or the repository.
-5. Installs the tool, a devd rule and an rc script. All of it is one transaction: if any step
+   so the key is architecture, `uname -K` and the kernel ident. A published prebuilt archive for
+   exactly that kernel is used if there is one (sha256 checked); otherwise amdgpu.ko, drm.ko, ttm.ko
+   and dmabuf.ko are built with the base compiler and LLD from the pinned drm-kmod source, with the
+   overlay patches, against kernel source of the same version (`/usr/src` if it matches, else the
+   source archive the release offers). Without a network or a matching source it stops and says what to do.
+4. Fetches the firmware files named in the manifest from the pinned upstream linux-firmware
+   revision, checks each size and sha256, and only then puts them in `/boot/firmware/amdgpu`.
+   Firmware is never in the package or the repository.
+5. Writes the first-light loader settings (display idle power states and panel self refresh off) to
+   `/boot/loader.conf.d/strix-amdgpu.conf`; every value is checked against a table of accepted values.
+6. Installs the tool, a devd rule and an rc script. All of it is one transaction: if any step
    fails, every change is undone and the one next step is printed.
 
 It is safe to run again. If everything is in place and matches, it says so and does nothing.
@@ -60,14 +67,28 @@ The same install, kernel-match, firmware-verify and load paths run; only the chi
 ## After install
 
     strix-amdgpu status           # what is installed and whether it is healthy (--json for tools)
-    strix-amdgpu load             # check the module and every firmware file, then load amdgpu
+    strix-amdgpu build --out DIR  # only build or fetch the modules for this kernel, install nothing
+    strix-amdgpu tunables         # the loader settings, what each accepts, the value chosen (refused when no GPU or table row matches)
+    strix-amdgpu load             # check the module and every firmware file, then load amdgpu and check the panel
+    strix-amdgpu load --dry-run   # the same checks and the load plan; nothing is loaded
     strix-amdgpu firmware         # fetch or repair the firmware
     strix-amdgpu firmware --from-dir DIR   # no network: use files you copied over
     strix-amdgpu uninstall
 
 amdgpu is not in `kld_list`. At boot the rc script re-checks every firmware file against the
 manifest (fetching what is missing once the network is up) and loads the driver only if all
-pass. If the panel would stay dark the reason and the way out are printed on the console.
+pass. The panel counts as lit only when the driver attached, a connector is connected and the
+backlight reads above zero; a connector that comes up late is waited for (`STRIX_PANEL_CONNECTOR_WAIT`,
+0 to 300 seconds, default 30). If the panel would stay dark the reason and the way out are printed
+on the console, and an unreadable kernel message buffer is reported as unknown, never as dark.
+
+The boot guard: before it loads amdgpu the tool records `/var/db/strix-amdgpu/boot-guard`. A lit panel
+removes it. If the load failed, the panel was dark or could not be confirmed, or the machine hung
+during the load, the file stays, and the next boot does not load amdgpu: it prints why on the
+console and says how to retry with `strix-amdgpu load`. A plain `load` is the retry; once the
+panel is lit the next boot loads the driver again.
+
+The module build is reproducible: build paths are mapped to fixed names, so two builds of the same sources give the same sha256.
 
 If the kernel is updated, the installed module no longer matches: `load` refuses and tells you
 to run the installer again.
@@ -78,8 +99,8 @@ to run the installer again.
 |---|---|
 | `install.sh` | the one-line installer served with each release |
 | `tools/` | the `strix-amdgpu` tool and its providers, the release builder, preflight, and the checking helpers (symbol and object checks for a built module, build-log summaries, delta scans); see `tools/README.md` |
-| `overlay/` | drm-kmod port patches (the pin bump to `drm_v6.12.110_2`) and how to apply them |
-| `firmware/` | the device and firmware manifest (hashes only; firmware itself is never stored here) |
+| `overlay/` | the drm-kmod patch series the module build applies (`patches/`, `series`) and the port pin bump (`drm_v6.12.110_2`) with how to apply it |
+| `firmware/` | the device and firmware manifest (written by `tools/gen-manifest.sh`; hashes only, firmware itself is never stored here), the build pins, the loader-settings table and the panel-check patterns |
 | `devd/`, `rc.d/` | the devd rule and the rc script the installer puts in place |
 | `man/` | `strix-amdgpu(8)` |
 | `tests/` | positive and negative tests for every tool; `make test` runs them all |
@@ -88,8 +109,9 @@ to run the installer again.
 ## From a checkout
 
     make help
-    make test                          # every positive and negative test (package and tools), on mocks, no hardware
-    make build                         # package tree in build/stage, a mock release in build/server
+    make test                          # every positive and negative test (package, tools, real providers on fakes), no hardware
+    make build                         # the real package tree in build/stage and the release directory in build/server
+    make manifest COMMIT=SHA           # rewrite the firmware manifest from the real files at that linux-firmware revision
     make install DESTDIR=/some/dir     # stage the package files into a tree
     make install YES=1                 # install the package files into this system
 

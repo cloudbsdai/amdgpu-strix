@@ -1,0 +1,15 @@
+--- drivers/gpu/drm/amd/display/dc/clk_mgr/dcn32/dcn32_clk_mgr.c.orig
++++ drivers/gpu/drm/amd/display/dc/clk_mgr/dcn32/dcn32_clk_mgr.c
+@@ -1066,10 +1066,11 @@
+ 	if (clk_mgr->dpm_present && !num_levels)
+ 		clk_mgr->dpm_present = false;
+ 
++	DC_FP_START();
++	/* dcn32_patch_dpm_table() is FP code (dcn32_fpu.c). */
+ 	if (!clk_mgr->dpm_present)
+ 		dcn32_patch_dpm_table(clk_mgr_base->bw_params);
+ 
+-	DC_FP_START();
+ 	/* Refresh bounding box */
+ 	clk_mgr_base->ctx->dc->res_pool->funcs->update_bw_bounding_box(
+ 			clk_mgr->base.ctx->dc, clk_mgr_base->bw_params);

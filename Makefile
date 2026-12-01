@@ -6,13 +6,14 @@ VERSION = 2026.12.01
 STRIX_URL = https://strix.invalid/amdgpu-strix
 DESTDIR =
 YES =
+COMMIT =
 JSON =
 PREFLIGHT_ARGS =
 BUILD = build
 SH = sh
 STAGE = $(BUILD)/stage/usr/local
 
-.PHONY: help purpose arch preflight install-deps build dist test install uninstall clean
+.PHONY: help purpose arch preflight install-deps build dist test manifest install uninstall clean
 
 help:
 	@printf "%s\n" "purpose: $(REPO_PURPOSE)"
@@ -21,10 +22,11 @@ help:
 	@printf "%s\n" "  make preflight      what this checkout needs (JSON=1 for machines)"
 	@printf "%s\n" "  make install-deps   install missing test tools (YES=1 skips the question)"
 	@printf "%s\n" "  make arch           print the architecture in use (ARCH=amd64|arm64, default this machine)"
-	@printf "%s\n" "  make build          assemble the package tree and a mock release server in build/"
+	@printf "%s\n" "  make build          assemble the real package tree and release directory in build/"
 	@printf "%s\n" "  make test           run every positive and negative test as a normal user (mocks, no hardware); ARCH=amd64|arm64"
 	@printf "%s\n" "  make install        install the package files (DESTDIR=dir stages a tree; YES=1)"
 	@printf "%s\n" "  make uninstall      remove what install put in place"
+	@printf "%s\n" "  make manifest COMMIT=SHA  regenerate firmware/devices.manifest from the real files at that linux-firmware revision"
 	@printf "%s\n" "  make dist           the release directory in build/server (install.sh, package)"
 	@printf "%s\n" "  make clean"
 
@@ -48,8 +50,8 @@ build:
 
 dist: build
 
-test: build
-	@a=`$(SH) tools/arch.sh "$(ARCH)"` || exit 1; ARCH=$$a $(SH) tests/run.sh "$(BUILD)"
+test:
+	@a=`$(SH) tools/arch.sh "$(ARCH)"` || exit 1; MOCK=1 $(SH) tools/build.sh "$(VERSION)" "$(BUILD)/mock" "$(STRIX_URL)" "$$a:1600030:GENERIC" || exit 1; ARCH=$$a $(SH) tests/run.sh "$(BUILD)/mock"
 
 install: build
 	@if [ -z "$(DESTDIR)" ] && [ -z "$(YES)" ]; then printf "Install the strix-amdgpu files into the running system? [y/N] "; read a; case $$a in y|Y) ;; *) exit 1;; esac; fi; \
@@ -58,6 +60,9 @@ install: build
 uninstall: build
 	@if [ -z "$(DESTDIR)" ] && [ -z "$(YES)" ]; then printf "Remove strix-amdgpu from the running system? [y/N] "; read a; case $$a in y|Y) ;; *) exit 1;; esac; fi; \
 	STRIX_ROOT="$(DESTDIR)" $(SH) $(STAGE)/sbin/strix-amdgpu uninstall
+
+manifest:
+	@if [ -z "$(COMMIT)" ]; then echo "usage: make manifest COMMIT=<40 character linux-firmware revision>" >&2; exit 2; fi; $(SH) tools/gen-manifest.sh --commit "$(COMMIT)" --out firmware/devices.manifest
 
 clean:
 	rm -rf $(BUILD)

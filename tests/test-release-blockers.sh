@@ -92,20 +92,12 @@ OUT=$(env STRIX_TEST_HARNESS=1 STRIX_PROVIDER_KMOD=mock STRIX_PROVIDER_PATH=$SRC
 t "the harness as root without a scratch root is refused (2)" rc 2
 newroot; OUT=$(env STRIX_TEST_HARNESS=1 STRIX_ROOT=$ROOT STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_KMOD=mock "$TOOL" version 2>&1); RC=$?
 t "positive: the harness with a scratch root accepts a test provider" rc 0
-newroot; XENV="STRIX_KERNEL_FILE=$T/kernel-newk.txt"; runreal install
-t "default module provider (no prebuilt module): refuses (3)" rc 3
-t "default module provider: says what is missing" has "not available yet"
+newroot; XENV="STRIX_KERNEL_FILE=$T/kernel-newk.txt STRIX_SRC=$T/nosrc"; runreal install
+t "default module provider (no prebuilt module, no matching source): refuses (3)" rc 3
 t "default module provider: nothing was installed" absent "$ROOT/boot"
-newroot; runreal install; runreal load
-t "default kld provider: load refuses (3)" rc 3
-t "default kld provider: says the loader is not written" has "not implemented"
-t "default kld provider: does not claim a lit panel" hasnt "panel is lit"
-t "default kld provider: does not claim a dry run" hasnt "dry run"
-newroot; runreal install; XENV="STRIX_PROVIDER_KLD=dryrun"; runreal load
-t "default panel provider: load refuses (3)" rc 3
-t "default panel provider: says the panel check is not written" has "not implemented"
-t "default panel provider: does not claim a lit panel" hasnt "panel is lit"
+t "default module provider: names a next step" has "next:"
 
+t "make help and the README say make test is not for root" test "$(grep -c 'normal user' "$SRC/README.md")" -gt 0 -a "$(cd "$SRC" && bmake -s help | grep -c 'normal user')" -gt 0
 OUT=$(env STRIX_ROOT=$ROOT STRIX_PROVIDER_PCI=fixture STRIX_PROVIDER_PATH=$SRC/tests/providers "$TOOL" version 2>&1); RC=$?
 t "several test selectors outside the harness: one message names every one" has "STRIX_PROVIDER_PATH STRIX_PROVIDER_PCI"
 mkdir -p "$T/sp ace"; cp "$SRC/tests/providers/kmod.mock.sh" "$T/sp ace/"
@@ -113,12 +105,6 @@ OUT=$(env STRIX_TEST_HARNESS=1 STRIX_ROOT=$ROOT STRIX_PROVIDER_PATH="$T/sp ace" 
 t "positive: a provider directory with a space in its name is searched" rc 0
 OUT=$(env STRIX_TEST_HARNESS=1 STRIX_ROOT=$ROOT STRIX_PROVIDER_PATH="$T/sp ace" STRIX_PROVIDER_KLD=dryrun "$TOOL" version 2>&1); RC=$?
 t "a name absent from a directory with a space is refused (2)" rc 2
-newroot; runreal install; runreal load
-t "the kld refusal does not claim a file is missing" hasnt "is missing"
-newroot; XENV="STRIX_KERNEL_FILE=$T/kernel-newk.txt"; runreal install
-t "the module refusal says nothing was installed and the next step" has "no module was built or installed"
-t "the module refusal names a next step" has "next:"
-t "make help and the README say make test is not for root" test "$(grep -c 'normal user' "$SRC/README.md")" -gt 0 -a "$(cd "$SRC" && bmake -s help | grep -c 'normal user')" -gt 0
 # a slow ps must not let a second run remove a live taker's mutex
 mkdir -p "$T/psbin"; printf '#!/bin/sh\nsleep 2\nexec /bin/ps "$@"\n' > "$T/psbin/ps"; chmod 755 "$T/psbin/ps"
 newroot; mkdir -p "$ROOT/$S/lock"; sleep 0 & D=$!; wait $D; printf '%s\n%s\n' $D "$(canon_start $$)" > "$ROOT/$S/lock/pid"

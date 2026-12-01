@@ -16,7 +16,7 @@ stop_cmd=":"
 
 strix_amdgpu_start()
 {
-	/usr/local/sbin/strix-amdgpu load --fetch --wait 60
+	/usr/local/sbin/strix-amdgpu load --auto --fetch --wait 60
 }
 
 load_rc_config $name

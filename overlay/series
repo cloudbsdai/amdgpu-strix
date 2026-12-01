@@ -1,0 +1,10 @@
+# Overlay patch series for the pinned drm-kmod tag, applied in this order from the
+# top of the unpacked tree. Fields: file, strip level, architectures ("all" or a
+# list of machine architectures, such as aarch64).
+patch-amdgpu-header.diff 0 all
+patch-amdgpu-device.diff 0 all
+patch-amdgpu-drv.diff 0 all
+patch-amdgpu-psp.diff 0 all
+patch-dcn32-patch-dpm-table-fp.diff 0 aarch64
+patch-dcn321-dml-init-fp.diff 0 aarch64
+b3-dc-fp-aarch64.diff 1 aarch64

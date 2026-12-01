@@ -1,0 +1,8 @@
+# What the module build pins: the drm-kmod source the overlay patches apply to.
+# Lines: "drmkmod KEY VALUE". @TAG@ in the url is the tag. The size and sha256 are of
+# the downloaded archive; a different file is refused.
+drmkmod tag drm_v6.12.110_2
+drmkmod version 6.12.110
+drmkmod size 44086830
+drmkmod sha256 98c01b3989308c59cb8dce8bb45ce01ec32e8276482ec92740d1485414062092
+drmkmod url https://codeload.github.com/freebsd/drm-kmod/tar.gz/@TAG@

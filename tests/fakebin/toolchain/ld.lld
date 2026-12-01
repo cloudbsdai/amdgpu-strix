@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "LLD 19.1.0 (compatible with GNU linkers)"

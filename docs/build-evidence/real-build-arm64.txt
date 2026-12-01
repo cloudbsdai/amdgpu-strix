@@ -1,0 +1,18 @@
+Real module build by strix-amdgpu build (the kmod.build provider), arm64, against the running kernel.
+Kernel: arm64, uname -K 1600030, ident GENERIC. Kernel source: /usr/src (version number matched).
+drm-kmod: drm_v6.12.110_2, size and sha256 pinned in firmware/build.pins; overlay series applied: 4 amdgpu patches and 3 aarch64 patches.
+Toolchain: base clang 21.1.8 and LLD 21.1.8 (Linker: LLD present in .comment); -j64 (hw.ncpu 128 / 2); exit 0; about 60 s wall, 1535 s user (second run: 60 s wall).
+Symbol check (tools/kmod-symbols.sh check, kernel plus drm, ttm, dmabuf as resolvers): undefined 725, resolvable 725, unresolved 0.
+
+{"schema":1,"package":{"string":"2026.12.01","major":2026,"minor":12,"patch":1},"how":"built","kernel":{"arch":"arm64","k":1600030,"ident":"GENERIC"},"drm_kmod":{"tag":"drm_v6.12.110_2","version":{"string":"6.12.110","major":6,"minor":12,"patch":110},"sha256":"98c01b3989308c59cb8dce8bb45ce01ec32e8276482ec92740d1485414062092"},"linker":"LLD","jobs":64,"modules":[{"name":"amdgpu.ko","size":10760000,"sha256":"cc931dc5e24b3f9dceb293907b0cae4d1069f86149690f2337bf6242a0edb473"},
+{"name":"drm.ko","size":953440,"sha256":"a4df2097853488e31733b899e33195fe16720ffe18527528324bb3ac5f5fae7d"},
+{"name":"ttm.ko","size":86432,"sha256":"bc3dfbf4f8ac3cd4e9860d068d04ad2f1215125742956afbfbe778a35038a7bc"},
+{"name":"dmabuf.ko","size":59384,"sha256":"92f7f25361bcf1f411e8fad36f559260cf73e2aa4be10979d57220c141779416"}]}
+
+
+cc931dc5e24b3f9dceb293907b0cae4d1069f86149690f2337bf6242a0edb473  amdgpu.ko
+a4df2097853488e31733b899e33195fe16720ffe18527528324bb3ac5f5fae7d  drm.ko
+bc3dfbf4f8ac3cd4e9860d068d04ad2f1215125742956afbfbe778a35038a7bc  ttm.ko
+92f7f25361bcf1f411e8fad36f559260cf73e2aa4be10979d57220c141779416  dmabuf.ko
+Not loaded: the load test is a separate test boot.
+Reproducible: the build paths are mapped to fixed names (-ffile-prefix-map, -fdebug-prefix-map). Two builds of the same tree, in two different work directories, gave byte for byte identical modules (cmp, all four); the hashes above are of both. They differ from the first build recorded here, which embedded its object directory path.

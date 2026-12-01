@@ -1,0 +1,16 @@
+#!/bin/sh
+# fake sysctl(8): -n hw.ncpu from FAKE_NCPU; -a from the saved text in FAKE_SYSCTL, and it fails
+# when FAKE_SYSCTL_FAIL is set. With FAKE_LATE_AFTER=N the first N "-a" calls print nothing but a
+# header (a connector that is not there yet) and later calls print FAKE_SYSCTL.
+case $* in
+"-n hw.ncpu") echo "${FAKE_NCPU:-8}" ;;
+"-a")
+	[ -z "${FAKE_SYSCTL_FAIL:-}" ] || { echo "sysctl: cannot read the tree" >&2; exit 1; }
+	if [ -n "${FAKE_LATE_AFTER:-}" ]; then
+		_c=$(cat "${FAKE_LOG:-/dev/null}.sc" 2>/dev/null || echo 0); _c=$((_c + 1)); echo "$_c" > "${FAKE_LOG:-/dev/null}.sc"
+		if [ "$_c" -le "$FAKE_LATE_AFTER" ]; then echo "kern.ostype: FreeBSD"; exit 0; fi
+	fi
+	[ -r "${FAKE_SYSCTL:-}" ] && cat "$FAKE_SYSCTL" ;;
+*) exit 1 ;;
+esac
+exit 0

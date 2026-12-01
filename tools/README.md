@@ -1,7 +1,7 @@
 # Tools
 
 Helper scripts for the Strix Point (Radeon 890M) work. Each is a POSIX sh
-script, BSD-2-Clause, and none of them loads a module or installs anything.
+script, BSD-2-Clause. Only `strix-amdgpu` (and the `install.sh` that runs it) loads a module or installs anything.
 Run them from the repository root as `sh tools/<name>`; the tests are in
 `tests/` (see the last section).
 
@@ -11,6 +11,7 @@ Run them from the repository root as `sh tools/<name>`; the tests are in
 | `lib/`, `providers/` | shared shell functions and the pluggable providers (pci, kernel, id, firmware fetch, module build, load, panel) behind the tool; the real ones ship; mock and fixture variants live in `tests/providers` and are never installed |
 | `build.sh` | assemble the package tree and a mock release directory from this checkout |
 | `mkfw.sh` | write the stand-in firmware files and manifest lines the mock release uses |
+| `gen-manifest.sh` | write the firmware lines of the manifest (names, sizes, sha256, the upstream revision) from the real files at a pinned linux-firmware revision; never typed by hand |
 | `preflight.sh` | say what this checkout needs (`--json` for machines) |
 | `arch.sh` | print the architecture to build and test for (`amd64` or `arm64`): the one definition behind `make arch`, `make build` and `make test` |
 | `kmod-symbols.sh` | check that a kernel module's undefined symbols all resolve; diff two modules |
@@ -35,6 +36,15 @@ without changing the tool; `lib/lib.sh` holds the shared functions and `lib/arch
 `build.sh` writes `BUILDDIR/stage` (the package tree) and `BUILDDIR/server` (the
 release directory the installer downloads, with mock modules and stand-in
 firmware). `mkfw.sh` writes synthetic stand-in files: they are not firmware.
+## gen-manifest.sh
+
+    sh tools/gen-manifest.sh --commit SHA [--manifest FILE] [--url-template URL] [--from-dir DIR] [--out FILE]   # or: make manifest COMMIT=SHA
+
+The file names come from the manifest given (default `firmware/devices.manifest`). Each file is downloaded from the URL
+template (`@COMMIT@` and `@NAME@`; default the upstream linux-firmware tree) or read from `--from-dir`; its size and sha256
+are written, with the `revision` and `fwsource` lines. A template without `@COMMIT@` (or without `@NAME@`) in the part before any `#` is refused with exit status 2: the files fetched would not be the ones at the pinned revision. A required file that cannot be had fails the run and nothing is written;
+an optional file the source lacks is left out and reported. Fetched files are deleted. Exit status: 0, 1 (a file is missing), 2 (usage).
+
 `arch.sh` takes the architecture from its argument, then `ARCH`, then this machine, and refuses anything but amd64 and arm64 (Linux spellings x86_64 and aarch64 are accepted). `preflight.sh` lists what is present and missing and exits nonzero when
 something is missing.
 
