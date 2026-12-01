@@ -1,6 +1,6 @@
 # A6. Strix delta list
 
-Work package A6 of #2297, child work package #2614. The reading task: diff the
+This work package covers the reading task: diff the
 MIT amdgpu/DC/PM sources between `drm_v6.12.110_2`, `drm_v6.14` and current
 upstream amdgpu for the subsystems the Radeon 890M (Strix Point) runs, list
 the backport candidates with a path and a one-line reason each, and record the
