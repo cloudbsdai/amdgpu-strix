@@ -1,0 +1,16 @@
+log: /home/mlapointe/strix-A1/port-build.log
+bytes: 9781003
+lines: 9664
+
+compile diagnostics (error:/warning:), excluding the compiler command lines:
+
+modules produced:
+  amdgpu.ko
+  dmabuf.ko
+  drm.ko
+  i915kms.ko
+  radeonkms.ko
+  ttm.ko
+
+exit status:
+  PORT_EXIT=0

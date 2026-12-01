@@ -1,0 +1,16 @@
+log: /home/mlapointe/strix-A1/logs/all.log
+bytes: 7849423
+lines: 6741
+
+compile diagnostics (error:/warning:), excluding the compiler command lines:
+
+modules produced:
+  amdgpu.ko
+  dmabuf.ko
+  drm.ko
+  i915kms.ko
+  radeonkms.ko
+  ttm.ko
+
+exit status:
+  ALL_EXIT=0

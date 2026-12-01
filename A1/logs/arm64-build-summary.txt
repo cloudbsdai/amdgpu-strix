@@ -1,0 +1,16 @@
+log: /home/mlapointe/work/gb10/tmp/strix-A1/tmp/logs/arm64-all.log
+bytes: 8041069
+lines: 5946
+
+compile diagnostics (error:/warning:), excluding the compiler command lines:
+   5 ld: warning: -z norelro ignored
+
+modules produced:
+  amdgpu.ko
+  dmabuf.ko
+  drm.ko
+  radeonkms.ko
+  ttm.ko
+
+exit status:
+  ALL_EXIT=0

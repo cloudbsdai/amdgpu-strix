@@ -1,0 +1,33 @@
+diff --git a/graphics/drm-612-kmod/Makefile b/graphics/drm-612-kmod/Makefile
+index 62c8999..4ee1476 100644
+--- a/graphics/drm-612-kmod/Makefile
++++ b/graphics/drm-612-kmod/Makefile
+@@ -1,6 +1,6 @@
+ PORTNAME=	drm-612-kmod
+ DISTVERSION=	${DRM_KMOD_DISTVERSION}
+-PORTREVISION=	4
++PORTREVISION=	5
+ CATEGORIES=	graphics kld
+ 
+ .include "Makefile.version"
+diff --git a/graphics/drm-612-kmod/Makefile.version b/graphics/drm-612-kmod/Makefile.version
+index 5d70c0e..8a90906 100644
+--- a/graphics/drm-612-kmod/Makefile.version
++++ b/graphics/drm-612-kmod/Makefile.version
+@@ -2,4 +2,4 @@
+ #
+ # This will be included from consumers such as nvidia-drm
+ DRM_KMOD_DISTVERSION=	6.12.110
+-DRM_KMOD_GH_TAGNAME=	drm_v6.12.110_1
++DRM_KMOD_GH_TAGNAME=	drm_v6.12.110_2
+diff --git a/graphics/drm-612-kmod/distinfo b/graphics/drm-612-kmod/distinfo
+index 9bfcd31..85d751d 100644
+--- a/graphics/drm-612-kmod/distinfo
++++ b/graphics/drm-612-kmod/distinfo
+@@ -1,3 +1,3 @@
+-TIMESTAMP = 1791354217
+-SHA256 (freebsd-drm-kmod-6.12.110-drm_v6.12.110_1_GH0.tar.gz) = 9c99c05c3269271ca6ea19ccdca53b27517b1d6b679065fc5c3dfc2682ddfaef
+-SIZE (freebsd-drm-kmod-6.12.110-drm_v6.12.110_1_GH0.tar.gz) = 44087047
++TIMESTAMP = 1795005088
++SHA256 (freebsd-drm-kmod-6.12.110-drm_v6.12.110_2_GH0.tar.gz) = 98c01b3989308c59cb8dce8bb45ce01ec32e8276482ec92740d1485414062092
++SIZE (freebsd-drm-kmod-6.12.110-drm_v6.12.110_2_GH0.tar.gz) = 44086830

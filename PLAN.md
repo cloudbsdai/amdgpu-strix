@@ -427,7 +427,8 @@ temp name with O_EXCL|O_NOFOLLOW, verify sha256, rename() into /boot/firmware/am
 target_dir. devd rule on attach of vendor 0x1002 display class; an rc script (REQUIRE NETWORKING) that fetches, re-hashes
 every manifest file and only then kldloads amdgpu (amdgpu is not in kld_list); a failure message naming the file,
 the directory and the command to run; --json status; man pages gpufw(8), gpufw.conf(5). Knobs in 8a. Depends on:
-none. Done when: on amp001 the amdgpukmsfw kmods are removed, gpufw places the Navi 33 set, amdgpu attaches from the
+A1, whose built driver objects carry the MODULE_FIRMWARE strings the manifest is generated from. Done when: on amp001
+the amdgpukmsfw kmods are removed, gpufw places the Navi 33 set, amdgpu attaches from the
 files (dmesg shows the firmware versions); the Strix set resolves and verifies on a fleet host without a device (dry
 run by PCI ID 1002:150e) and the dry run fails unless the PCI-ID-derived set equals the set extracted from the driver
 objects; and these negative tests pass: (1) a manifest or listing entry named ../../tmp/pwn.bin is refused and
