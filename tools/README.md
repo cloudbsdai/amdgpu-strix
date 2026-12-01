@@ -8,7 +8,7 @@ Run them from the repository root as `sh tools/<name>`; the tests are in
 | Tool | What it is for |
 |---|---|
 | `strix-amdgpu` | the installed tool: status, load, firmware, uninstall (see `man strix-amdgpu`) |
-| `lib/`, `providers/` | shared shell functions and the pluggable providers (pci, kernel, id, firmware fetch, module build, load, panel) behind the tool; each has a real and a mock or fixture variant |
+| `lib/`, `providers/` | shared shell functions and the pluggable providers (pci, kernel, id, firmware fetch, module build, load, panel) behind the tool; the real ones ship; mock and fixture variants live in `tests/providers` and are never installed |
 | `build.sh` | assemble the package tree and a mock release directory from this checkout |
 | `mkfw.sh` | write the stand-in firmware files and manifest lines the mock release uses |
 | `preflight.sh` | say what this checkout needs (`--json` for machines) |
@@ -25,7 +25,7 @@ Run them from the repository root as `sh tools/<name>`; the tests are in
 `strix-amdgpu` is the tool the installer puts in `/usr/local/sbin`; its
 commands, settings and exit statuses are in `man/strix-amdgpu.8`. Its
 hardware-facing steps go through the scripts in `providers/` (named
-`<kind>.<variant>.sh`), so a fixture or mock variant replaces the real one
+`<kind>.<variant>.sh`), so a test-only fixture or mock variant (kept in `tests/providers`, selectable only by the test harness) replaces the real one
 without changing the tool; `lib/lib.sh` holds the shared functions and `lib/archive.sh` the archive-name check and the capped download that both the tool and `install.sh` use (the build inlines it into `install.sh`).
 
     sh tools/build.sh VERSION BUILDDIR URL [arch:K:ident ...]   # or: make build

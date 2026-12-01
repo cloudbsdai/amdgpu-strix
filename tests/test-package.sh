@@ -37,7 +37,7 @@ nfiles() { find "$1" -type f ! -path '*/var/db/strix-amdgpu/*' | wc -l | tr -d '
 
 VER=$(cat "$STAGE/share/strix-amdgpu/VERSION"); VMAJ=$(echo $VER | cut -d. -f1 | sed "s/^0*//"); VMIN=$(echo $VER | cut -d. -f2 | sed "s/^0*//"); VPAT=$(echo $VER | cut -d. -f3 | sed "s/^0*//")
 PKGTAR=strix-amdgpu-$VER.tar
-BASEENV="STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$KFX/kernel-match.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console STRIX_KLD_LOG=$T/kld.log"
+BASEENV="STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_KMOD=mock STRIX_PROVIDER_KLD=dryrun STRIX_PROVIDER_PANEL=mock STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$KFX/kernel-match.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console STRIX_KLD_LOG=$T/kld.log"
 XENV=
 newroot() { N=$((N + 1)); ROOT=$T/r$N; mkdir -p "$ROOT"; XENV=; : > "$T/console"; rm -f "${T:?}/kld.log"; }
 run() { OUT=$(env $BASEENV $XENV STRIX_ROOT=$ROOT "$TOOL" "$@" 2>&1); RC=$?; }
@@ -444,7 +444,7 @@ t "after the holder is gone the stale lock is recovered" rc 0
 t "no lock left behind" absent "$ROOT/var/db/strix-amdgpu/lock"
 lockrec() { # lockrec ROOT PID [START]: write a lock owner record (pid, then process start time)
 	mkdir -p "$1/var/db/strix-amdgpu/lock"
-	printf '%s\n%s\n' "$2" "${3:-$(ps -o lstart= -p "$2" | sed 's/^ *//')}" > "$1/var/db/strix-amdgpu/lock/pid"
+	printf '%s\n%s\n' "$2" "${3:-$(LC_ALL=C TZ=UTC ps -o lstart= -p "$2" | sed 's/^ *//')}" > "$1/var/db/strix-amdgpu/lock/pid"
 }
 newroot; sleep 60 & LP=$!; lockrec "$ROOT" $LP
 run install
@@ -462,7 +462,7 @@ cat > "$T/thief.sh" <<EOT
 : > "$T/thief.done"
 rm -rf "$ROOT/var/db/strix-amdgpu/lock"
 mkdir "$ROOT/var/db/strix-amdgpu/lock"
-printf '%s\n%s\n' $SLP "\$(ps -o lstart= -p $SLP | sed 's/^ *//')" > "$ROOT/var/db/strix-amdgpu/lock/pid"
+printf '%s\n%s\n' $SLP "\$(LC_ALL=C TZ=UTC ps -o lstart= -p $SLP | sed 's/^ *//')" > "$ROOT/var/db/strix-amdgpu/lock/pid"
 EOT
 rm -f "$T/thief.done"; XENV="STRIX_MOCK_LOCK_RACE=$T/thief.sh"; run install
 t "race: the stale-lock taker does not steal a lock a live holder just took (6)" rc 6
@@ -544,7 +544,7 @@ run load
 t "after the repair load succeeds" rc 0
 newroot; cp_server; break_fw gone isp_4_1_1.bin; XENV="STRIX_URL=file://$T/srv"; run install; run load
 t "positive: an absent optional file still loads" rc 0
-OUT=$(env $BASEENV STRIX_UID=1001 "$TOOL" --dry-run firmware 2>&1); RC=$?
+OUT=$(env $BASEENV STRIX_UID=1001 STRIX_ROOT=$ROOT "$TOOL" --dry-run firmware 2>&1); RC=$?
 t "firmware --dry-run needs no root" rc 0
 newroot; XENV="STRIX_FWDIR=$T/elsewhere-fw"; run install
 t "STRIX_FWDIR outside STRIX_ROOT refused (2)" rc 2
@@ -555,10 +555,11 @@ for stub in "KLD=real" "KMOD=build" ; do
 	case $stub in KMOD=build) t "stub kmod build provider: clear refusal (3)" rc 3; t "says not available yet" has "not available yet" ;; esac
 done
 newroot; run install; XENV="STRIX_PROVIDER_KLD=real"; run load
-t "stub kld provider: load fails (1) and the console says so" rc 1
-t "stub kld message" grep -q "did not load" "$T/console"
+t "stub kld provider: load refuses (3) and the console says so" rc 3
+t "stub kld message" grep -q "not implemented" "$T/console"
 newroot; run install; XENV="STRIX_PROVIDER_PANEL=dmesg"; run load
-t "stub panel provider reports not lit" rc 1
+t "stub panel provider refuses (3), never claims a lit panel" rc 3
+t "stub panel provider: says what is missing" has "not implemented"
 man_vars=$(grep -o 'STRIX_[A-Z_]*' "$SRC"/tools/strix-amdgpu "$SRC"/tools/lib/lib.sh "$SRC"/install.sh | sed 's/.*://' | sort -u | grep -v 'STRIX_PROVIDER_\|STRIX_MOCK\|STRIX_SLOW\|STRIX_KLD_LOG')
 MISSING=; for v in $man_vars; do grep -q "$v" "$SRC/man/strix-amdgpu.8" || MISSING="$MISSING $v"; done
 t "every STRIX_ setting is in the man page:$MISSING" same "$MISSING" ""
