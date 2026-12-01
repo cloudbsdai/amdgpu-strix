@@ -20,11 +20,13 @@ expect() { # name want-status cmd...
 printf 'cc -c foo.c\n' > "$d/nomarker.log"
 printf 'cc -c foo.c\nALL_EXIT=1\n' > "$d/failed.log"
 printf 'ALL_EXIT=0\n' > "$d/good.log"
+printf 'ALL_EXIT=\n' > "$d/emptystatus.log"
 expect summarize-no-args 1 sh "$here/summarize-build-log.sh"
 expect summarize-missing-log 1 sh "$here/summarize-build-log.sh" "$d/absent.log"
 expect summarize-no-exit-marker 1 sh "$here/summarize-build-log.sh" "$d/nomarker.log"
 expect summarize-failed-build 2 sh "$here/summarize-build-log.sh" "$d/failed.log"
 expect summarize-good 0 sh "$here/summarize-build-log.sh" "$d/good.log"
+expect summarize-empty-status 1 sh "$here/summarize-build-log.sh" "$d/emptystatus.log"
 : > "$d/empty.ko"
 expect objects-no-args 1 sh "$here/strix-objects.sh"
 expect objects-missing-module 1 sh "$here/strix-objects.sh" "$d/absent.ko"
@@ -59,4 +61,9 @@ expect symbols-check-resolved 0 sh "$here/kmod-symbols.sh" check "$d/mod.ko" "$d
 expect symbols-check-unresolved 2 sh "$here/kmod-symbols.sh" check "$d/bad.ko" "$d/kernel" "$d/res"
 expect symbols-diff 0 sh "$here/kmod-symbols.sh" diff "$d/mod.ko" "$d/bad.ko"
 expect symbols-diff-lists-other 0 sh -c 'sh "$0" diff "$1" "$2" | grep -q other_sym' "$here/kmod-symbols.sh" "$d/mod.ko" "$d/bad.ko"
+# strix-objects.sh must leave nothing behind in TMPDIR.
+mkdir "$d/leak"
+TMPDIR="$d/leak" sh "$here/strix-objects.sh" "$d/strix.ko" >/dev/null 2>&1
+TMPDIR="$d/leak" sh "$here/strix-objects.sh" "$d/empty.ko" >/dev/null 2>&1
+expect objects-no-temp-leak 0 sh -c '[ -z "$(ls -A "$0")" ]' "$d/leak"
 exit $fail

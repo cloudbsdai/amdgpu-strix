@@ -1,16 +1,18 @@
-log: /home/mlapointe/work/gb10/tmp/strix-A1/tmp/logs/arm64-all.log
+# Regenerated with the current summarize-build-log.sh from the raw arm64 log.
+# The staged module directory was not kept, so the tool printed no module
+# list; the list below is carried over from the summary written at build time.
+log: arm64-all.log
 bytes: 8041069
 lines: 5946
 
 compile diagnostics (error:/warning:), excluding the compiler command lines:
    5 ld: warning: -z norelro ignored
 
-modules produced:
+exit status: ALL_EXIT=0
+
+modules produced (carried over, not re-checked):
   amdgpu.ko
   dmabuf.ko
   drm.ko
   radeonkms.ko
   ttm.ko
-
-exit status:
-  ALL_EXIT=0

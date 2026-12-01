@@ -9,7 +9,7 @@ Three small checkers for a built drm-kmod:
 - `summarize-build-log.sh` reduces a build log to the lines that say whether
   the build worked.
 
-Part of the amdgpu Strix Point work package A1 (Track #2609).
+Part of the amdgpu Strix Point work package A1.
 
 ## kmod-symbols.sh
 
@@ -142,3 +142,8 @@ Used to make the summaries in A1/logs/.
 
 `nm`, `find`, `sort`, `comm` and `grep` (the base system tools). Tested on
 FreeBSD 16.0-CURRENT with the elftoolchain `nm`.
+
+## test-tools.sh
+
+Positive and negative tests for the three tools above. Run `sh A1/tools/test-tools.sh`;
+it needs cc and nm and uses the repository tmp/ directory unless TMPDIR is set.

@@ -1,6 +1,6 @@
 # A1 - Base bump to drm_v6.12.110_2 and amd64 build-only of the Strix IP blocks
 
-Work package A1 of the Radeon 890M (Strix Point) plan, Track #2609. Scope and
+Work package A1 of the Radeon 890M (Strix Point) plan. Scope and
 done-when come from PLAN.md section 8, entry A1.
 
 Everything here was produced by reading and building. Nothing was loaded, no

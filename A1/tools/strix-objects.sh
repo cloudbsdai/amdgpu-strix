@@ -57,24 +57,24 @@ mod=$1
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/strixobj.XXXXXX") || exit 1
 trap 'rm -rf "$tmpdir"' EXIT INT TERM
 
-if ! nm "$mod" > "$tmpdir".syms 2>"$tmpdir".err; then
+if ! nm "$mod" > "$tmpdir"/syms 2>"$tmpdir"/err; then
 	echo "$PROG: nm failed on $mod:" >&2
-	sed 's/^/  /' "$tmpdir".err >&2
+	sed 's/^/  /' "$tmpdir"/err >&2
 	exit 1
 fi
-if [ ! -s "$tmpdir".syms ]; then
+if [ ! -s "$tmpdir"/syms ]; then
 	echo "$PROG: nm read no symbols from $mod; not an ELF object, or the" \
 	    "wrong toolchain" >&2
 	exit 1
 fi
-awk '{ print $NF }' "$tmpdir".syms | sort -u > "$tmpdir".names
+awk '{ print $NF }' "$tmpdir"/syms | sort -u > "$tmpdir"/names
 
 missing=0
 for sym in soc21_common_ip_block gfxhub_v11_5_0_funcs mes_v11_0_funcs \
 	sdma_reg_list_6_0 psp_v13_0_funcs smu_v14_0_0_ppt_funcs \
 	vcn_reg_list_4_0_5 vpe_v6_1_funcs dcn35_funcs dcn351_funcs \
 	amdgpu_atcs_call amdgpu_atif_call; do
-	if grep -qx "$sym" "$tmpdir".names; then
+	if grep -qx "$sym" "$tmpdir"/names; then
 		printf 'present  %s\n' "$sym"
 	else
 		printf 'MISSING  %s\n' "$sym"

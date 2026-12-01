@@ -77,7 +77,7 @@ if [ -n "$moddir" ]; then
 	echo
 fi
 
-status=$(grep -o -e 'ALL_EXIT=[0-9]*' -e 'OBJ_EXIT=[0-9]*' -e 'PORT_EXIT=[0-9]*' \
+status=$(grep -o -E -e 'ALL_EXIT=[0-9]+' -e 'OBJ_EXIT=[0-9]+' -e 'PORT_EXIT=[0-9]+' \
 	"$log" | tail -1)
 if [ -z "$status" ]; then
 	echo "$PROG: no build exit status in ${log##*/};" \
