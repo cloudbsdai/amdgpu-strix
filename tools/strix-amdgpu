@@ -1,0 +1,433 @@
+#!/bin/sh
+# strix-amdgpu: install and manage the amdgpu driver package for the
+# Radeon 890M (Strix Point) on FreeBSD 16-CURRENT. See strix-amdgpu(8).
+# SPDX-License-Identifier: BSD-2-Clause
+set -u
+umask 022
+PROG=strix-amdgpu
+BIN=$(cd "$(dirname "$0")" && pwd) || exit 1
+TREE=$(dirname "$BIN")
+case ${1:-} in -h|--help)
+	echo "usage: strix-amdgpu [--json] [--dry-run] [--url URL] [--from-dir DIR] install|uninstall|firmware|check|status|load|version (see strix-amdgpu(8); run the copy in build/stage after make build)"
+	exit 0 ;;
+esac
+LIBEXEC=$TREE/libexec/strix-amdgpu
+SHARE=$TREE/share/strix-amdgpu
+[ -d "$LIBEXEC" ] || { echo "strix-amdgpu: run the installed copy or build/stage/usr/local/sbin/strix-amdgpu (make build)" >&2; exit 2; }
+. "$LIBEXEC/lib.sh"
+
+usage() {
+	cat <<'USAGE'
+usage: strix-amdgpu [--json] [--dry-run] [--test-device] [--url URL] [--from-dir DIR] COMMAND
+  install [--files-only] [--test-device]   set up the driver: module for this kernel, firmware, hooks
+  uninstall                remove everything install put in place
+  firmware                 fetch and verify the firmware files only
+  check                    is this machine a Strix Point laptop this package supports
+  status                   what is installed and whether it is healthy
+  load [--fetch] [--wait N] verify, then load the driver (used by rc)
+  hook vendor V device D class C   devd entry: load for an AMD display device
+  version
+USAGE
+}
+
+HOOKARGS= TESTFLAG= JSON= DRYRUN= FILESONLY= FROMDIR= FETCHFLAG= WAIT=0
+CMD=
+while [ $# -gt 0 ]; do
+	case $1 in
+	--json) JSON=1 ;;
+	--dry-run|-n) DRYRUN=1 ;;
+	--files-only) FILESONLY=1 ;;
+	--test-device) TESTFLAG=1; TESTDEV=1 ;;
+	--fetch) FETCHFLAG=1 ;;
+	--wait) shift; WAIT=${1:-x}; printf '%s\n' "$WAIT" | grep -Eq '^[0-9]{1,4}$' || { usage >&2; exit 2; } ;;
+	--url) shift; URL=${1:-} ;;
+	--from-dir) shift; FROMDIR=${1:-} ;;
+	-h|--help) usage; exit 0 ;;
+	-*) usage >&2; exit 2 ;;
+	*) if [ "$CMD" = hook ]; then HOOKARGS="$HOOKARGS $1"; else [ -z "$CMD" ] || { usage >&2; exit 2; }; CMD=$1; fi ;;
+	esac
+	shift
+done
+[ -n "$CMD" ] || { usage >&2; exit 2; }
+
+load_provider pci pciconf
+load_provider kernel uname
+load_provider id id
+load_provider fetch fetch
+load_provider kmod mock
+load_provider kld dryrun
+load_provider panel mock
+
+[ -n "$FROMDIR" ] && { check_safe --from-dir "$FROMDIR"; [ -d "$FROMDIR" ] || die 2 "--from-dir $FROMDIR is not a directory" "give the directory that holds the .bin files"; }
+case $URL in
+https://*|file://*) printf '%s\n' "${URL#*://}" | grep -Eq '^[A-Za-z0-9._/+:-]*$' || die 2 "the source URL contains characters outside A-Za-z0-9._/+:-" "use a plain URL" ;;
+*) die 2 "the source URL must start with https:// or file:// (got '$URL')" "pass --url or set STRIX_URL" ;;
+esac
+URL=${URL%/}
+
+# ---- fetching --------------------------------------------------------
+NEXT_OFFLINE="get the release directory on a machine with network, then run: strix-amdgpu install --url file:///path/to/release"
+
+# fetch_verified URL DEST SIZE SHA256 LABEL
+fetch_verified() {
+	_rc=0
+	fetch_url "$1" "$2" "$3" || _rc=$?
+	if [ $_rc -ne 0 ]; then
+		_sz=$(size_of "$2" 2>/dev/null || echo 0)
+		if [ "$_rc" -gt 128 ] || [ "$_sz" -gt "$3" ] 2>/dev/null; then
+			die 4 "$5 is larger than the expected $3 bytes; refused" "report this; the source is not serving the pinned file"
+		fi
+		rm -f "$2"
+		die 5 "cannot fetch $5 from $URL" "$NEXT_OFFLINE"
+	fi
+	_sz=$(size_of "$2")
+	if [ "$_sz" -ne "$3" ]; then
+		_w=truncated; [ "$_sz" -gt "$3" ] && _w=oversized
+		rm -f "$2"
+		die 4 "$5 is $_w ($_sz bytes, expected $3); refused" "run again; if it repeats the source is damaged"
+	fi
+	[ "$(sha_of "$2")" = "$4" ] || { rm -f "$2"; die 4 "$5 failed its sha256 check; refused" "run again; if it repeats the source is not serving the pinned file"; }
+}
+
+# ---- kernel match ----------------------------------------------------
+kernel_key() {
+	K_ARCH=$(kernel_arch); K_K=$(kernel_k); K_IDENT=$(kernel_ident)
+	printf '%s\n' "$K_ARCH" | grep -Eq '^[a-z0-9]+$' && printf '%s\n' "$K_K" | grep -Eq '^[0-9]+$' && printf '%s\n' "$K_IDENT" | grep -Eq '^[A-Za-z0-9._-]+$' \
+		|| die 3 "cannot read this kernel's arch, version number and ident" "run on FreeBSD 16-CURRENT"
+}
+# Exact match or nothing: CURRENT has no stable KBI.
+kmod_prebuilt_line() {
+	awk -v a="$K_ARCH" -v k="$K_K" -v i="$K_IDENT" '$1=="kmod" && $2==a && $3==k && $4==i {print; exit}' "$KINDEX"
+}
+kmod_src_line() { awk '$1=="src"{print; exit}' "$KINDEX"; }
+
+KMOD_FILE= KMOD_HOW=
+kmod_obtain() {
+	kernel_key
+	[ -r "$KINDEX" ] || die 1 "module index missing at $KINDEX" "reinstall the package"
+	_l=$(kmod_prebuilt_line)
+	KMOD_FILE=$WORK/amdgpu.ko
+	if [ -n "$_l" ]; then
+		set -- $_l
+		printf '%s\n' "$7" | grep -Eq '^[A-Za-z0-9._/+-]+$' && ! printf '%s\n' "$7" | grep -Eq '(^|/)\.\.(/|$)' || die 1 "module index has a bad path" "reinstall the package"
+		fetch_verified "$URL/kmods/$7" "$KMOD_FILE" "$5" "$6" "the prebuilt module for $K_ARCH kernel $K_K ($K_IDENT)"
+		KMOD_HOW=prebuilt
+		return 0
+	fi
+	_s=$(kmod_src_line)
+	[ -n "$_s" ] || die 3 "no prebuilt module for $K_ARCH kernel $K_K ($K_IDENT) and no source offered" "boot the kernel this release was built for, or update the package"
+	set -- $_s
+	printf '%s\n' "$4" | grep -Eq '^[A-Za-z0-9._/+-]+$' && ! printf '%s\n' "$4" | grep -Eq '(^|/)\.\.(/|$)' || die 1 "module index has a bad path" "reinstall the package"
+	fetch_verified "$URL/src/$4" "$WORK/src.txz" "$2" "$3" "the source archive"
+	archive_listing_ok "$WORK/src.txz" || die 4 "the source archive lists unsafe names ($ARCHIVE_WHY); refused" "report this; the source is not serving the pinned file"
+	mkdir "$WORK/src" && tar -xf "$WORK/src.txz" -C "$WORK/src" --no-same-owner 2>/dev/null || die 4 "the source archive does not unpack; refused" "run again"
+	kmod_build "$WORK/src" "$KMOD_FILE" "$K_ARCH" "$K_K" "$K_IDENT" || die 3 "building the module for kernel $K_K is not available yet" "use a kernel with a prebuilt module"
+	KMOD_HOW=built
+}
+
+# ---- firmware --------------------------------------------------------
+FW_BAD= FW_DESC=
+# fw_check_dir DIR: FW_BAD lists the names that are missing (required files only) or differ;
+# FW_DESC says what is wrong with each, for messages: "NAME is missing" or, for a file that is
+# present but differs, its size or sha256 and the expected hash. A present optional file must
+# match too: an absent one is fine, a wrong one is refused.
+fw_check_dir() {
+	FW_BAD= FW_DESC=
+	while read _kind _n _s _h; do
+		_f=$1/$_n
+		if [ -L "$_f" ]; then FW_BAD="$FW_BAD $_n"; FW_DESC="$FW_DESC $_n is a symbolic link;"; continue; fi
+		if [ ! -f "$_f" ]; then [ "$_kind" = file ] && { FW_BAD="$FW_BAD $_n"; FW_DESC="$FW_DESC $_n is missing;"; }; continue; fi
+		if [ "$(size_of "$_f")" != "$_s" ]; then
+			FW_BAD="$FW_BAD $_n"; FW_DESC="$FW_DESC $_n is $(size_of "$_f") bytes, expected $_s (sha256 $_h);"
+		elif [ "$(sha_of "$_f")" != "$_h" ]; then
+			FW_BAD="$FW_BAD $_n"; FW_DESC="$FW_DESC $_n has the wrong sha256, expected $_h;"
+		fi
+	done <<EOT
+$(man_files)
+EOT
+	FW_DESC=${FW_DESC%;}
+	[ -z "$FW_BAD" ]
+}
+fw_source() { if [ -n "$FROMDIR" ]; then echo "file://$(cd "$FROMDIR" && pwd)"; else echo "$URL/firmware"; fi; }
+
+# Fetch what FWDIR lacks into $WORK/fw; verified before anything is placed.
+FW_NEW=
+fw_fetch_missing() {
+	mkdir -p "$WORK/fw"; FW_NEW=
+	_src=$(fw_source)
+	while read _kind _n _s _h; do
+		_f=$FWDIR/$_n
+		if [ -f "$_f" ] && [ ! -L "$_f" ] && [ "$(size_of "$_f")" = "$_s" ] && [ "$(sha_of "$_f")" = "$_h" ]; then continue; fi
+		if [ "$_kind" = optional ]; then
+			if fetch_url "$_src/$_n" "$WORK/fw/$_n" "$_s" && [ "$(size_of "$WORK/fw/$_n")" = "$_s" ] && [ "$(sha_of "$WORK/fw/$_n")" = "$_h" ]; then :; else
+				rm -f "$WORK/fw/$_n"
+				# no good copy at the source: an absent optional file is fine, a wrong one is not
+				if [ -e "$_f" ] || [ -L "$_f" ]; then
+					die 4 "optional firmware $_n in $FWDIR does not match the manifest (expected sha256 $_h) and the source has no good copy; refused" "remove $_f, or run again with a source that serves the pinned file"
+				fi
+				continue
+			fi
+		else
+			fetch_verified "$_src/$_n" "$WORK/fw/$_n" "$_s" "$_h" "firmware $_n"
+		fi
+		FW_NEW="$FW_NEW $_n"
+	done <<EOT
+$(man_files)
+EOT
+}
+fw_place() {
+	[ -L "$FWDIR" ] && die 1 "$FWDIR is a symbolic link; refusing to write firmware through it" "replace it with a real directory"
+	for _n in $FW_NEW; do place "$WORK/fw/$_n" "$FWDIR/$_n" 644; done
+}
+
+# ---- state -----------------------------------------------------------
+st_get() { sed -n "s/^$1=//p" "$STATE/state" 2>/dev/null | sed -n 1p; }
+payload_files() { (cd "$TREE" && find sbin libexec share etc -type f ! -name '.strix.*' | sort); }
+payload_check() {
+	[ "$TREE" = "$DEST" ] && return 0
+	[ -z "$(cd "$TREE" && find . -name '*[!A-Za-z0-9._+-]*' ! -name . 2>/dev/null)" ] || die 4 "the package tree has unsafe file names; refused" "report this"
+}
+payload_place() {
+	payload_check
+	[ "$TREE" = "$DEST" ] && return 0
+	for _p in $(payload_files); do
+		_mode=644; [ -x "$TREE/$_p" ] && _mode=755
+		place "$TREE/$_p" "$DEST/$_p" $_mode
+	done
+}
+installed_ok() { # healthy full install matching this kernel?
+	[ -f "$STATE/state" ] && [ "$(st_get mode)" = full ] && [ "$(st_get version)" = "$VERSION" ] || return 1
+	kernel_key
+	[ "$(st_get kernel_arch)" = "$K_ARCH" ] && [ "$(st_get kernel_k)" = "$K_K" ] && [ "$(st_get kernel_ident)" = "$K_IDENT" ] || return 1
+	_m=$(st_get kmod_path)
+	[ -f "$_m" ] && [ ! -L "$_m" ] && [ "$(sha_of "$_m")" = "$(st_get kmod_sha256)" ] || return 1
+	fw_check_dir "$FWDIR" || return 1
+	[ -f "$RCCONF" ] || return 1
+	for _p in $(payload_files); do [ -f "$DEST/$_p" ] || [ "$TREE" = "$DEST" ] || return 1; done
+	return 0
+}
+write_state() { # write_state MODE: a files-only run never downgrades a full install's state
+	if [ "$1" = files ] && [ "$(st_get mode)" = full ]; then
+		sed "s/^version=.*/version=$VERSION/" "$STATE/state" > "$WORK/state"
+	else
+		{
+			echo "version=$VERSION"; echo "mode=$1"
+			if [ "$1" = full ]; then
+				echo "chip=$CHIP"; echo "kernel_arch=$K_ARCH"; echo "kernel_k=$K_K"; echo "kernel_ident=$K_IDENT"
+				echo "kmod_path=$(kmod_dir)/amdgpu.ko"; echo "kmod_sha256=$(sha_of "$KMOD_FILE")"; echo "kmod_how=$KMOD_HOW"
+				echo "fw_revision=$(man_revision)"
+			fi
+		} > "$WORK/state"
+	fi
+	place "$WORK/state" "$STATE/state" 644
+	record_files
+}
+# merge what this run created into the lists uninstall works from
+record_files() {
+	{ cat "$STATE/files" 2>/dev/null; cat "$WORK/newfiles"; echo "$STATE/state"; echo "$STATE/files"; echo "$STATE/dirs"; } | grep -v '^$' | sort -u > "$WORK/files"
+	{ cat "$STATE/dirs" 2>/dev/null; cat "$WORK/newdirs"; } | grep -v '^$' | sort -u > "$WORK/dirs"
+	place "$WORK/files" "$STATE/files" 644
+	place "$WORK/dirs" "$STATE/dirs" 644
+}
+fw_record() { # firmware fetched outside install is still listed, so uninstall removes it
+	[ -f "$STATE/state" ] || { printf 'version=%s\nmode=files\n' "$VERSION" > "$WORK/state"; place "$WORK/state" "$STATE/state" 644; }
+	record_files
+}
+
+# Only places install can write are ever removed by uninstall, whatever the state file says.
+path_allowed() {
+	printf '%s\n' "$1" | grep -Eq '(^|/)\.\.(/|$)' && return 1
+	case $1 in
+	"$DEST"/*|"$FWDIR"/*|"$STATE"/*|"$RCCONF"|"$(kmod_dir)"/amdgpu.ko) return 0 ;;
+	esac
+	return 1
+}
+dir_allowed() {
+	printf '%s\n' "$1" | grep -Eq '(^|/)\.\.(/|$)' && return 1
+	case $1 in
+	"$DEST"|"$DEST"/*|"$FWDIR"|"$R/boot/firmware"|"$R/boot"|"$R/boot/modules"|"$R/etc"|"$R/etc/rc.conf.d"|"$R/var"|"$STATE"/*|"$R/var/db"|"$R/usr"|"$R/usr/local") return 0 ;;
+	esac
+	return 1
+}
+
+# ---- commands --------------------------------------------------------
+cmd_install() {
+	man_check
+	if [ -z "$DRYRUN" ]; then need_root; fi
+	if [ -z "$FILESONLY" ]; then gate_hardware; fi
+	[ -n "$DRYRUN" ] || lock_take
+	mkwork
+	if [ -z "$FILESONLY" ]; then
+		kernel_key
+		if installed_ok; then note "already installed ($VERSION, $K_ARCH kernel $K_K); nothing to do"; return 0; fi
+		kmod_obtain
+		fw_fetch_missing
+		if [ -n "$DRYRUN" ]; then
+			note "dry run: this is a Strix Point laptop ($HW_VENDOR:$HW_DEVICE)"
+			note "dry run: module for $K_ARCH kernel $K_K ($K_IDENT): $KMOD_HOW, verified"
+			note "dry run: firmware ${FW_NEW:-(already in place)}: verified against the manifest ($(man_revision))"
+			note "dry run: would install into $DEST and $FWDIR; nothing was written"
+			return 0
+		fi
+	elif [ -n "$DRYRUN" ]; then
+		note "dry run: would install the package files into $DEST"; return 0
+	fi
+	TXN=1
+	payload_place
+	if [ -z "$FILESONLY" ]; then
+		_md=$(kmod_dir)
+		place "$KMOD_FILE" "$_md/amdgpu.ko" 644
+		fw_place
+		printf 'strix_amdgpu_enable="YES"\n' > "$WORK/rcconf"
+		place "$WORK/rcconf" "$RCCONF" 644
+		write_state full
+		installed_ok || die 1 "the install did not verify afterwards" "run: strix-amdgpu status"
+	else
+		write_state files
+	fi
+	TXN=0
+	rm -f "$STATE/last_error"
+	if [ -n "$FILESONLY" ]; then note "package files installed under $DEST; run 'strix-amdgpu install' to set up the driver"
+	else note "installed $VERSION: module ($KMOD_HOW) for $K_ARCH kernel $K_K, firmware in $FWDIR"
+		note "next: strix-amdgpu load   (or reboot; the rc script loads it with the firmware checked)"; fi
+}
+
+cmd_uninstall() {
+	[ -f "$STATE/files" ] || { note "nothing to uninstall"; return 0; }
+	[ -n "$DRYRUN" ] || need_root
+	[ -n "$DRYRUN" ] || lock_take
+	man_check
+	while read _f; do
+		path_allowed "$_f" || die 1 "state lists $_f, which this package never installs; refusing" "inspect $STATE/files"
+	done < "$STATE/files"
+	[ ! -f "$STATE/dirs" ] || while read _f; do
+		dir_allowed "$_f" || die 1 "state lists directory $_f, which this package never creates; refusing" "inspect $STATE/dirs"
+	done < "$STATE/dirs"
+	mkwork; cp "$STATE/dirs" "$WORK/dirs.old" 2>/dev/null; cp "$STATE/files" "$WORK/files.old"
+	while read _f; do
+		case $_f in
+		"$FWDIR"/*)
+			_n=${_f##*/}; _line=$(man_all_files | awk -v n="$_n" '$2==n{print}')
+			if [ -n "$_line" ] && [ -f "$_f" ] && [ "$(sha_of "$_f")" != "$(echo "$_line" | awk '{print $4}')" ]; then
+				say "left $_f in place: it does not match the manifest"; continue
+			fi ;;
+		esac
+		if [ -n "$DRYRUN" ]; then note "dry run: would remove $_f"; else rm -f "$_f"; fi
+	done < "$WORK/files.old"
+	[ -n "$DRYRUN" ] && return 0
+	sort -r "$WORK/dirs.old" 2>/dev/null | while read _d; do rmdir "$_d" 2>/dev/null; done
+	lock_drop
+	rm -f "$STATE/last_error"; rmdir "$STATE" 2>/dev/null
+	note "uninstalled"
+}
+
+cmd_firmware() {
+	man_check; [ -n "$DRYRUN" ] || need_root; gate_hardware
+	[ -n "$DRYRUN" ] || lock_take
+	mkwork
+	fw_fetch_missing
+	if [ -n "$DRYRUN" ]; then note "dry run: firmware ${FW_NEW:-already in place} verified; nothing written"; return 0; fi
+	TXN=1; fw_place; fw_record; TXN=0
+	fw_check_dir "$FWDIR" || die 4 "firmware in $FWDIR still differs from the manifest:$FW_DESC" "run: strix-amdgpu firmware"
+	note "firmware verified in $FWDIR (${FW_NEW:-nothing new})"
+}
+
+cmd_check() {
+	man_check
+	if hw_resolve; then _s=1; else _s=0; fi
+	_ok=$_s; [ $_s = 1 ] && [ "$CHIP_TARGET" = test ] && [ -z "$TESTDEV" ] && _ok=0
+	kernel_key
+	_k=no; [ -n "$(kmod_prebuilt_line)" ] && _k=prebuilt; [ $_k = no ] && [ -n "$(kmod_src_line)" ] && _k=build
+	if [ -n "$JSON" ]; then
+		printf '{"schema":1,"version":%s,"supported":%s,"accepted":%s,"vendor":%s,"device":%s,"chip":%s,"target":%s,"ip":%s,"firmware_set":%s,"kernel":{"arch":%s,"k":%s,"ident":%s,"module":%s}}\n' \
+			"$(jver)" "$(jbool $_s)" "$(jbool $_ok)" "$(jstr "$HW_VENDOR")" "$(jstr "$HW_DEVICE")" "$(jstr "$CHIP")" "$(jstr "$CHIP_TARGET")" "$([ $_s = 1 ] && chip_ip_json "$CHIP" || echo '{}')" "$(jstr "$FWSET")" "$(jstr "$K_ARCH")" "$K_K" "$(jstr "$K_IDENT")" "$(jstr $_k)"
+	else
+		if [ $_s = 1 ]; then say "$CHIP_NAME $HW_VENDOR:$HW_DEVICE found ($CHIP_TARGET target)"; else say "no supported device found"; fi
+		[ $_s = 1 ] && [ $_ok = 0 ] && say "it is a test device: pass --test-device to use it"
+		say "kernel $K_ARCH $K_K ($K_IDENT): module $_k"
+	fi
+	[ $_ok = 1 ] || return 3
+}
+
+cmd_status() {
+	man_check
+	hw_resolve; _hw=$HW_STRIX
+	_chip=$CHIP
+	[ -n "$_chip" ] || _chip=$(st_get chip)
+	[ -n "$_chip" ] || _chip=$(tbl_chips | sed -n 1p)
+	chip_select "$_chip"
+	kernel_key
+	_inst=0 _mode= _match=0 _fwok=0
+	if [ -f "$STATE/state" ]; then
+		_inst=1; _mode=$(st_get mode)
+		[ "$(st_get kernel_k)" = "$K_K" ] && [ "$(st_get kernel_ident)" = "$K_IDENT" ] && [ "$(st_get kernel_arch)" = "$K_ARCH" ] && _match=1
+	fi
+	fw_check_dir "$FWDIR" && _fwok=1
+	_err=$(sed -n 1p "$STATE/last_error" 2>/dev/null); _nx=$(sed -n 2p "$STATE/last_error" 2>/dev/null)
+	_total=$(man_files | wc -l | tr -d ' ')
+	if [ -n "$JSON" ]; then
+		_miss=; for _n in $FW_BAD; do _miss="$_miss${_miss:+,}$(jstr "$_n")"; done
+		printf '{"schema":1,"version":%s,"hardware":{"supported":%s,"vendor":%s,"device":%s,"chip":%s,"target":%s,"ip":%s},"installed":%s,"mode":%s,"kernel":{"arch":%s,"k":%s,"ident":%s,"matches_install":%s},"firmware":{"revision":%s,"files":%s,"verified":%s,"bad":[%s]},"last_error":%s,"next":%s}\n' \
+			"$(jver)" "$(jbool $_hw)" "$(jstr "$HW_VENDOR")" "$(jstr "$HW_DEVICE")" "$(jstr "$_chip")" "$(jstr "$CHIP_TARGET")" "$(chip_ip_json "$_chip")" "$(jbool $_inst)" "$(jstr "$_mode")" \
+			"$(jstr "$K_ARCH")" "$K_K" "$(jstr "$K_IDENT")" "$(jbool $_match)" "$(jstr "$(man_revision)")" "$_total" "$(jbool $_fwok)" "$_miss" "$(jstr "$_err")" "$(jstr "$_nx")"
+	else
+		say "version $VERSION"
+		say "hardware: $([ $_hw = 1 ] && echo "$CHIP_NAME $HW_VENDOR:$HW_DEVICE ($CHIP_TARGET target)" || echo 'no supported device')"
+		say "installed: $([ $_inst = 1 ] && echo "yes ($_mode)" || echo no); kernel $K_ARCH $K_K ($K_IDENT), module matches: $([ $_match = 1 ] && echo yes || echo no)"
+		say "firmware: $([ $_fwok = 1 ] && echo "verified ($_total files)" || echo "not verified:$FW_DESC")"
+		[ -n "$_err" ] && say "last error: $_err (next: $_nx)"
+	fi
+	return 0
+}
+
+cmd_load() {
+	man_check; need_root
+	hw_resolve || { [ -n "${HOOK:-}" ] && { note "not a supported device; ignoring"; return 0; }; gate_hardware; }
+	lock_take "$WAIT"
+	[ -f "$STATE/state" ] && [ "$(st_get mode)" = full ] || { feedback "the display driver is not set up." "run the installer again: strix-amdgpu install"; die 3 "not installed" "strix-amdgpu install"; }
+	[ "$HW_CHIP" = "$(st_get chip)" ] || { feedback "the GPU is not the one the driver was installed for ($(st_get chip))." "strix-amdgpu install"; die 3 "device differs from install" "strix-amdgpu install"; }
+	kernel_key
+	if [ "$(st_get kernel_k)" != "$K_K" ] || [ "$(st_get kernel_ident)" != "$K_IDENT" ] || [ "$(st_get kernel_arch)" != "$K_ARCH" ]; then
+		feedback "this kernel changed since the driver was installed ($(st_get kernel_k) to $K_K); the module must match exactly." "strix-amdgpu install"
+		die 3 "kernel changed since install" "strix-amdgpu install"
+	fi
+	_mk=$(st_get kmod_path)
+	[ -f "$_mk" ] && [ "$(sha_of "$_mk")" = "$(st_get kmod_sha256)" ] || { feedback "the installed module is missing or changed." "strix-amdgpu install"; die 4 "module differs from install" "strix-amdgpu install"; }
+	if ! fw_check_dir "$FWDIR"; then
+		if [ -n "$FETCHFLAG" ]; then
+			mkwork; fw_fetch_missing; TXN=1; fw_place; fw_record; TXN=0
+			fw_check_dir "$FWDIR" || { feedback "firmware in $FWDIR still differs from the manifest:$FW_DESC" "strix-amdgpu firmware"; die 4 "firmware in $FWDIR differs from the manifest:$FW_DESC" "strix-amdgpu firmware"; }
+		else
+			feedback "firmware in $FWDIR is missing or changed:$FW_DESC. amdgpu was not loaded." "strix-amdgpu firmware   (offline: strix-amdgpu firmware --from-dir DIR)"
+			die 4 "firmware in $FWDIR is missing or changed:$FW_DESC" "strix-amdgpu firmware"
+		fi
+	fi
+	kld_load || { feedback "the module did not load." "check dmesg, then run: strix-amdgpu status"; die 1 "kldload failed" "dmesg | tail"; }
+	case $(panel_state) in
+	lit) note "driver loaded; panel is lit" ;;
+	*) feedback "the driver loaded but the panel did not light." "dmesg | grep -i amdgpu; to back out: strix-amdgpu uninstall"
+	   die 1 "driver loaded but the panel stays dark" "dmesg | grep -i amdgpu" ;;
+	esac
+}
+
+cmd_hook() { # devd: strix-amdgpu hook vendor 0x1002 device 0x150e class 0x030000
+	for _a in $HOOKARGS; do printf '%s\n' "$_a" | grep -Eq '^(vendor|device|class|0x[0-9a-fA-F]{1,8})$' || exit 2; done
+	case " $HOOKARGS " in
+	*" vendor 0x1002 "*) ;;
+	*) note "not an AMD device; ignoring"; return 0 ;;
+	esac
+	HOOK=1; FETCHFLAG=1; [ "$WAIT" -gt 0 ] || WAIT=60
+	cmd_load
+}
+
+case $CMD in
+install) cmd_install ;;
+uninstall) cmd_uninstall ;;
+firmware) cmd_firmware ;;
+check) cmd_check ;;
+status) cmd_status ;;
+load) cmd_load ;;
+hook) cmd_hook ;;
+version) if [ -n "$JSON" ]; then printf '{"schema":1,"version":%s}\n' "$(jver)"; else echo "$VERSION"; fi ;;
+*) usage >&2; exit 2 ;;
+esac

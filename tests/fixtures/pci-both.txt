@@ -1,0 +1,4 @@
+hostb0@pci0:0:0:0:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1022 device=0x1507 subvendor=0xf111 subdevice=0x0006
+vgapci2@pci0:99:0:0:	class=0x030000 rev=0xc1 hdr=0x00 vendor=0x1002 device=0x1638 subvendor=0xf111 subdevice=0x0006
+vgapci0@pci0:101:0:0:	class=0x030000 rev=0xc1 hdr=0x00 vendor=0x1002 device=0x150e subvendor=0xf111 subdevice=0x0006
+    vendor     = 'Advanced Micro Devices, Inc. [AMD/ATI]'

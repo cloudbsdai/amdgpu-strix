@@ -51,7 +51,7 @@ Seven commits, all FreeBSD-side or generic DRM, none of them Strix-specific:
 
 | Commit | Subject | What it means for this work |
 |---|---|---|
-| 5a12132886cc | amdgpu: Reserve VRAM through the end of the EFI framebuffer | Touches the APU VRAM carve-out (PLAN section 5). On Strix the iGPU has no PCIe VRAM; this changes how much VRAM amdgpu reserves when an EFI framebuffer is live. Relevant to B2, and to any laptop boot that comes up on the firmware framebuffer. |
+| 5a12132886cc | amdgpu: Reserve VRAM through the end of the EFI framebuffer | Touches the APU VRAM carve-out (docs/plan.md section 5). On Strix the iGPU has no PCIe VRAM; this changes how much VRAM amdgpu reserves when an EFI framebuffer is live. Relevant to B2, and to any laptop boot that comes up on the firmware framebuffer. |
 | 6fab85dd330c | amdgpu: Refuse to attach a GPU that was used and would not be reset | FreeBSD-only. Records in the kernel environment that a device was used, and refuses a second attach unless the ASIC resets on init. `hw.amdgpu.allow_reload=1` overrides. This is a behaviour change for the RX 7600 seat: a second kldload now fails cleanly instead of hanging. Relevant to C3/C7 and to any reload test. |
 | 76da87ee14ff | amdgpu: Keep the MMIO mapped until amdgpu_device_fini_sw() on FreeBSD | FreeBSD-only teardown fix (kldunload path). Relevant to the reload tests in C3/C7. |
 | 4966bf5974e9 | drm: Free the managed memory with the type it was allocated with | Generic DRM fix. No Strix-specific effect. |
