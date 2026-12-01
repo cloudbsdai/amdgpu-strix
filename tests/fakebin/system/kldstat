@@ -1,0 +1,4 @@
+#!/bin/sh
+# fake kldstat(8): -qn NAME or -qm NAME succeed when NAME is in FAKE_LOADED.
+for n in ${FAKE_LOADED:-}; do [ "$n" = "$2" ] && exit 0; done
+exit 1

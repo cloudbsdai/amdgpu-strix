@@ -37,6 +37,7 @@ FWDIR=${STRIX_FWDIR:-$R/boot/firmware/amdgpu}
 check_safe STRIX_FWDIR "$FWDIR"
 if [ -n "$R" ]; then case $FWDIR in "$R"/*) ;; *) die 2 "STRIX_FWDIR must be inside STRIX_ROOT" "unset STRIX_FWDIR" ;; esac; fi
 RCCONF=$R/etc/rc.conf.d/strix_amdgpu
+LOADERCONF=$R/boot/loader.conf.d/strix-amdgpu.conf
 URL=${STRIX_URL:-@URL@}
 MANIFEST=$SHARE/devices.manifest
 KINDEX=$SHARE/kmods.index
@@ -47,6 +48,70 @@ ver_part() { # ver_part N
 	printf '%s' "$VERSION" | awk -F. -v n="$1" '{ v = $n + 0; printf "%d", v }'
 }
 VER_MAJOR=$(ver_part 1); VER_MINOR=$(ver_part 2); VER_PATCH=$(ver_part 3)
+
+# ---- pins, version parts ----------------------------------------------
+PINS=$SHARE/build.pins
+pin() { # pin KEY: the value of a "drmkmod KEY VALUE" line in build.pins
+	awk -v k="$1" '$1=="drmkmod" && $2==k { $1=$2=""; sub(/^ +/,""); print; exit }' "$PINS" 2>/dev/null
+}
+# jverstr STRING: {"string":"6.12.110","major":6,"minor":12,"patch":110} (missing parts are 0)
+jverstr() {
+	printf '{"string":%s' "$(jstr "$1")"
+	_i=1
+	for _n in major minor patch; do
+		_v=$(printf '%s' "$1" | awk -F. -v n=$_i '{ x = $n; sub(/[^0-9].*$/, "", x); printf "%d", x + 0 }')
+		printf ',"%s":%s' "$_n" "$_v"; _i=$((_i + 1))
+	done
+	printf '}'
+}
+
+# ---- loader tunables: one accepted-values table, strictly validated ------
+TUNABLES=$SHARE/tunables.table
+tune_names() { awk '$1=="knob"{print $2}' "$TUNABLES"; }
+tune_kind() { awk -v n="$1" '$1=="knob" && $2==n {print $3; exit}' "$TUNABLES"; }
+tune_accepted() { awk -v n="$1" '$1=="knob" && $2==n { $1=$2=$3=""; sub(/^ +/,""); print; exit }' "$TUNABLES"; }
+# tune_check NAME VALUE: 0 when the table accepts it; else TUNE_WHY says why
+TUNE_WHY=
+tune_check() {
+	TUNE_WHY=
+	_k=$(tune_kind "$1")
+	[ -n "$_k" ] || { TUNE_WHY="$1 is not a knob this package sets (known: $(tune_names | tr '\n' ' '))"; return 1; }
+	_acc=$(tune_accepted "$1")
+	case $_k in
+	mask)
+		printf '%s\n' "$2" | grep -Eq '^(0x[0-9a-fA-F]{1,8}|[0-9]{1,10})$' || { TUNE_WHY="$1 value '$2' is not a hex (0x...) or decimal number"; return 1; }
+		_all=0; for _b in $_acc; do _all=$((_all | _b)); done
+		[ $(( $2 & ~_all )) -eq 0 ] || { TUNE_WHY="$1 value '$2' sets bits outside the accepted ones ($_acc)"; return 1; } ;;
+	set)
+		for _a in $_acc; do [ "$2" = "$_a" ] && return 0; done
+		TUNE_WHY="$1 value '$2' is not one of: $_acc"; return 1 ;;
+	range)
+		printf '%s\n' "$2" | grep -Eq '^-?[0-9]{1,10}$' || { TUNE_WHY="$1 value '$2' is not an integer"; return 1; }
+		set -- "$1" "$2" $_acc
+		{ [ "$2" -ge "$3" ] && [ "$2" -le "$4" ]; } || { TUNE_WHY="$1 value '$2' is outside $3..$4"; return 1; } ;;
+	*) TUNE_WHY="the table has an unknown kind '$_k' for $1"; return 1 ;;
+	esac
+}
+# tune_first CHIP: "NAME VALUE" lines, the first-light values
+tune_first() { awk -v c="$1" '$1=="first" && $2==c {print $3, $4}' "$TUNABLES"; }
+# tune_table_ok: the table itself is well formed and every first-light value passes it
+tune_table_ok() {
+	[ -r "$TUNABLES" ] || { TUNE_WHY="tunables table missing at $TUNABLES"; return 1; }
+	for _c in $(tbl_chips); do
+		tune_first "$_c" | while read -r _n _v; do tune_check "$_n" "$_v" || { echo "$TUNE_WHY" >&2; exit 1; }; done || { TUNE_WHY="first-light value for $_c fails the table"; return 1; }
+	done
+}
+# tune_effective CHIP "NAME=VALUE ...": first-light values with the overrides applied, "NAME VALUE" lines
+tune_effective() {
+	_ov=$2
+	tune_first "$1" | while read -r _n _v; do
+		for _o in $_ov; do [ "${_o%%=*}" = "$_n" ] && _v=${_o#*=}; done
+		printf '%s %s\n' "$_n" "$_v"
+	done
+	for _o in $_ov; do
+		tune_first "$1" | awk -v n="${_o%%=*}" '$1==n{f=1} END{exit !f}' || printf '%s %s\n' "${_o%%=*}" "${_o#*=}"
+	done
+}
 
 # ---- JSON ------------------------------------------------------------
 jstr() { printf '"%s"' "$(printf '%s' "$1" | tr '\001-\037\177' ' ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"; }
@@ -351,3 +416,13 @@ feedback() { # feedback MESSAGE NEXT
 	[ -z "$R" ] && command -v logger >/dev/null 2>&1 && logger -t strix-amdgpu -- "$_msg"
 	return 0
 }
+
+# ---- provider defaults -------------------------------------------------
+# A provider that has nothing to say about local sources (the mocks) gets these;
+# a real provider redefines them when it is loaded.
+kmod_src_local() { return 1; }
+kmod_need_src() { return 0; }
+
+# The test harness (and only it) may turn off the tool's own pre-load checks so a test can reach
+# the load provider's own refusals, which stand on their own.
+skip_checks() { test_harness && [ -n "${STRIX_TEST_NOCHECK:-}" ]; }

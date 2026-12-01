@@ -1,0 +1,118 @@
+diff --git a/amd/amdgpu/Makefile b/amd/amdgpu/Makefile
+index 16c6e8f..428256f 100644
+--- a/amd/amdgpu/Makefile
++++ b/amd/amdgpu/Makefile
+@@ -1741,3 +1741,99 @@ CWARNFLAGS.vegam_smumgr.c=		-Wno-missing-prototypes
+ 
+ # modules/*
+ CWARNFLAGS.freesync.c=			-Wno-unused-but-set-variable
++
++.if ${MACHINE_CPUARCH} == "aarch64"
++# The aarch64 kernel is built with -mgeneral-regs-only.  The display mode
++# library (display/dc/dml and dml2: the objects Linux builds with
++# CC_FLAGS_FPU) needs the FP/SIMD registers; every entry into it is
++# bracketed by DC_FP_START()/DC_FP_END(), i.e. kernel_fpu_begin() ->
++# fpu_kern_enter(FPU_KERN_NOCTX).  Every other file keeps
++# -mgeneral-regs-only, so the compiler rejects any stray double.
++# -mstack-alignment is an x86 option.
++AMDGPU_FP_SRCS=	dcn10_fpu.c \
++		dcn20_fpu.c \
++		dcn301_fpu.c \
++		dcn302_fpu.c \
++		dcn303_fpu.c \
++		dcn30_fpu.c \
++		dcn314_fpu.c \
++		dcn31_fpu.c \
++		dcn321_fpu.c \
++		dcn32_fpu.c \
++		dcn351_fpu.c \
++		dcn35_fpu.c \
++		dcn401_fpu.c \
++		dcn_calc_auto.c \
++		dcn_calc_math.c \
++		dcn_calcs.c \
++		display_mode_core.c \
++		display_mode_lib.c \
++		display_mode_util.c \
++		display_mode_vba.c \
++		display_mode_vba_20.c \
++		display_mode_vba_20v2.c \
++		display_mode_vba_21.c \
++		display_mode_vba_30.c \
++		display_mode_vba_31.c \
++		display_mode_vba_314.c \
++		display_mode_vba_32.c \
++		display_mode_vba_util_32.c \
++		display_rq_dlg_calc_20.c \
++		display_rq_dlg_calc_20v2.c \
++		display_rq_dlg_calc_21.c \
++		display_rq_dlg_calc_30.c \
++		display_rq_dlg_calc_31.c \
++		display_rq_dlg_calc_314.c \
++		display_rq_dlg_calc_32.c \
++		display_rq_dlg_helpers.c \
++		dml1_display_rq_dlg_calc.c \
++		dml21_translation_helper.c \
++		dml21_utils.c \
++		dml21_wrapper.c \
++		dml2_core_dcn4.c \
++		dml2_core_dcn4_calcs.c \
++		dml2_core_factory.c \
++		dml2_core_shared.c \
++		dml2_core_utils.c \
++		dml2_dc_resource_mgmt.c \
++		dml2_debug.c \
++		dml2_dpmm_dcn4.c \
++		dml2_dpmm_factory.c \
++		dml2_mall_phantom.c \
++		dml2_mcg_dcn4.c \
++		dml2_mcg_factory.c \
++		dml2_pmo_dcn3.c \
++		dml2_pmo_dcn4_fams2.c \
++		dml2_pmo_factory.c \
++		dml2_policy.c \
++		dml2_top_optimization.c \
++		dml2_translation_helper.c \
++		dml2_utils.c \
++		dml2_wrapper.c \
++		dml_display_rq_dlg_calc.c \
++		dml_top.c \
++		dml_top_mcache.c \
++		lib_float_math.c \
++		rc_calc_fpu.c
++
++# Files that get ${FPUFLAGS} on x86 but need no FP registers.
++AMDGPU_NOFP_SRCS=	dcn20_resource.c \
++		dcn21_resource.c \
++		dcn301_resource.c \
++		dcn30_resource.c \
++		dcn31_resource.c \
++		dcn32_resource.c \
++		dcn32_resource_helpers.c \
++		rc_calc.c \
++		rc_calc_dpi.c
++
++.for _f in ${AMDGPU_FP_SRCS} ${AMDGPU_NOFP_SRCS}
++.if defined(CFLAGS.${_f})
++CFLAGS.${_f}:=	${CFLAGS.${_f}:N-mstack-alignment=*}
++.endif
++.endfor
++.for _f in ${AMDGPU_FP_SRCS}
++${_f:R}.o: ${_f}
++	${CC} ${CFLAGS:N-mgeneral-regs-only} -c ${.IMPSRC} -o ${.TARGET}
++.endfor
++.endif
+diff --git a/kconfig.mk b/kconfig.mk
+index c9a5fd6..8438e7d 100644
+--- a/kconfig.mk
++++ b/kconfig.mk
+@@ -56,6 +56,9 @@ KCONFIG+=	ARCH_HAVE_NMI_SAFE_CMPXCHG \
+ KCONFIG+=	64BIT \
+ 		ACPI \
+ 		ARM64
++
++# DCN (Navi and newer) display needs the FP display mode library.
++KCONFIG+=	DRM_AMD_DC_FP
+ .endif
+ 
+ .if ${MACHINE_CPUARCH} == "i386" || ${MACHINE_CPUARCH} == "amd64"

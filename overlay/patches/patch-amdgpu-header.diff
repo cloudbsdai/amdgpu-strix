@@ -1,0 +1,15 @@
+--- drivers/gpu/drm/amd/amdgpu/amdgpu.h.orig
++++ drivers/gpu/drm/amd/amdgpu/amdgpu.h
+@@ -196,6 +196,12 @@
+ extern int amdgpu_vm_update_mode;
+ extern int amdgpu_exp_hw_support;
+ extern int amdgpu_dc;
++extern int amdgpu_verbose_attach;
++#define AMDGPU_ATTACH_STEP(adev, step, i) do {				\
++	if (amdgpu_verbose_attach)					\
++		DRM_INFO("amdgpu attach: " step " block %d <%s>\n", (i),	\
++		    (adev)->ip_blocks[(i)].version->funcs->name);		\
++} while (0)
+ extern int amdgpu_sched_jobs;
+ extern int amdgpu_sched_hw_submission;
+ extern uint amdgpu_pcie_gen_cap;

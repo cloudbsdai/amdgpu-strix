@@ -1,0 +1,8 @@
+#!/bin/sh
+# fake sysctl(8): -n hw.ncpu from FAKE_NCPU; -a from the saved text in FAKE_SYSCTL.
+case $* in
+"-n hw.ncpu") echo "${FAKE_NCPU:-8}" ;;
+"-a") [ -r "${FAKE_SYSCTL:-}" ] && cat "$FAKE_SYSCTL" ;;
+*) exit 1 ;;
+esac
+exit 0

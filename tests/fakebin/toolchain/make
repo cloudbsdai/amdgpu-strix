@@ -1,0 +1,14 @@
+#!/bin/sh
+# fake make(1) for the module build: records its arguments and environment, then writes the four
+# modules (marked as linked by LLD unless FAKE_NOLLD is set) under MAKEOBJDIRPREFIX.
+echo "make $* | PATH=$PATH LD=${LD:-} OBJCOPY=${OBJCOPY:-} OBJ=${MAKEOBJDIRPREFIX:-}" >> "${FAKE_LOG:-/dev/null}"
+[ -f hello.txt ] && { printf 'hello.txt: '; tr '\n' ' ' < hello.txt; echo; } >> "${FAKE_LOG:-/dev/null}"
+case $* in *" obj"|obj) exit 0 ;; esac
+[ -z "${FAKE_MAKE_FAIL:-}" ] || { echo "$FAKE_MAKE_FAIL" | tr _ " "; exit 1; }
+mkdir -p "$MAKEOBJDIRPREFIX/x/amd/amdgpu" "$MAKEOBJDIRPREFIX/x/drm" "$MAKEOBJDIRPREFIX/x/ttm" "$MAKEOBJDIRPREFIX/x/dmabuf"
+for m in amd/amdgpu:amdgpu drm:drm ttm:ttm dmabuf:dmabuf; do
+	d=${m%%:*}; n=${m#*:}
+	if [ -n "${FAKE_NOLLD:-}" ]; then printf 'ELF fake module %s\nGNU ld 2.17\n' "$n" > "$MAKEOBJDIRPREFIX/x/$d/$n.ko"
+	else printf 'ELF fake module %s\nLinker: LLD 19.1.0\n' "$n" > "$MAKEOBJDIRPREFIX/x/$d/$n.ko"; fi
+done
+exit 0

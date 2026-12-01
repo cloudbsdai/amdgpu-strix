@@ -1,0 +1,14 @@
+--- drivers/gpu/drm/amd/display/dc/resource/dcn321/dcn321_resource.c.orig
++++ drivers/gpu/drm/amd/display/dc/resource/dcn321/dcn321_resource.c
+@@ -1858,8 +1858,10 @@
+ 		goto create_fail;
+ 	}
+ 
+-	/* DML */
++	/* DML: dml_init_instance() is FP code (display_mode_lib.c), as in dcn32. */
++	DC_FP_START();
+ 	dml_init_instance(&dc->dml, &dcn3_21_soc, &dcn3_21_ip, DML_PROJECT_DCN32);
++	DC_FP_END();
+ 
+ 	/* IRQ Service */
+ 	init_data.ctx = dc->ctx;

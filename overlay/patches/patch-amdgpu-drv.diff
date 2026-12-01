@@ -1,0 +1,24 @@
+--- drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c.orig
++++ drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c
+@@ -168,6 +168,7 @@
+ int amdgpu_vm_update_mode = -1;
+ int amdgpu_exp_hw_support;
+ int amdgpu_dc = -1;
++int amdgpu_verbose_attach = 0;
+ int amdgpu_sched_jobs = 32;
+ int amdgpu_sched_hw_submission = 2;
+ uint amdgpu_pcie_gen_cap;
+@@ -494,6 +495,13 @@
+ MODULE_PARM_DESC(dc, "Display Core driver (1 = enable, 0 = disable, -1 = auto (default))");
+ module_param_named(dc, amdgpu_dc, int, 0444);
+ 
++/*
++ * CloudBSD #1409: log each IP-block init step at attach so a hang can be
++ * pinned to one block.  Loader: set compat.linuxkpi.amdgpu_verbose_attach=1
++ */
++MODULE_PARM_DESC(verbose_attach, "Log each IP block init step at attach (0 = off (default), 1 = on)");
++module_param_named(verbose_attach, amdgpu_verbose_attach, int, 0444);
++
+ /**
+  * DOC: sched_jobs (int)
+  * Override the max number of jobs supported in the sw queue. The default is 32.

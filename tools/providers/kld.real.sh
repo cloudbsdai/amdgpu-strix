@@ -1,9 +1,67 @@
 # shellcheck shell=sh
-# kld provider (real): will kldload the verified amdgpu module. Not written yet, so it
-# refuses instead of pretending to load anything.
+# kld provider (real): kldload the verified amdgpu module and what it depends on.
+# It does not trust its caller: it refuses unless the device table matches the GPU, every
+# firmware file verifies and the kernel is the one the module was installed for. If a load
+# step fails, everything this run loaded is unloaded again. A summary of what will be loaded
+# is printed first; with --dry-run it is all that happens.
+# SPDX-License-Identifier: BSD-2-Clause
+
+# the load order: dependencies first; the state lists the modules install placed
+kld_order() {
+	_have=$(st_get kmod_files)
+	for _m in dmabuf ttm drm amdgpu; do
+		case " $_have " in *" $_m "*) printf '%s\n' "$_m" ;; esac
+	done
+}
+
+kld_refuse() { # kld_refuse MESSAGE NEXT
+	feedback "$1. Nothing was loaded." "$2"
+	die 3 "$1" "$2"
+}
+
+# kld_check: the three conditions, each its own refusal
+kld_check() {
+	command -v pm_wait >/dev/null 2>&1 && pm_wait   # a bad panel wait is refused before anything loads
+	[ -n "$HW_CHIP" ] && [ -n "$(chip_field "$HW_CHIP" fwset)" ] || kld_refuse "this GPU is not in the supported-device table" "this package supports the Radeon 890M only"
+	[ "$HW_CHIP" = "$(st_get chip)" ] || kld_refuse "the GPU is not the one the driver was installed for ($(st_get chip))" "strix-amdgpu install"
+	kernel_key
+	[ "$(st_get kernel_arch)" = "$K_ARCH" ] && [ "$(st_get kernel_k)" = "$K_K" ] && [ "$(st_get kernel_ident)" = "$K_IDENT" ] || kld_refuse "the kernel ident differs from the one the module was built for ($(st_get kernel_ident) to $K_IDENT)" "strix-amdgpu install"
+	fw_check_dir "$FWDIR" || kld_refuse "firmware is not verified:$FW_DESC" "strix-amdgpu firmware"
+	for _m in $(kld_order); do
+		_f=$(kmod_dir)/$_m.ko
+		[ -f "$_f" ] && [ ! -L "$_f" ] || kld_refuse "module $_m.ko is missing from $(kmod_dir)" "strix-amdgpu install"
+		[ "$(sha_of "$_f")" = "$(st_get "sha256_$_m")" ] || kld_refuse "module $_m.ko differs from what install verified" "strix-amdgpu install"
+	done
+	[ -n "$(kld_order)" ] || kld_refuse "no module is recorded for this install" "strix-amdgpu install"
+}
+
+kld_summary() {
+	say "load plan (nothing is loaded yet):"
+	say "  device:   $CHIP_NAME $HW_VENDOR:$HW_DEVICE ($CHIP_TARGET target)"
+	say "  kernel:   $K_ARCH $K_K ($K_IDENT), module matches"
+	say "  firmware: $(man_files | wc -l | tr -d ' ') files verified in $FWDIR (revision $(man_revision))"
+	for _m in $(kld_order); do say "  module:   $(kmod_dir)/$_m.ko sha256 $(sha_of "$(kmod_dir)/$_m.ko")"; done
+	if [ -f "$LOADERCONF" ]; then say "  tunables: $(grep -v '^#' "$LOADERCONF" | tr -d '"' | tr '\n' ' ')(loader.conf.d; read at boot)"; fi
+}
+
+kld_loaded() { kldstat -qn "$1" 2>/dev/null || kldstat -qm "$1" 2>/dev/null; }
+
 kld_load() {
-	ERR_MSG="loading the amdgpu module is not implemented in this pre-release; nothing was loaded"
-	ERR_NEXT="stay on the firmware framebuffer, or install a release that includes the loader"
-	feedback "$ERR_MSG." "$ERR_NEXT"
-	exit 3
+	kld_check
+	kld_summary
+	[ -z "$DRYRUN" ] || { say "dry run: would kldload $(kld_order | tr '\n' ' ')"; return 0; }
+	if kld_loaded amdgpu; then note "amdgpu is already loaded"; return 0; fi
+	_done=
+	for _m in $(kld_order); do
+		_f=$(kmod_dir)/$_m.ko
+		if kld_loaded "$_m"; then continue; fi
+		if _e=$(kldload "$_f" 2>&1); then
+			_done="$_m $_done"
+		else
+			say "kldload $_m failed: $_e" >&2
+			for _u in $_done; do kldunload "$_u" 2>/dev/null; done
+			return 1
+		fi
+	done
+	return 0
 }

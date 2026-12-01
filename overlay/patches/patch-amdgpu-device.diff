@@ -1,0 +1,114 @@
+--- drivers/gpu/drm/amd/amdgpu/amdgpu_device.c.orig
++++ drivers/gpu/drm/amd/amdgpu/amdgpu_device.c
+@@ -1812,6 +1812,31 @@
+ }
+ 
+ /*
++ * CloudBSD #1409 (freebsd/drm-kmod#525): LinuxKPI pci_upstream_bridge() can
++ * hand back its argument (pdev->bus->self == pdev when no PCI-to-PCI bridge is
++ * found).  Any "walk up" loop then never terminates.  Wrap it: never return
++ * the device itself or the GPU, and bound the walk.
++ */
++/* GPU -> internal SWDS -> SWUS -> host port is 3 hops; 8 leaves room for
++ * Thunderbolt/eGPU switch chains while still guaranteeing termination. */
++#define	AMDGPU_UPSTREAM_WALK_MAX	8
++static struct pci_dev *amdgpu_device_upstream_bridge(struct amdgpu_device *adev,
++						     struct pci_dev *pdev)
++{
++	struct pci_dev *up;
++
++	if (pdev == NULL)
++		return NULL;
++	up = pci_upstream_bridge(pdev);
++	if (up == pdev || (up == adev->pdev && pdev != adev->pdev)) {
++		DRM_INFO("amdgpu: upstream bridge walk stopped at %s (self)\n",
++			 pci_name(pdev));
++		return NULL;
++	}
++	return up;
++}
++
++/*
+  * Some dGPUs expose their display endpoint below an internal PCIe switch.
+  * Use the switch upstream port to query the host-facing link.
+  */
+@@ -1819,14 +1844,14 @@
+ {
+ 	struct pci_dev *swds, *swus;
+ 
+-	swds = pci_upstream_bridge(adev->pdev);
++	swds = amdgpu_device_upstream_bridge(adev, adev->pdev);
+ 	if (!swds ||
+ 	    (swds->vendor != PCI_VENDOR_ID_ATI &&
+ 	     swds->vendor != PCI_VENDOR_ID_AMD) ||
+ 	    pci_pcie_type(swds) != PCI_EXP_TYPE_DOWNSTREAM)
+ 		return adev->pdev;
+ 
+-	swus = pci_upstream_bridge(swds);
++	swus = amdgpu_device_upstream_bridge(adev, swds);
+ 	if (!swus ||
+ 	    (swus->vendor != PCI_VENDOR_ID_ATI &&
+ 	     swus->vendor != PCI_VENDOR_ID_AMD) ||
+@@ -1872,7 +1897,7 @@
+ 	 * internal switch so that this is the host-facing link.
+ 	 */
+ 	aspm_pdev = amdgpu_device_get_aspm_pdev(adev);
+-	parent = pci_upstream_bridge(aspm_pdev);
++	parent = amdgpu_device_upstream_bridge(adev, aspm_pdev);
+ 	if (!parent) {
+ 		dev_dbg(adev->dev, "ASPM: no upstream PCIe link for %s\n",
+ 			pci_name(aspm_pdev));
+@@ -2717,6 +2742,7 @@
+ 				  i, adev->ip_blocks[i].version->funcs->name);
+ 			adev->ip_blocks[i].status.valid = false;
+ 		} else if (ip_block->version->funcs->early_init) {
++			AMDGPU_ATTACH_STEP(adev, "early_init", i);
+ 			r = ip_block->version->funcs->early_init(ip_block);
+ 			if (r == -ENOENT) {
+ 				adev->ip_blocks[i].status.valid = false;
+@@ -2780,6 +2806,7 @@
+ 		if (adev->ip_blocks[i].version->type == AMD_IP_BLOCK_TYPE_COMMON ||
+ 		    (amdgpu_sriov_vf(adev) && (adev->ip_blocks[i].version->type == AMD_IP_BLOCK_TYPE_PSP)) ||
+ 		    adev->ip_blocks[i].version->type == AMD_IP_BLOCK_TYPE_IH) {
++			AMDGPU_ATTACH_STEP(adev, "hw_init phase1", i);
+ 			r = adev->ip_blocks[i].version->funcs->hw_init(adev);
+ 			if (r) {
+ 				DRM_ERROR("hw_init of IP block <%s> failed %d\n",
+@@ -2802,6 +2829,7 @@
+ 			continue;
+ 		if (adev->ip_blocks[i].status.hw)
+ 			continue;
++		AMDGPU_ATTACH_STEP(adev, "hw_init phase2", i);
+ 		r = adev->ip_blocks[i].version->funcs->hw_init(adev);
+ 		if (r) {
+ 			DRM_ERROR("hw_init of IP block <%s> failed %d\n",
+@@ -2939,6 +2967,7 @@
+ 	for (i = 0; i < adev->num_ip_blocks; i++) {
+ 		if (!adev->ip_blocks[i].status.valid)
+ 			continue;
++		AMDGPU_ATTACH_STEP(adev, "sw_init", i);
+ 		r = adev->ip_blocks[i].version->funcs->sw_init((void *)adev);
+ 		if (r) {
+ 			DRM_ERROR("sw_init of IP block <%s> failed %d\n",
+@@ -6191,6 +6220,7 @@
+ 					    enum pcie_link_width *width)
+ {
+ 	struct pci_dev *parent = adev->pdev;
++	int hops = 0;
+ 
+ 	if (!speed || !width)
+ 		return;
+@@ -6199,7 +6229,12 @@
+ 	*width = PCIE_LNK_WIDTH_UNKNOWN;
+ 
+ 	if (amdgpu_device_pcie_dynamic_switching_supported(adev)) {
+-		while ((parent = pci_upstream_bridge(parent))) {
++		while ((parent = amdgpu_device_upstream_bridge(adev, parent))) {
++			if (++hops > AMDGPU_UPSTREAM_WALK_MAX) {
++				DRM_INFO("amdgpu: upstream bridge walk exceeded %d hops\n",
++					 AMDGPU_UPSTREAM_WALK_MAX);
++				break;
++			}
+ 			/* skip upstream/downstream switches internal to dGPU*/
+ 			if (parent->vendor == PCI_VENDOR_ID_ATI)
+ 				continue;

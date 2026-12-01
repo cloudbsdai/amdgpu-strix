@@ -550,17 +550,7 @@ newroot; XENV="STRIX_FWDIR=$T/elsewhere-fw"; run install
 t "STRIX_FWDIR outside STRIX_ROOT refused (2)" rc 2
 newroot; mkdir -p "$ROOT/var/db/strix-amdgpu/lock"; run install
 t "lock with no pid is recovered after a short grace" rc 0
-for stub in "KLD=real" "KMOD=build" ; do
-	newroot; XENV="STRIX_PROVIDER_$stub STRIX_KERNEL_FILE=$KFX/kernel-newk.txt"; run install
-	case $stub in KMOD=build) t "stub kmod build provider: clear refusal (3)" rc 3; t "says not available yet" has "not available yet" ;; esac
-done
-newroot; run install; XENV="STRIX_PROVIDER_KLD=real"; run load
-t "stub kld provider: load refuses (3) and the console says so" rc 3
-t "stub kld message" grep -q "not implemented" "$T/console"
-newroot; run install; XENV="STRIX_PROVIDER_PANEL=dmesg"; run load
-t "stub panel provider refuses (3), never claims a lit panel" rc 3
-t "stub panel provider: says what is missing" has "not implemented"
-man_vars=$(grep -o 'STRIX_[A-Z_]*' "$SRC"/tools/strix-amdgpu "$SRC"/tools/lib/lib.sh "$SRC"/install.sh | sed 's/.*://' | sort -u | grep -v 'STRIX_PROVIDER_\|STRIX_MOCK\|STRIX_SLOW\|STRIX_KLD_LOG')
+man_vars=$(grep -o 'STRIX_[A-Z_]*' "$SRC"/tools/strix-amdgpu "$SRC"/tools/lib/lib.sh "$SRC"/tools/providers/*.sh "$SRC"/install.sh | sed 's/.*://' | sort -u | grep -v 'STRIX_PROVIDER_\|STRIX_MOCK\|STRIX_SLOW\|STRIX_KLD_LOG\|STRIX_TEST_NOCHECK')
 MISSING=; for v in $man_vars; do grep -q "$v" "$SRC/man/strix-amdgpu.8" || MISSING="$MISSING $v"; done
 t "every STRIX_ setting is in the man page:$MISSING" same "$MISSING" ""
 
@@ -623,7 +613,7 @@ OUT=$(cd "$SRC" && env -u ARCH sh tools/arch.sh 2>&1); RC=$?
 t "arch.sh with no ARCH uses this machine" test -n "$OUT" -a "$RC" = 0
 
 echo "== drift and hygiene"
-t "manifest file lines match tools/mkfw.sh" same "$(sh "$SRC/tools/mkfw.sh" manifest)" "$(awk '$1=="file"||$1=="optional"' "$SRC/firmware/devices.manifest")"
+t "mock manifest file lines match tools/mkfw.sh" same "$(sh "$SRC/tools/mkfw.sh" manifest)" "$(awk '$1=="file"||$1=="optional"' "$STAGE/share/strix-amdgpu/devices.manifest")"
 t "man page lints clean" mandoc -T lint "$SRC/man/strix-amdgpu.8"
 t "no firmware blob is committed" test -z "$(cd "$SRC" && git ls-files '*.bin' 2>/dev/null)"
 

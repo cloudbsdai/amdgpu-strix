@@ -1,0 +1,4 @@
+#!/bin/sh
+# fake dmesg(8): the saved text in FAKE_DMESG.
+[ -r "${FAKE_DMESG:-}" ] && cat "$FAKE_DMESG"
+exit 0

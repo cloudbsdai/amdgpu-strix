@@ -22,3 +22,13 @@ taken from a fetch of the port's own master site URL
 the port's checksum check was run against the result and passed.
 
 drm-612-kmod-pin-bump.diff is the patch.
+
+The module build in this package does not use the port. It applies the same overlay patches
+itself, from `patches/`, in the order and for the architectures listed in `series` (one
+line per patch: file, strip level, `all` or a machine architecture such as `aarch64`). The
+four amdgpu patches apply everywhere; the three aarch64 patches turn on the display core's
+floating point code for arm64 and are applied only there. Each patch is checked with a dry
+run first; one that does not apply stops the build with its name.
+
+The four amdgpu patch files carry short names here (`patch-amdgpu-*.diff`); they are the
+same patches as the port's `patch-drivers_gpu_drm_amd_amdgpu_*` files.

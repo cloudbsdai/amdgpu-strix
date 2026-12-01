@@ -1,0 +1,13 @@
+# What the panel check looks for after amdgpu loads: "KIND REGEX" (extended regular
+# expression), matched against the kernel message buffer (dmesg) or the sysctl dump.
+# Several lines of one kind are alternatives. The matched lines are kept in the state
+# directory (panel.evidence), so a pattern that misses can be corrected from a real boot.
+attach-ok   \[drm\] Initialized amdgpu [0-9]
+attach-fail amdgpu_device_ip_init failed
+attach-fail Fatal error during GPU init
+attach-fail amdgpu: probe of .* failed with error
+dc-ok       Display Core v[0-9.]+ initialized on
+dc-fail     Display Core failed to initialize
+console     fb[0-9]+: amdgpu.* frame buffer device
+console     VT: Replacing driver ".*" with new "fb"
+connector   (eDP|DP|HDMI|DVI)-[A-Za-z0-9-]*.*: connected$

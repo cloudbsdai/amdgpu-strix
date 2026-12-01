@@ -1,0 +1,4 @@
+#!/bin/sh
+# fake kldunload(8): records the call.
+echo "kldunload $*" >> "${FAKE_LOG:-/dev/null}"
+exit 0

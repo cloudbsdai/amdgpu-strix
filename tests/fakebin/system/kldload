@@ -1,0 +1,5 @@
+#!/bin/sh
+# fake kldload(8): records the call; fails for the module named by FAKE_KLDLOAD_FAIL.
+echo "kldload $*" >> "${FAKE_LOG:-/dev/null}"
+case $1 in *"/${FAKE_KLDLOAD_FAIL:-@none@}.ko") echo "kldload: can't load $1: Exec format error" >&2; exit 1 ;; esac
+exit 0

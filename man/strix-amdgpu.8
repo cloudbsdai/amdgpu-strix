@@ -11,6 +11,8 @@
 .Op Fl -test-device
 .Op Fl -url Ar URL
 .Op Fl -from-dir Ar DIR
+.Op Fl -tune Ar NAME=VALUE
+.Op Fl -out Ar DIR
 .Ar command
 .Pp
 .Nm install.sh
@@ -22,7 +24,8 @@ Ryzen AI 9 HX 370 (Radeon 890M, Strix Point) running
 .Fx
 16-CURRENT.
 It is one package.
-The base kernel is not changed; amdgpu is a separate kernel module on the stock
+The base kernel is not changed; amdgpu is a separate kernel module on the
+stock
 LinuxKPI.
 .Pp
 The installer script
@@ -57,6 +60,32 @@ put in place.
 Firmware files that no longer match the manifest are left and named.
 .It Cm firmware
 Fetch and check only the firmware files.
+.It Cm build Op Fl -out Ar DIR
+Obtain the modules for this kernel into
+.Ar DIR
+(default
+.Pa strix-modules
+in the current directory) without installing anything and without root: a
+prebuilt set if one
+matches, else a build.
+Prints the sha256 of each module and writes
+.Pa build.json
+there (see
+.Sx MODULE BUILD ) .
+.It Cm tunables
+Print each loader tunable the package writes, what values it accepts, and the
+value chosen for the GPU found.
+With
+.Fl -json
+one object.
+.It Fl -tune Ar NAME=VALUE
+With
+.Cm install
+or
+.Cm tunables :
+replace a first-light value.
+The value must be accepted by the knob's row of the table; otherwise the run
+stops with exit status 2.
 .It Cm check
 Report whether this is a supported laptop and what module the kernel needs.
 Exit status 3 when it is not.
@@ -64,7 +93,14 @@ Exit status 3 when it is not.
 Report what is installed and whether it is healthy.
 .It Cm load Op Fl -fetch Op Fl -wait Ar seconds
 Check the installed module against the running kernel and every firmware file
-against the manifest, then load the driver.
+against the manifest, print what will be loaded, load the driver, then read
+the kernel messages and the sysctl tree to see whether the panel lit
+(see
+.Sx PANEL CHECK ) .
+With
+.Fl -dry-run
+only the checks and the load plan are done; nothing is loaded and root is not
+needed.
 With
 .Fl -fetch
 missing firmware is fetched first.
@@ -99,7 +135,8 @@ is installed under
 .Pa share/strix-amdgpu/schemas .
 .Sh SUPPORTED DEVICES
 The package carries a table of supported chips in its manifest: a family
-base (shared flags) and, per chip, a decorator with the PCI IDs, a CPU pattern,
+base (shared flags) and, per chip, a decorator with the PCI IDs, a CPU
+pattern,
 feature flags, the expected IP blocks and the firmware set.
 The GPU is resolved from the live PCI list each time; no bus address is used.
 .Bl -tag -width Ds
@@ -109,7 +146,8 @@ The product target (Framework Laptop 16).
 A test target only, accepted with
 .Fl -test-device ;
 the tool says so plainly.
-It exists so the same install, kernel-match, firmware and load paths can be run
+It exists so the same install, kernel-match, firmware and load paths can be
+run
 on a machine that has no Strix laptop.
 .El
 .Pp
@@ -127,17 +165,79 @@ The key is the architecture, the number printed by
 and the kernel ident
 .Pq Ic uname -i .
 If the package has a prebuilt module for exactly that key it is used.
-Otherwise the module is built from the source archive.
+Otherwise the module is built against kernel source of exactly that version
+(see
+.Sx MODULE BUILD ) .
 With neither, installation stops.
 If the kernel changes later,
 .Cm load
 refuses and says to run
 .Cm install
 again.
+.Sh MODULE BUILD
+The modules are amdgpu.ko and what it needs (drm.ko, ttm.ko, dmabuf.ko).
+A published prebuilt archive that names this architecture, this
+.Ic uname -K
+and this ident is used when its sha256 matches; a mismatch is refused, never
+skipped.
+Otherwise they are built from the pinned drm-kmod source (size and sha256
+checked) with the package's overlay patches,
+against kernel source whose version number equals
+.Ic uname -K :
+the source in
+.Pa /usr/src
+if it matches, else the source archive the release offers.
+The build uses the base compiler and LLD (the base
+.Pa /usr/bin
+first in the path), with
+.Fl j
+set to half of
+.Va hw.ncpu .
+A module not marked as linked by LLD is refused: a GNU-linked module will not
+unload.
+Each refusal is one message and one next step: no network, source that does
+not match, missing compiler, a full disk, a patch that does not apply.
+The result is installed into
+.Pa /boot/modules
+and
+.Pa build.json
+(arch, K, ident, drm-kmod tag and version as a string plus integer major,
+minor and patch, and each module's size and sha256) into the state directory.
+Installing the modules replaces any drm.ko, ttm.ko or dmabuf.ko already in
+.Pa /boot/modules ;
+uninstall removes them.
+.Sh LOADER TUNABLES
+Install writes
+.Pa /boot/loader.conf.d/strix-amdgpu.conf
+with the first-light values of the chip found: display idle power states (IPS)
+off and panel self refresh and panel replay (PSR) off
+(compat.linuxkpi.amdgpu_dcdebugmask 0xc10 on the Radeon 890M), and runtime
+power management off (compat.linuxkpi.amdgpu_runpm 0).
+Each value comes from one table of accepted values and is checked against it
+before anything is written; a value outside its row is refused, never clamped.
+Run
+.Nm Cm tunables
+to see the table.
+.Sh PANEL CHECK
+After the load the check reads
+.Xr dmesg 8
+and the sysctl tree, looking for the patterns in
+.Pa share/strix-amdgpu/panel.markers :
+amdgpu registered, the display core initialised, and a connector reported
+connected or the console moved onto the amdgpu frame buffer.
+It waits up to
+.Ev STRIX_PANEL_WAIT
+seconds.
+If the panel would stay dark it says why, on the console as well, with the
+one-line way back
+.Pq Ic strix-amdgpu uninstall && shutdown -r now .
+The matched lines are kept in
+.Pa /var/db/strix-amdgpu/panel.evidence .
 .Sh FIRMWARE
 Firmware is never part of the package.
-The manifest in the package names every file with its size and sha256.
-Files are fetched into
+The manifest in the package names every file with its size and sha256, and the
+upstream linux-firmware revision it was generated from.
+Files are fetched from that revision into
 .Pa /boot/firmware/amdgpu ,
 checked against the manifest, and only then moved into place.
 A name not in the manifest, or not of the form
@@ -169,6 +269,33 @@ File that receives the operator message when the panel would stay dark
 .Pa /dev/console ) .
 .It Ev STRIX_FETCH_TIMEOUT
 Seconds before a download gives up.
+.It Ev STRIX_FW_URL
+Replace the firmware source: a URL template (https:// or file://) with @NAME@
+and @COMMIT@.
+Every file is still checked against the manifest.
+.It Ev STRIX_SRC
+Where to look for kernel source (default
+.Pa /usr/src ) .
+.It Ev STRIX_DRM_URL
+Replace the drm-kmod download URL; the pinned size and sha256 still apply.
+.It Ev STRIX_PREBUILT_URL
+A directory (https:// or file://) with an index of prebuilt module archives,
+one line per kernel:
+.Dq module ARCH K IDENT SIZE SHA256 FILE .
+.It Ev STRIX_JOBS
+Build jobs (default half of
+.Va hw.ncpu ) .
+.It Ev STRIX_MIN_FREE_MB
+Free space required in
+.Ev TMPDIR
+before a build (default 6144).
+.It Ev STRIX_BUILD_LOG
+Where the build log goes (default beside the built modules).
+.It Ev STRIX_PANEL_WAIT
+Seconds the panel check waits for the driver to finish attaching (default 20).
+.It Ev STRIX_TOOLBIN
+Test only: the directory holding the toolchain (default
+.Pa /usr/bin ) .
 .It Ev STRIX_TEST_HARNESS
 Set to 1 by the test suite.
 Only with it (and a scratch
@@ -178,9 +305,6 @@ they are refused with exit status 2.
 .It Ev STRIX_PROVIDER_PCI , STRIX_PROVIDER_KERNEL , STRIX_PROVIDER_ID , STRIX_PROVIDER_FETCH , STRIX_PROVIDER_KMOD , STRIX_PROVIDER_KLD , STRIX_PROVIDER_PANEL
 Test only: select a test implementation of an interface.
 The installed tool always uses the real providers.
-The real module build, kldload and panel check are not written yet: they refuse
-with exit status 3 and say what is missing; nothing is loaded and no panel
-state is reported.
 .It Ev STRIX_PROVIDER_PATH
 Test only: extra directories searched for test providers first.
 .El
@@ -200,6 +324,9 @@ for an AMD display device without a driver.
 Fetches missing firmware, checks it and loads the driver at boot.
 .It Pa /etc/rc.conf.d/strix_amdgpu
 Enables the rc script.
+.It Pa /boot/loader.conf.d/strix-amdgpu.conf
+The loader tunables (see
+.Sx LOADER TUNABLES ) .
 .El
 .Sh EXIT STATUS
 .Bl -tag -width Ds -compact

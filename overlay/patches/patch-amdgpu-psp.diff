@@ -1,0 +1,21 @@
+--- drivers/gpu/drm/amd/amdgpu/amdgpu_psp.c.orig
++++ drivers/gpu/drm/amd/amdgpu/amdgpu_psp.c
+@@ -573,7 +573,7 @@
+ int psp_wait_for(struct psp_context *psp, uint32_t reg_index,
+ 		 uint32_t reg_val, uint32_t mask, bool check_changed)
+ {
+-	uint32_t val;
++	uint32_t val = 0;
+ 	int i;
+ 	struct amdgpu_device *adev = psp->adev;
+ 
+@@ -592,6 +592,9 @@
+ 		udelay(1);
+ 	}
+ 
++	/* CloudBSD #1409: say which PSP register never settled. */
++	DRM_ERROR("psp_wait_for timeout reg 0x%x last 0x%08x expected 0x%08x mask 0x%08x%s\n",
++		  reg_index, val, reg_val, mask, check_changed ? " (changed)" : "");
+ 	return -ETIME;
+ }
+ 

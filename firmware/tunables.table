@@ -1,0 +1,14 @@
+# Loader tunables the package writes, and the values each accepts. A value outside its
+# row is refused, never clamped. Lines:
+#   knob NAME mask BIT...     any OR of the listed bits (hex), 0 allowed
+#   knob NAME set VALUE...    one of the listed values
+#   knob NAME range LO HI     an integer from LO to HI
+#   first CHIP NAME VALUE     the first-light value for that chip (IPS and PSR off)
+# Names are the amdgpu module parameters as loader tunables: compat.linuxkpi.amdgpu_<name>.
+# Bits: 0x10 DC_DISABLE_PSR (v1 and SU), 0x200 DC_DISABLE_PSR_SU, 0x400 DC_DISABLE_REPLAY,
+# 0x800 DC_DISABLE_IPS, 0x1000 DC_DISABLE_IPS_DYNAMIC, 0x2000 DC_DISABLE_IPS2_DYNAMIC.
+knob compat.linuxkpi.amdgpu_dcdebugmask mask 0x10 0x200 0x400 0x800 0x1000 0x2000
+knob compat.linuxkpi.amdgpu_runpm set -2 -1 0 1 2
+first strix compat.linuxkpi.amdgpu_dcdebugmask 0xc10
+first strix compat.linuxkpi.amdgpu_runpm 0
+first navi33 compat.linuxkpi.amdgpu_dcdebugmask 0x410
