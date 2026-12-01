@@ -30,7 +30,7 @@ module was attached, no kernel was rebooted, no package was installed.
 | The RX 7600 attaches and modesets on the arm64 build host with the _2 arm64 build | NOT met | see "What is left" in this document |
 
 The last item is not met, and the reason is stated in this document: it needs a
-kernel module load on the shared host, which this round was not allowed to do.
+kernel module load on the shared host, which needs the owner of the shared arm64 build host to approve; the next step is that load and an attach check.
 
 ## Findings
 
@@ -163,7 +163,7 @@ here was therefore done from the source tree with the patches applied by hand,
 not through the port. The tree builds and links cleanly for arm64 (section 4),
 so the source is sound; what is missing is the packaging side.
 
-Nothing in this round changes the overlay repository. The overlay change this update
+Nothing in this change touches the overlay repository. The overlay change this update
 needs is the pin bump of section 2, and it should carry the `b1-ports-overlay`
 aarch64 change with it, or the two land out of order and the aarch64 package
 is still not buildable from the overlay.
@@ -514,10 +514,10 @@ emits for the module link and which are benign.
 
 Section 8 of plan.md also asks that the RX 7600 attaches and modesets on the arm64 build host
 with the _2 arm64 build. That was not done, because it needs a kernel module
-load on the shared host, which this round was not permitted to do.
+load on the shared host, which needs the owner of the shared arm64 build host to approve; the next step is that load and an attach check.
 
 The module is built and its symbols all resolve, so the load is expected to
-succeed; but "expected" is not "observed", and this round does not claim it.
+succeed; but "expected" is not "observed", and this document does not claim it.
 
 The procedure, for a round that may load modules, is in the RX 7600 work
 tree's REPRODUCE.md: boot the test kernel once (the build falls back to the

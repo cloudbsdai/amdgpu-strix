@@ -253,7 +253,7 @@ Reasons, in order of weight:
    changed files in `drivers/gpu/drm/amd`, of which 239 are in `amdgpu/` alone. Most of that
    churn is the tail of the `amdgpu_ip_block` API conversion and the VCN instance split,
    neither of which changes behaviour for a single-GPU APU.
-4. The port's arm64 patches and the RX 7600 baseline stay valid on 6.12-lts. the base update already depends
+4. The port's arm64 patches and the RX 7600 baseline stay valid on 6.12-lts. The base update already depends
    on the overlay applying to `_2`.
 
 ### Consequences for the other planned work
@@ -323,7 +323,7 @@ owners.
   list must be revisited.
 - The DCN 3.5.1 versus 3.5.0 split (BP9, BP10) cannot be resolved without the laptop.
 - Whether the 890M needs the DCN35 gating-block fix (BP7) or the clock-table correction (BP8) is
-  a runtime question, answered by BP1's first light.
+  a runtime question, answered by first light on the laptop.
 - Upstream master is 7.4-rc5 and moves fast; the 759-commit window between 6.14 and master was
   scanned for candidates but not every commit was individually adjudicated. The ten
   candidates in section 1 (nine backports plus the already-present BP6) were each checked against the source.

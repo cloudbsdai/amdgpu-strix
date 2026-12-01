@@ -1,2 +1,2 @@
-Reason: planning documents only (docs/plan.md); nothing to build, test or install.
+Reason: no build step yet; the Makefile and installer arrive with the packaging change. Tests run through tests/run.sh.
 Ticket: #2297
