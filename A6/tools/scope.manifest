@@ -1,0 +1,77 @@
+# Scope manifest for the A6 Strix delta tools (Track #2614).
+#
+# One manifest, used by both strix-delta-scan.sh and fetch-scope-commits.sh, so
+# the documented scope and the implemented scope cannot drift apart.
+#
+# Format: one path per line, relative to drivers/gpu/drm/amd in the tree.
+# A trailing "/*" means the whole subtree. A line may be a file or a directory.
+#
+# The scope is exactly the paths the Radeon 890M (Strix Point) executes.
+#
+#   GC 11.5          gfx_v11_0*, the SoC15 tables, IP discovery
+#   DCN 3.5 / 3.5.1  the per-function dcn35 and dcn351 directories
+#   DML2.0 shared    the DML2.0 files DCN 3.5 calls into
+#   SMU 14.0         pm/swsmu/smu14
+#   VCN 4.0.5        vcn_v4_0_5
+#   VPE 6.1          vpe_v6_1 and amdgpu_vpe
+#   IPS/PSR/Replay   amd_shared.h DC_FEATURE_MASK, display/dc/core
+#   APU suspend      amdgpu_acpi.c and pm/amdgpu_pm.c
+#
+# The DML2.1 implementation (display/dc/dml2/dml21 in 6.12/6.14,
+# display/dc/dml2_0/dml21 and display/dc/dml2_wrapper/dml21_wrapper in
+# upstream master) is deliberately NOT in the scope: it serves DCN 4.0x and
+# DCN 3.2. DCN 3.5 and 3.5.1 select dml_project_dcn35 / dml_project_dcn351 on
+# the DML2.0 path instead, in every tree checked.
+#
+# Upstream master moved the DML2.0 files out of display/dc/dml2/ into
+# display/dc/dml2_0/ and display/dc/dml2_wrapper/, so both layouts are listed.
+# The dcn35 and dcn351 directory names are identical in every tree.
+#
+# SPDX-License-Identifier: BSD-2-Clause
+
+amdgpu/gfx_v11_0.c
+amdgpu/gfx_v11_0.h
+amdgpu/gfx_v11_0_3.c
+amdgpu/gfx_v11_0_3.h
+amdgpu/soc15.c
+amdgpu/soc15.h
+amdgpu/soc15_common.h
+amdgpu/soc15d.h
+amdgpu/amdgpu_discovery.c
+amdgpu/amdgpu_smu.c
+amdgpu/vcn_v4_0_5.c
+amdgpu/vcn_v4_0_5.h
+amdgpu/vpe_v6_1.c
+amdgpu/vpe_v6_1.h
+amdgpu/amdgpu_vpe.c
+amdgpu/amdgpu_vpe.h
+amdgpu/amdgpu_acpi.c
+include/amd_shared.h
+pm/amdgpu_pm.c
+pm/swsmu/amdgpu_smu.c
+pm/swsmu/smu14/*
+display/dc/core/dc.c
+display/dc/core/dc_hw_sequencer.c
+display/dc/dml2/*
+display/dc/dml2_0/*
+display/dc/dml2_wrapper/*
+display/dc/dio/dcn35/*
+display/dc/dccg/dcn35/*
+display/dc/clk_mgr/dcn35/*
+display/dc/dml/dcn35/*
+display/dc/dml/dcn351/*
+display/dc/dpp/dcn35/*
+display/dc/dsc/dcn35/*
+display/dc/dwb/dcn35/*
+display/dc/hubbub/dcn35/*
+display/dc/hubp/dcn35/*
+display/dc/hwss/dcn35/*
+display/dc/hwss/dcn351/*
+display/dc/irq/dcn35/*
+display/dc/irq/dcn351/*
+display/dc/mmhubbub/dcn35/*
+display/dc/opp/dcn35/*
+display/dc/optc/dcn35/*
+display/dc/pg/dcn35/*
+display/dc/resource/dcn35/*
+display/dc/resource/dcn351/*

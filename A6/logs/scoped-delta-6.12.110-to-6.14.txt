@@ -1,0 +1,75 @@
+Scoped delta, upstream 6.12.110 -> 6.14, changed lines per file.
+Scope: the paths Strix Point (DCN 3.5/3.5.1, GC 11.5, SMU 14.0,
+VCN 4.0.5, VPE 6.1, IPS/PSR/Replay, APU suspend) actually executes.
+
+1339 drivers/gpu/drm/amd/display/dc/dml2/dml21/src/dml2_core/dml2_core_dcn4_calcs.c
+518 drivers/gpu/drm/amd/pm/amdgpu_pm.c
+418 drivers/gpu/drm/amd/display/dc/dml2/dml21/src/dml2_pmo/dml2_pmo_dcn4_fams2.c
+340 drivers/gpu/drm/amd/amdgpu/gfx_v11_0.c
+252 drivers/gpu/drm/amd/amdgpu/amdgpu_discovery.c
+216 drivers/gpu/drm/amd/display/dc/dml2/dml21/src/dml2_core/dml2_core_utils.c
+191 drivers/gpu/drm/amd/display/dc/dml2/dml21/dml21_utils.c
+170 drivers/gpu/drm/amd/pm/swsmu/amdgpu_smu.c
+146 drivers/gpu/drm/amd/display/dc/dml2/dml21/dml21_translation_helper.c
+130 drivers/gpu/drm/amd/display/dc/clk_mgr/dcn35/dcn35_clk_mgr.c
+124 drivers/gpu/drm/amd/display/dc/dml2/dml21/src/dml2_core/dml2_core_shared_types.h
+111 drivers/gpu/drm/amd/amdgpu/vcn_v4_0_5.c
+111 drivers/gpu/drm/amd/amdgpu/amdgpu_vpe.c
+110 drivers/gpu/drm/amd/amdgpu/soc15.c
+95 drivers/gpu/drm/amd/display/dc/hwss/dcn35/dcn35_hwseq.c
+92 drivers/gpu/drm/amd/display/dc/dml2/display_mode_core_structs.h
+90 drivers/gpu/drm/amd/display/dc/optc/dcn35/dcn35_optc.c
+84 drivers/gpu/drm/amd/pm/swsmu/smu14/smu_v14_0_2_ppt.c
+75 drivers/gpu/drm/amd/display/dc/dml2/dml21/inc/dml_top_types.h
+74 drivers/gpu/drm/amd/pm/swsmu/smu14/smu_v14_0.c
+64 drivers/gpu/drm/amd/display/dc/dio/dcn35/dcn35_dio_link_encoder.c
+63 drivers/gpu/drm/amd/display/dc/dml2/dml2_translation_helper.c
+52 drivers/gpu/drm/amd/display/dc/dml2/dml21/inc/dml_top_display_cfg_types.h
+49 drivers/gpu/drm/amd/display/dc/dccg/dcn35/dcn35_dccg.c
+48 drivers/gpu/drm/amd/display/dc/dml2/dml21/src/inc/dml2_internal_shared_types.h
+47 drivers/gpu/drm/amd/display/dc/dml2/dml21/src/dml2_dpmm/dml2_dpmm_dcn4.c
+45 drivers/gpu/drm/amd/display/dc/dml2/dml21/src/inc/dml2_debug.h
+45 drivers/gpu/drm/amd/display/dc/dml2/dml21/src/dml2_core/dml2_core_dcn4.c
+34 drivers/gpu/drm/amd/display/dc/dml2/dml21/dml21_wrapper.c
+30 drivers/gpu/drm/amd/display/dc/clk_mgr/dcn35/dcn35_smu.h
+27 drivers/gpu/drm/amd/display/dc/resource/dcn35/dcn35_resource.c
+24 drivers/gpu/drm/amd/display/dc/dml2/dml2_wrapper.c
+21 drivers/gpu/drm/amd/display/dc/resource/dcn351/dcn351_resource.c
+20 drivers/gpu/drm/amd/amdgpu/amdgpu_acpi.c
+19 drivers/gpu/drm/amd/display/dc/dml2/dml2_dc_resource_mgmt.c
+16 drivers/gpu/drm/amd/display/dc/dio/dcn35/dcn35_dio_link_encoder.h
+15 drivers/gpu/drm/amd/display/dc/dpp/dcn35/dcn35_dpp.c
+15 drivers/gpu/drm/amd/display/dc/dml2/Makefile
+11 drivers/gpu/drm/amd/display/dc/dml2/dml_display_rq_dlg_calc.c
+11 drivers/gpu/drm/amd/display/dc/dml2/dml21/src/dml2_pmo/dml2_pmo_dcn3.c
+9 drivers/gpu/drm/amd/display/dc/hwss/dcn35/dcn35_init.c
+9 drivers/gpu/drm/amd/display/dc/dml/dcn35/dcn35_fpu.c
+8 drivers/gpu/drm/amd/display/dc/dml2/dml21/dml21_utils.h
+8 drivers/gpu/drm/amd/display/dc/dml2/display_mode_core.c
+6 drivers/gpu/drm/amd/display/dc/optc/dcn35/dcn35_optc.h
+6 drivers/gpu/drm/amd/display/dc/dml2/dml21/src/dml2_pmo/dml2_pmo_dcn4_fams2.h
+6 drivers/gpu/drm/amd/display/dc/dml2/dml21/src/dml2_core/dml2_core_utils.h
+6 drivers/gpu/drm/amd/display/dc/dml2/display_mode_util.c
+5 drivers/gpu/drm/amd/display/dc/dml/dcn351/dcn351_fpu.c
+4 drivers/gpu/drm/amd/display/dc/hwss/dcn351/dcn351_init.c
+4 drivers/gpu/drm/amd/display/dc/dml2/dml21/src/inc/dml2_debug.c
+3 drivers/gpu/drm/amd/pm/swsmu/smu14/smu_v14_0_0_ppt.c
+3 drivers/gpu/drm/amd/display/dc/hubp/dcn35/dcn35_hubp.c
+3 drivers/gpu/drm/amd/display/dc/dml2/dml21/inc/bounding_boxes/dcn4_soc_bb.h
+3 drivers/gpu/drm/amd/amdgpu/amdgpu_vpe.h
+2 drivers/gpu/drm/amd/display/dc/hubp/dcn35/dcn35_hubp.h
+2 drivers/gpu/drm/amd/display/dc/dml2/dml21/src/dml2_core/dml2_core_dcn4_calcs.h
+2 drivers/gpu/drm/amd/display/dc/dml2/dml21/inc/dml_top_soc_parameter_types.h
+2 drivers/gpu/drm/amd/display/dc/dml2/dml21/dml21_translation_helper.h
+1 drivers/gpu/drm/amd/display/dc/resource/dcn35/dcn35_resource.h
+1 drivers/gpu/drm/amd/display/dc/hwss/dcn35/dcn35_hwseq.h
+1 drivers/gpu/drm/amd/display/dc/dml2/dml2_wrapper.h
+1 drivers/gpu/drm/amd/display/dc/dml2/dml21/inc/dml_top_dchub_registers.h
+ONLY-A drivers/gpu/drm/amd/display/dc/dml2/dml21/src/dml2_top/dml_top_mcache.h
+ONLY-A drivers/gpu/drm/amd/display/dc/dml2/dml21/src/dml2_top/dml_top_mcache.c
+ONLY-A drivers/gpu/drm/amd/display/dc/dml2/dml21/src/dml2_top/dml2_top_optimization.h
+ONLY-A drivers/gpu/drm/amd/display/dc/dml2/dml21/src/dml2_top/dml2_top_optimization.c
+ONLY-A drivers/gpu/drm/amd/display/dc/dml2/dml21/inc/bounding_boxes/dcn3_soc_bb.h
+0 drivers/gpu/drm/amd/display/dc/dml2/dml21/src/dml2_pmo/dml2_pmo_factory.c
+
+TOTAL scoped files changed:       69
