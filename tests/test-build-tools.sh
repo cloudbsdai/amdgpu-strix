@@ -1,15 +1,15 @@
 #!/bin/sh
-# test-tools.sh - positive and negative tests for the A1 tools.
+# test-build-tools.sh - positive and negative tests for kmod-symbols.sh, strix-objects.sh and summarize-build-log.sh.
 # Positive cases feed each tool good input and require success; negative
 # cases drive it into an error and require the documented status.
-# usage: test-tools.sh      (needs cc and nm; scratch under the repo's tmp/
+# usage: test-build-tools.sh      (needs cc and nm; scratch under the repo's tmp/
 # unless TMPDIR is set)
 set -u
-here=$(cd "$(dirname "$0")" && pwd)
-: "${TMPDIR:=$here/../../tmp}"
+here=$(cd "$(dirname "$0")/../tools" && pwd)
+: "${TMPDIR:=$here/../tmp}"
 mkdir -p "$TMPDIR" || exit 1
 export TMPDIR
-d=$(mktemp -d "$TMPDIR/a1test.XXXXXX") || exit 1
+d=$(mktemp -d "$TMPDIR/tooltest.XXXXXX") || exit 1
 trap 'rm -rf "$d"' EXIT
 fail=0
 expect() { # name want-status cmd...

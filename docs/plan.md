@@ -33,8 +33,8 @@ MES 11.5, NBIO 7.11, IH 6.1, ISP 4.1. Strix Point is picked up by the generic IP
 is no PCI ID table entry to add. The work is therefore not "port a new Linux version" first; it is (1) make the
 existing 6.12 code probe, attach and survive on an APU on amd64 (a path never run on this host, which has only the
 discrete RX 7600 on arm64), (2) pick up Strix fixes made after 6.12.110, (3) the APU-only and mobile-only pieces
-(ACPI, backlight, s2idle, USB4/DP alt mode), and (4) the iGPU/dGPU seam. The riskiest unknown is that nothing in
-the test hosts are an RDNA 3.5 APU, so APU-specific code gets its first real run on the laptop.
+(ACPI, backlight, s2idle, USB4/DP alt mode), and (4) the iGPU/dGPU seam. The riskiest unknown is that none of
+the test hosts is an RDNA 3.5 APU, so APU-specific code gets its first real run on the laptop.
 
 ## 1. Hardware identity
 
@@ -74,7 +74,7 @@ Presence in the drm-kmod tree (paths under <drm-kmod checkout>/drivers/gpu/drm/a
 | DCN 3.5 | present for 3.5.0 and 3.5.1 | amdgpu_dm/amdgpu_dm.c:1283, 1902, 2381, 2503, 5063; resource/dcn35 and dcn351; Makefile dml/dcn35, dml/dcn351, dml2, clk_mgr/dcn35 etc. |
 | DMUB firmware | present | amdgpu_dm.c:150 (dcn_3_5_dmcub.bin), :153 (dcn_3_5_1) |
 | IH/NBIO/MMHUB/HDP/UMSCH | present | Makefile lines 449-571 (ih_v6_1, nbio_v7_11, mmhub_v3_3, hdp_v6_0, umsch_mm_v4_0, isp_v4_1_x) |
-| ACPI (ATIF/ATCS/VFCT) | built on amd64 and on aarch64; only an amd64 laptop has the ATIF/ATCS objects to run it against **[corrected]** | kconfig.mk:64-68 (ACPI, ACPI_SLEEP on amd64/i386), :55-58 (ACPI on aarch64); amd/amdgpu/Makefile:1169-1170 builds amdgpu_acpi.c when KCONFIG has ACPI*; amdgpu_acpi.c:42-50 has a FreeBSD block; the existing arm64 object tree (the arm64 object tree) already holds amdgpu_acpi.o |
+| ACPI (ATIF/ATCS/VFCT) | built on amd64 and on aarch64; only an amd64 laptop has the ATIF/ATCS objects to run it against **[corrected]** | kconfig.mk:64-68 (ACPI, ACPI_SLEEP on amd64/i386), :55-58 (ACPI on aarch64); amd/amdgpu/Makefile:1169-1170 builds amdgpu_acpi.c when KCONFIG has ACPI*; amdgpu_acpi.c:42-50 has a FreeBSD block; the existing arm64 object tree already holds amdgpu_acpi.o |
 | s0ix helpers | present; the sleep-state variable is provided by FreeBSD linuxkpi **[resolved]** | amdgpu_acpi.c:1403, 1504, 1517 read pm_suspend_target_state (the s0ix function is defined at :1514, its test at :1517); <src>/sys/compat/linuxkpi/common/src/linux_acpi.c:62,132,136,150 defines it and sets PM_SUSPEND_TO_IDLE on POWER_STYPE_SUSPEND_TO_IDLE, PM_SUSPEND_MEM on POWER_STYPE_FW_SUSPEND, PM_SUSPEND_ON at resume |
 | DCN 3.6 / GC 11.5.3 | lacking (not Strix Point) | no dcn36 directory in display/dc/resource; firmware dcn_3_6_dmcub.bin and gc_11_5_3 exist in the firmware tree for a later part |
 | Newer RDNA 3.5 / 4m parts | lacking, not needed for 890M | public Phoronix notes on GFX 11.5.6 and GFX12.1 |
@@ -353,9 +353,9 @@ dcn351_resource.c) change code that arm64 also compiles and links (amdgpu_acpi.c
 in the arm64 build; DC_FP is on there through our overlay patch). The RX 7600 attach-and-modeset run on the arm64 build host is
 therefore a done-when item of both A1 and A2, and each WP carries an arm64 build check.
 
-## 7. Fleet-first test path
+## 7. Test path before the laptop
 
-Fleet GPUs sharing IP with Strix Point:
+GPUs on the test hosts sharing IP with Strix Point:
 - RX 7600 on the arm64 build host (arm64): GC 11.0.2, SDMA 6.0.2, VCN 4.0.4, DCN 3.2.1, PSP 13.0.7, SMU 13.0.7, MES 11.0.2, IH 6.0,
   NBIO 7.x. Shared code: soc21, gfx_v11_0 (same file, different IP-version branches), mes_v11_0, sdma_v6_0, vcn_v4_0
   family, DC core, amdgpu_dm, DML2, memory manager, PM framework. It can prove: GFX11/MES/SDMA ring bring-up, command
@@ -366,7 +366,7 @@ Fleet GPUs sharing IP with Strix Point:
   or Hawk Point APU (GC 11.0.1/11.0.4, DCN 3.1.4 or 3.5) existed it would be the best APU proxy; none known.
 - What cannot be proven off-laptop: APU memory (UMA carve-out), PSP 14.0.0 TOC load, SMU 14.0.0 APU interface, DCN 3.5
   display paths, ATIF, eDP PSR/Panel Replay, USB4/DPIA, s2idle on this firmware, the NVIDIA seam.
-- Fleet-only checks that are worthwhile: build amdgpu for amd64 with the Strix IP blocks and no module load; verify no
+- Checks possible off-laptop that are worthwhile: build amdgpu for amd64 with the Strix IP blocks and no module load; verify no
   undefined symbols; run with amdgpu on an amd64 box that has any supported AMD card, if one exists (amd64 DC_FP FPU
   handling is the first thing to prove). Static scan of dcn35/dcn351/dml2 call sites for FP outside DC_FP_START
   (as done for dcn32). QEMU does not model amdgpu hardware; no virtual proof.
@@ -452,7 +452,7 @@ Scope: the stripped-down CloudBSD live image through the normal release flow wit
 devinfo, pciconf, backlight(8); a self-recording runner with a versioned JSON Schema, one object per step, the
 fields listed in section 7; a one-shot boot entry that returns to the normal BE; a loader profile "first light"
 (8a); each step marks itself pass/fail/skip/unreachable; man page gpukit(8), schema shipped and validated. Depends
-on: A1, A2, A3, A4. Done when: the kit runs unattended on a amd64 host (llvmpipe, no AMD GPU) and on the arm64 build host, the
+on: A1, A2, A3, A4. Done when: the kit runs unattended on an amd64 host (llvmpipe, no AMD GPU) and on the arm64 build host, the
 output validates against the schema, and the image builds through the release job for amd64. Test without laptop:
 all. Test on laptop: every B/C step is a kit step.
 

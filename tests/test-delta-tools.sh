@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 set -u
 # Scratch: mktemp -d honours $TMPDIR; set TMPDIR to a work area to keep it off the system temp dir.
-here=$(cd "$(dirname "$0")/.." && pwd)
+here=$(cd "$(dirname "$0")/../tools" && pwd)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT INT TERM
 fail=0
 ok() { echo "ok   $1"; }

@@ -1,6 +1,38 @@
-# A1 findings: base bump to drm_v6.12.110_2, amd64 and arm64 build-only
+# Base update to drm_v6.12.110_2 and amd64 build-only of the Strix IP blocks
 
-Scope and done-when: PLAN.md section 8, entry A1.
+Scope and done-when come from section 8 of [plan.md](plan.md).
+
+Everything here was produced by reading and building. Nothing was loaded, no
+module was attached, no kernel was rebooted, no package was installed.
+
+## What was done
+
+1. Read the upstream delta from drm_v6.12.110_1 to drm_v6.12.110_2 (7 commits,
+   19 files) and recorded what each change means for the Strix work.
+2. Bumped the overlay pin from drm_v6.12.110_1 to drm_v6.12.110_2 in
+   cloudbsd-ports-overlay (graphics/drm-612-kmod), with the new distinfo.
+3. Confirmed the four overlay patches still apply to the _2 tree.
+4. Built drm-kmod _2 for amd64 on an amd64 builder, with the Strix IP
+   objects in the build, and did not load it.
+5. Built drm-kmod _2 for arm64 on the RX 7600 host, with the same overlay
+   patches plus the arm64 DC_FP patch.
+6. Checked both builds for unresolved symbols and recorded the symbol diff
+   against the arm64 RX 7600 build.
+
+## Done-when status
+
+| Done-when item (plan.md section 8) | Status | Where the evidence is |
+|---|---|---|
+| Both builds link with zero unresolved symbols outside the kernel/linuxkpi export set | met | this document, "Unresolved symbols" |
+| The symbol diff is recorded | met | this document, "Symbol diff" |
+| The overlay patches still apply to _2 | met | this document, "Overlay patches against _2" |
+| The arm64 build's object list contains amdgpu_acpi.o and the dcn35/dcn351 objects (checked by a grep that fails if they are absent) | met | this document, "Strix IP objects in the build" |
+| The RX 7600 attaches and modesets on the arm64 build host with the _2 arm64 build | NOT met | see "What is left" in this document |
+
+The last item is not met, and the reason is stated in this document: it needs a
+kernel module load on the shared host, which this round was not allowed to do.
+
+## Findings
 
 Every command output below was produced on the hosts named. Nothing was loaded,
 no module was attached, no kernel was rebooted, no package was installed.
@@ -102,7 +134,7 @@ does not move with the bump.
 
 ### The aarch64 support the overlay does not have yet
 
-PLAN.md section 2 says "drm-612-kmod is ONLY_FOR_ARCHS=amd64 in the stock ports;
+plan.md section 2 says "drm-612-kmod is ONLY_FOR_ARCHS=amd64 in the stock ports;
 our overlay adds aarch64". The second half is not true of the overlay
 repository as it stands.
 
@@ -126,12 +158,12 @@ branch. The aarch64 change exists, but only as a local patch file in the RX
   an amd64/i386 module (the drm-kmod Makefile only adds i915 to DEFAULT_KMODS
   for those two).
 
-This matters to A1 because A1 asks for an arm64 build, and the arm64 build
+This matters because the base update asks for an arm64 build, and the arm64 build
 here was therefore done from the source tree with the patches applied by hand,
 not through the port. The tree builds and links cleanly for arm64 (section 4),
 so the source is sound; what is missing is the packaging side.
 
-Nothing in this round changes the overlay repository. The overlay change A1
+Nothing in this round changes the overlay repository. The overlay change this update
 needs is the pin bump of section 2, and it should carry the `b1-ports-overlay`
 aarch64 change with it, or the two land out of order and the aarch64 package
 is still not buildable from the overlay.
@@ -213,7 +245,7 @@ Result: `ALL_EXIT=0`. Built modules:
     radeon/radeonkms.ko   i915/i915kms.ko
 
 The amd64 builder has no display-class device at all (`pciconf -lv` reports 0), which
-is why the build could not be load-tested there; this is the same gap PLAN.md
+is why the build could not be load-tested there; this is the same gap plan.md
 section 7 records ("any amd64 host with an AMD GPU: OPEN, none were
 enumerated").
 
@@ -277,7 +309,7 @@ patches listed in section 3.
 
 ### Strix IP objects in the build
 
-Checked with `A1/tools/strix-objects.sh`, which searches an object tree and
+Checked with `tools/strix-objects.sh`, which searches an object tree and
 exits nonzero when any required object is absent. Both builds pass:
 
     $ sh strix-objects.sh <object-dir>
@@ -317,7 +349,7 @@ So the Strix path is not merely compiling, it is in the linked object.
 
 ## 5. Unresolved symbols
 
-`A1/tools/kmod-symbols.sh` (see `A1/tools/README.md`) checks that every
+`tools/kmod-symbols.sh` (see `tools/README.md`) checks that every
 undefined symbol of a module can be resolved, and diffs two modules' undefined
 sets.
 
@@ -461,13 +493,13 @@ removes none. None of the five is Strix-specific; they are the FreeBSD
 
 A drm-kmod build log is megabytes of compiler command lines. The raw logs
 (8 MB each) stay on the build hosts; what is kept here is the summary, made by
-`A1/tools/summarize-build-log.sh`:
+`tools/summarize-build-log.sh`:
 
 | File | What it summarises |
 |---|---|
-| `logs/amd64-build-summary.txt` | the amd64 tree build |
-| `logs/amd64-port-build-summary.txt` | the same, through the ports framework |
-| `logs/arm64-build-summary.txt` | the arm64 tree build |
+| `build-evidence/amd64-build-summary.txt` | the amd64 tree build |
+| `build-evidence/amd64-port-build-summary.txt` | the same, through the ports framework |
+| `build-evidence/arm64-build-summary.txt` | the arm64 tree build |
 
 The summaries carry the exit status, the modules produced, and every compile
 diagnostic. There are none in either architecture except five
@@ -480,7 +512,7 @@ emits for the module link and which are benign.
 
 ### The RX 7600 attach-and-modeset run (the done-when item not met)
 
-PLAN.md section 8 A1 also asks that the RX 7600 attaches and modesets on the arm64 build host
+Section 8 of plan.md also asks that the RX 7600 attaches and modesets on the arm64 build host
 with the _2 arm64 build. That was not done, because it needs a kernel module
 load on the shared host, which this round was not permitted to do.
 
@@ -512,4 +544,4 @@ recorded in section 2 and needs a pull request against
   reachable.
 - The firmware set was not checked against the _2 tree. The driver requests
   firmware by name and the names did not change between the tags, so the
-  existing firmware snapshot applies unchanged; A3 owns the firmware manifest.
+  existing firmware snapshot applies unchanged; the firmware fetch tool owns the firmware manifest.

@@ -1,2 +1,2 @@
-Reason: planning documents only (PLAN.md, REPORT.md); nothing to build, test or install.
+Reason: planning documents only (docs/plan.md); nothing to build, test or install.
 Ticket: #2297

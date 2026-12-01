@@ -16,7 +16,7 @@ Files it touches, all under graphics/drm-612-kmod/:
   Makefile           PORTREVISION 4 -> 5.
   distinfo           the new distfile's timestamp, sha256 and size.
 
-Why these values: see A1/FINDINGS.md section 2. The sha256 and the size were
+Why these values: see docs/base-update.md section 2. The sha256 and the size were
 taken from a fetch of the port's own master site URL
 (https://codeload.github.com/freebsd/drm-kmod/tar.gz/drm_v6.12.110_2), and
 the port's checksum check was run against the result and passed.

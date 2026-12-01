@@ -1,13 +1,55 @@
-# A6. Strix delta list: 6.12.110 -> 6.14 -> current upstream
+# Strix backport list: 6.12.110 -> 6.14 -> current upstream
 
-Work package A6. Reading task: diff the MIT amdgpu/DC/PM sources that
+## Result in one line
+
+**Stay on `drm_v6.12.110_2` (the 6.12-lts branch), and hand-pick the nine backports in
+this document into overlay patches.** `drm_v6.14` and port `master` are frozen trees that
+lack two fixes the 6.12-lts branch has, so moving base would import two regressions.
+
+## Headline findings
+
+1. **The port's `master` is not an upstream branch.** It is `drm_v6.14` plus 25
+   FreeBSD port commits. The three trees the task names are therefore not
+   three points on one line.
+2. **`drm_v6.12.110_2` tracks upstream 6.12.110, not upstream v6.12.** Upstream
+   6.12.110 is dated 2026-09-14, about nine months of stable fixes newer than
+   the v6.12 tag. Diffing against v6.12 would overstate the work.
+3. **`drm_v6.14` and port `master` are frozen; 6.12-lts is alive.** v6.14 was
+   cut 2025-03-24 and never took another fix, while 6.12.y kept taking
+   backports. The two branches share no ancestry in either direction
+   (923 commits one way, 751 the other).
+4. **6.14 and master lack two fixes that 6.12-lts has**: the APU S3/s0ix flag
+   revert (upstream `ce8f7d95899c`) and the Panel Replay vtotal guard
+   (upstream `bd00b29b5f23`). Moving base would import both regressions,
+   in the two areas the 890M is most likely to fail.
+5. **Only 69 scoped files differ** from 6.12.110 to 6.14, against 677 for the
+   whole `drivers/gpu/drm/amd` tree.
+6. **GC 11.5 cleaner shader is the one must-have.** Upstream `2ec0a7c337fd`;
+   the 6.12.110 baseline has none of it (no `.asm`, no header, no
+   `cleaner_shader_gpu_addr` reference).
+7. **The plan's `dcdebugmask` first-light value is confirmed.** `0xc10` is
+   `DC_DISABLE_IPS|DC_DISABLE_REPLAY|DC_DISABLE_PSR`; the bit values and enum
+   line numbers in section 8a match the tree.
+8. **The plan's two DC_FP "confirmed sites" check out.** `dcn35_resource.c:1972`
+   and `dcn351_resource.c:1950` are unguarded `dml_init_instance()` calls that
+   dispatch into `dml/dcn31/display_mode_vba_31.c`, which has 647 float uses and
+   no `DC_FP` guard of its own.
+
+## Scope and licensing
+
+Only MIT-headed files were opened: the 49 entries in [licence-audit.md](licence-audit.md)
+are all MIT. No GPL file, no Linux core file and no nouveau file was read.
+
+## Method and candidates
+
+Reading task: diff the MIT amdgpu/DC/PM sources that
 Strix Point (Radeon 890M, Ryzen AI 9 HX 370) actually executes, list the backport candidates with
 a file path and a one-line reason each, and record the base decision.
 
 ## 0. What was compared
 
 Four trees, all read under the MIT/BSD-only rule (no GPL file was opened; the licence of every
-file opened is listed in `logs/licence-audit.txt`).
+file opened is listed in [licence-audit.md](licence-audit.md)).
 
 | Label | Tree | What it is |
 |---|---|---|
@@ -64,7 +106,7 @@ port. So for these paths the FreeBSD tree *is* upstream 6.12.110.
 `tools/strix-delta-scan.sh` walks the scope list over two trees, counts changed lines per file,
 and emits the ranked table. `tools/fetch-scope-commits.sh` asks the upstream GitHub API for the
 commit subjects touching each scoped path in a date window, which is what turns a line count into
-a named, attributable candidate. Logs are summarised in `logs/`.
+a named, attributable candidate. Logs are kept in `build-evidence/`.
 
 Two upstream commit windows were harvested:
 
@@ -86,7 +128,7 @@ is not in our baseline and has to be brought in by hand.
 
 | # | File | Reason |
 |---|---|---|
-| B1 | `drivers/gpu/drm/amd/amdgpu/gfx_v11_0.c` + `gfx_v11_0_3_cleaner_shader.asm` + `gfx_v11_0_cleaner_shader.h` | GC 11.5.0/11.5.1 cleaner shader is absent from 6.12.110; without it the LDS/VGPR/SGPR clear between processes never runs on the 890M. Upstream commit `2ec0a7c337fd` (2025-03-20, "drm/amdgpu/gfx11: Add Cleaner Shader Support for GFX11.5 GPUs"), which is the one upstream change in this set that is *specifically* about GFX 11.5. |
+| BP1 | `drivers/gpu/drm/amd/amdgpu/gfx_v11_0.c` + `gfx_v11_0_3_cleaner_shader.asm` + `gfx_v11_0_cleaner_shader.h` | GC 11.5.0/11.5.1 cleaner shader is absent from 6.12.110; without it the LDS/VGPR/SGPR clear between processes never runs on the 890M. Upstream commit `2ec0a7c337fd` (2025-03-20, "drm/amdgpu/gfx11: Add Cleaner Shader Support for GFX11.5 GPUs"), which is the one upstream change in this set that is *specifically* about GFX 11.5. |
 
 `2ec0a7c337fd` itself is a 14-line addition to `gfx_v11_0.c`, but it drags in two new files: the
 `.asm` cleaner shader and its generated header. The patch is small; the two new files are the
@@ -103,25 +145,25 @@ once in 6.14's.
 
 | # | File | Reason |
 |---|---|---|
-| B2 | `drivers/gpu/drm/amd/amdgpu/amdgpu_acpi.c` | ATIF buffer length validation is missing from 6.12.110: the driver trusts a firmware-supplied length field before reading the buffer. Upstream `b978b7d43963` (2026-05-18, "drm/amdgpu: Validate ATIF buffer length before use"). The 890M is an APU and reaches the ATIF path, so this is the one security-relevant gap in the scope. |
-| B3 | `drivers/gpu/drm/amd/amdgpu/amdgpu_acpi.c` + `amdgpu_acpi.h` | SRAT lookup for GPU-local memory is missing; upstream `65f78c64212b` (2026-08-31). Sets the UMA framebuffer size on an APU, which is what the 890M's display memory is carved from. |
-| B4 | `drivers/gpu/drm/amd/amdgpu/amdgpu_acpi.c` | UMA allocation-size helpers missing; upstream `379a3160633a` and `6f3b631e395b` (2025-12-12), which parse the ATCS mask's UMA size get/set bits. Without them the APU UMA size is whatever the firmware default is, not what the platform asks for. |
-| B5 | `drivers/gpu/drm/amd/amdgpu/amdgpu_acpi.c` | ACPI device leak on the XCC enumeration path; upstream `9211ef48b31e` (2026-09-16) and `c9be63d56578` (2026-01-29). A leak on every attach is small but it is on the attach path we will exercise once per boot. |
+| BP2 | `drivers/gpu/drm/amd/amdgpu/amdgpu_acpi.c` | ATIF buffer length validation is missing from 6.12.110: the driver trusts a firmware-supplied length field before reading the buffer. Upstream `b978b7d43963` (2026-05-18, "drm/amdgpu: Validate ATIF buffer length before use"). The 890M is an APU and reaches the ATIF path, so this is the one security-relevant gap in the scope. |
+| BP3 | `drivers/gpu/drm/amd/amdgpu/amdgpu_acpi.c` + `amdgpu_acpi.h` | SRAT lookup for GPU-local memory is missing; upstream `65f78c64212b` (2026-08-31). Sets the UMA framebuffer size on an APU, which is what the 890M's display memory is carved from. |
+| BP4 | `drivers/gpu/drm/amd/amdgpu/amdgpu_acpi.c` | UMA allocation-size helpers missing; upstream `379a3160633a` and `6f3b631e395b` (2025-12-12), which parse the ATCS mask's UMA size get/set bits. Without them the APU UMA size is whatever the firmware default is, not what the platform asks for. |
+| BP5 | `drivers/gpu/drm/amd/amdgpu/amdgpu_acpi.c` | ACPI device leak on the XCC enumeration path; upstream `9211ef48b31e` (2026-09-16) and `c9be63d56578` (2026-01-29). A leak on every attach is small but it is on the attach path we will exercise once per boot. |
 
 ### 1.3 Already in the baseline, do not lose
 
 | # | File | Reason |
 |---|---|---|
-| B6 | `drivers/gpu/drm/amd/display/dc/core/dc.c` + `display/dc/hwss/dcn35/dcn35_hwseq.c` | Do not enable Panel Replay while a vtotal update is pending; upstream `bd00b29b5f23` (2025-02-13). Replay is enabled by default on DCN 3.5; the first-light profile (`0xc10`) disables it, so the guard matters only once Replay is switched back on after first light. It is **already in our baseline**: `timing_adjust_pending` occurs 6 times in `drm_v6.12.110_2`'s `display/dc/core/dc.c`. **No backport needed, and do not lose it**: `drm_v6.14` and port `master` do not have it, so moving base would drop it. |
+| BP6 | `drivers/gpu/drm/amd/display/dc/core/dc.c` + `display/dc/hwss/dcn35/dcn35_hwseq.c` | Do not enable Panel Replay while a vtotal update is pending; upstream `bd00b29b5f23` (2025-02-13). Replay is enabled by default on DCN 3.5; the first-light profile (`0xc10`) disables it, so the guard matters only once Replay is switched back on after first light. It is **already in our baseline**: `timing_adjust_pending` occurs 6 times in `drm_v6.12.110_2`'s `display/dc/core/dc.c`. **No backport needed, and do not lose it**: `drm_v6.14` and port `master` do not have it, so moving base would drop it. |
 
 ### 1.4 Backport only if a panel problem shows up
 
 | # | File | Reason |
 |---|---|---|
-| B7 | `drivers/gpu/drm/amd/display/dc/hwss/dcn35/dcn35_hwseq.c` + `dcn35_init.c` | Power up all gating blocks when releasing the DCN35 hardware; upstream `149bacfe9c59` (2024-12-05). A DCN 3.5 power-sequencing fix that may matter for a stable first light. Not present in the 6.12.110 baseline. |
-| B8 | `drivers/gpu/drm/amd/display/dc/clk_mgr/dcn35/dcn35_clk_mgr.c` | Correct register address in DCN35; upstream `f88192d2335b` (2025-01-15). One-line change. Not present in the 6.12.110 baseline. |
-| B9 | `drivers/gpu/drm/amd/display/dc/clk_mgr/dcn35/dcn35_clk_mgr.c` | Exclude clkoffset and IPS setting for DCN 3.5.1 specifically; upstream `b9e124a565c9` (2025-01-10). This is the IPS interaction that the first-light profile wants to suppress, and DCN 3.5.1 is a Strix Point variant. |
-| B10 | `drivers/gpu/drm/amd/display/dc/resource/dcn351/dcn351_resource.c` | Correct the DCN 3.5.1 DPM clock table from the PM firmware interface; upstream `cb49aefb1969` (2024-11-18). Clock table correctness for the 3.5.1 part. |
+| BP7 | `drivers/gpu/drm/amd/display/dc/hwss/dcn35/dcn35_hwseq.c` + `dcn35_init.c` | Power up all gating blocks when releasing the DCN35 hardware; upstream `149bacfe9c59` (2024-12-05). A DCN 3.5 power-sequencing fix that may matter for a stable first light. Not present in the 6.12.110 baseline. |
+| BP8 | `drivers/gpu/drm/amd/display/dc/clk_mgr/dcn35/dcn35_clk_mgr.c` | Correct register address in DCN35; upstream `f88192d2335b` (2025-01-15). One-line change. Not present in the 6.12.110 baseline. |
+| BP9 | `drivers/gpu/drm/amd/display/dc/clk_mgr/dcn35/dcn35_clk_mgr.c` | Exclude clkoffset and IPS setting for DCN 3.5.1 specifically; upstream `b9e124a565c9` (2025-01-10). This is the IPS interaction that the first-light profile wants to suppress, and DCN 3.5.1 is a Strix Point variant. |
+| BP10 | `drivers/gpu/drm/amd/display/dc/resource/dcn351/dcn351_resource.c` | Correct the DCN 3.5.1 DPM clock table from the PM firmware interface; upstream `cb49aefb1969` (2024-11-18). Clock table correctness for the 3.5.1 part. |
 
 ### 1.5 Deliberately not backported
 
@@ -195,7 +237,7 @@ backport treadmill has it backwards.
 ## 3. Base decision
 
 **Stay on `drm_v6.12.110_2` (the 6.12-lts branch), and hand-pick the nine backports in
-section 1 (B1-B5, B7-B10; B6 is already in the baseline) into overlay patches.** Do not move to `drm_v6.14` and do not move to port master.
+section 1 (BP1-BP5, BP7-BP10; BP6 is already in the baseline) into overlay patches.** Do not move to `drm_v6.14` and do not move to port master.
 
 Reasons, in order of weight:
 
@@ -211,23 +253,23 @@ Reasons, in order of weight:
    changed files in `drivers/gpu/drm/amd`, of which 239 are in `amdgpu/` alone. Most of that
    churn is the tail of the `amdgpu_ip_block` API conversion and the VCN instance split,
    neither of which changes behaviour for a single-GPU APU.
-4. The port's arm64 patches and the RX 7600 baseline stay valid on 6.12-lts. A1 already depends
+4. The port's arm64 patches and the RX 7600 baseline stay valid on 6.12-lts. the base update already depends
    on the overlay applying to `_2`.
 
-### Consequences for the other work packages
+### Consequences for the other planned work
 
-- **A1** (base bump to `_2`): the bump is 6.12.110_1 -> 6.12.110_2. In the port repository that
+- **Base bump to `_2`**: the bump is 6.12.110_1 -> 6.12.110_2. In the port repository that
   is 7 commits and 19 files (216 insertions, 10 deletions), none of them in the Strix scope: the
   scoped delta from `_1` to `_2` is **zero files**. The commits are the port's own: VRAM
   reservation around the EFI framebuffer, refusing to attach a GPU that was used and would not be
   reset, keeping MMIO mapped until `amdgpu_device_fini_sw()`, the managed-memory type fix, the
-  GGTT teardown fix, the `LINUXKPI_GENSRC` build change and two i915 fixes. So A1's symbol diff
+  GGTT teardown fix, the `LINUXKPI_GENSRC` build change and two i915 fixes. So the base update's symbol diff
   should be recomputed against `_2` as the plan says, but the expectation is that the Strix
-  scope is byte-identical between `_1` and `_2`, and A1 must not drop either of the two fixes in
+  scope is byte-identical between `_1` and `_2`, and the base update must not drop either of the two fixes in
   section 2.
-- **A2** (DC_FP audit for dcn35/dcn351/dml2/dml21): the paths are as the plan states, but note
+- **DC_FP audit** (for dcn35/dcn351/dml2/dml21): the paths are as the plan states, but note
   they are spread over 20 per-function sub-directories under `display/dc/`, not over a single
-  `display/dc/dcn35/` directory. The A2 scope list in the plan (`resource/dcn35`,
+  `display/dc/dcn35/` directory. The DC_FP audit scope list in the plan (`resource/dcn35`,
   `resource/dcn351`, `dml/dcn35`, `dml/dcn351`, `dml2`, `dml2/dml21`, `clk_mgr/dcn35`) is
   correct but incomplete: `dio/dcn35`, `dccg/dcn35`, `dwb/dcn35`, `dsc/dcn35`, `hubbub/dcn35`,
   `hubp/dcn35`, `hwss/dcn35`, `hwss/dcn351`, `irq/dcn35`, `irq/dcn351`, `mmhubbub/dcn35`,
@@ -247,11 +289,11 @@ Reasons, in order of weight:
   `resource/dcn35` and `resource/dcn351`, which contain none directly. Direct float users in
   the DCN 3.5 files are `dml/dcn35/dcn35_fpu.c` (4), `dml/dcn351/dcn351_fpu.c` (3),
   `hwss/dcn35/dcn35_hwseq.c` (1) and `dio/dcn35/dcn35_dio_stream_encoder.c` (1).
-- **A3** (firmware fetch): upstream 6.12.110 has **more** `ip_discovery` references than 6.14
-  (39 against 22), so the firmware manifest is not smaller on 6.12-lts. The plan's A3 done-when
+- **Firmware fetch**: upstream 6.12.110 has **more** `ip_discovery` references than 6.14
+  (39 against 22), so the firmware manifest is not smaller on 6.12-lts. The plan's firmware-fetch done-when
   ("the dry run fails unless the PCI-ID-derived set equals the set extracted from the driver
   objects") is unaffected, but the manifest generator must read the 6.12-lts object list.
-- **A5** (gpukit): the first-light profile `amdgpu_dcdebugmask=0xc10` is still correct on
+- **Test kit (gpukit)**: the first-light profile `amdgpu_dcdebugmask=0xc10` is still correct on
   6.12-lts. Verified bit values in the tree's `include/amd_shared.h`: `DC_DISABLE_PSR = 0x10`
   (line 281), `DC_DISABLE_PSR_SU = 0x200` (308), `DC_DISABLE_REPLAY = 0x400` (313),
   `DC_DISABLE_IPS = 0x800` (322), `DC_DISABLE_IPS_DYNAMIC = 0x1000` (328). `0xc10` is
@@ -261,27 +303,27 @@ Reasons, in order of weight:
 
 ### Review-open items from the parent commit that this package touches
 
-The parent commit `8650d7a` left a "Review-open" list. One of its items touches A6's scope and is
+The parent commit `8650d7a` left a "Review-open" list. One of its items touches this list's scope and is
 resolved here:
 
 - *"dcdebugmask bits vs the first-light value"*: resolved above. The bits are confirmed against
   the tree and `0xc10` is the correct IPS + Replay + PSR-off value on 6.12-lts. No change to the
   plan's table is needed.
 
-The other review-open items belong to A3 (firmware hash, load gate on the PCI ID, fetch triggers),
-A2 (scope vs done-when) and the B1/C3 work packages (failure message, operator feedback,
+The other review-open items belong to the firmware fetch tool (firmware hash, load gate on the PCI ID, fetch triggers),
+the DC_FP audit (scope vs done-when) and the first-light and s2idle work (failure message, operator feedback,
 `kern.power.suspend` value). None of them is a source-diff question, so they are left to their
 owners.
 
 ## 4. What is not settled by this package
 
 - The 890M's exact IP versions are read from the device at attach. This package assumes GC 11.5.0,
-  DCN 3.5.0/3.5.1, SMU 14.0.0, VCN 4.0.5, VPE 6.1 from the plan; B1's cleaner-shader case
+  DCN 3.5.0/3.5.1, SMU 14.0.0, VCN 4.0.5, VPE 6.1 from the plan; BP1's cleaner-shader case
   covers GC 11.5.0 and 11.5.1, but if the device reports a different GC version the candidate
   list must be revisited.
-- The DCN 3.5.1 versus 3.5.0 split (B9, B10) cannot be resolved without the laptop.
-- Whether the 890M needs the DCN35 gating-block fix (B7) or the clock-table correction (B8) is
-  a runtime question, answered by B1's first light.
+- The DCN 3.5.1 versus 3.5.0 split (BP9, BP10) cannot be resolved without the laptop.
+- Whether the 890M needs the DCN35 gating-block fix (BP7) or the clock-table correction (BP8) is
+  a runtime question, answered by BP1's first light.
 - Upstream master is 7.4-rc5 and moves fast; the 759-commit window between 6.14 and master was
   scanned for candidates but not every commit was individually adjudicated. The ten
-  candidates in section 1 (nine backports plus the already-present B6) were each checked against the source.
+  candidates in section 1 (nine backports plus the already-present BP6) were each checked against the source.
