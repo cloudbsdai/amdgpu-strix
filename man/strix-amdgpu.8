@@ -120,6 +120,10 @@ nothing loads it without these checks.
 .It Fl -test-device
 Accept a test target (see
 .Sx SUPPORTED DEVICES ) .
+The separate
+.Nm testboot
+kit uses this to try the package in a throwaway boot environment
+and to return to a safe one by itself; it is not part of this package.
 .It Cm hook Ar vendor V device D class C
 Run by devd for an AMD display device without a driver.
 Arguments are checked strictly; anything that is not an AMD display device is

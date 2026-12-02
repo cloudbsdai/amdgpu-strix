@@ -64,6 +64,10 @@ not the product target:
 
 The same install, kernel-match, firmware-verify and load paths run; only the chip entry differs.
 
+To try the package on a machine you cannot afford to lose, use the separate `testboot` kit (cloudbsdai/testboot): its `strix`
+payload installs this package with `--test-device` into a throwaway boot environment, loads it once, records the result and
+returns to a safe boot environment by itself. The kit is not part of this repository.
+
 ## After install
 
     strix-amdgpu status           # what is installed and whether it is healthy (--json for tools)

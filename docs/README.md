@@ -10,3 +10,5 @@
 | [build-evidence/](build-evidence/) | Build summaries and scoped-delta logs behind the two documents above |
 
 The user-facing overview is [../README.md](../README.md), the command reference is `man strix-amdgpu` (`../man/strix-amdgpu.8`), the patches are in [../overlay/README.md](../overlay/README.md), and the helper scripts are described in [../tools/README.md](../tools/README.md).
+
+Boot-testing this package on a real machine is done by the separate `testboot` kit (cloudbsdai/testboot, payload `strix`); nothing of it is kept here.
