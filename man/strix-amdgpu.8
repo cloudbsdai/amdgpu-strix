@@ -225,6 +225,30 @@ minor and patch, and each module's size and sha256) into the state directory.
 Installing the modules replaces any drm.ko, ttm.ko or dmabuf.ko already in
 .Pa /boot/modules ;
 uninstall removes them.
+.Sh PUBLISHING A PREBUILT INDEX
+The package ships the public half of the Strix signing key,
+.Pa /usr/local/share/strix-amdgpu/prebuilt.pub ,
+and every prebuilt index must be signed with the private half.
+The private key lives in a root-only store outside every repository
+.Pq Pa /root/.config/strix-sign/prebuilt.key , No mode 0600
+and is never copied, printed or passed on a command line.
+To publish, write the
+.Pa index
+file into a directory beside the archives and run, from a checkout
+of the package,
+.Dl make sign-index INDEX_DIR=dir
+which runs
+.Dl doas sh tools/sign-index.sh dir
+The script refuses a key that is not mode 600 or 400, signs
+.Pa dir/index
+into
+.Pa dir/index.sig
+with openssl(1) SHA-256, and verifies the result against the shipped public
+key before it leaves the file in place, so a stale or wrong key is caught
+before anything is published.
+Changing the key means replacing
+.Pa firmware/prebuilt.pub
+and building a new package.
 .Sh LOADER TUNABLES
 Install writes
 .Pa /boot/loader.conf.d/strix-amdgpu.conf
@@ -435,6 +459,8 @@ for an AMD display device without a driver.
 Fetches missing firmware, checks it and loads the driver at boot.
 .It Pa /etc/rc.conf.d/strix_amdgpu
 Enables the rc script.
+.It Pa /usr/local/share/strix-amdgpu/prebuilt.pub
+The public key every prebuilt index is verified with.
 .It Pa /boot/loader.conf.d/strix-amdgpu.conf
 The loader tunables (see
 .Sx LOADER TUNABLES ) .

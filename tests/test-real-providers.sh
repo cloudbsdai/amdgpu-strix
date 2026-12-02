@@ -154,7 +154,7 @@ chk_refusal "no kernel source at all (the offered archive is not it either)" 3 "
 newroot; set_pins "file://$T/up/missing.tgz"; run install; set_pins "file://$T/up/drm.tgz"
 chk_refusal "no network for the drm-kmod source" 5 "cannot fetch the drm-kmod source"
 t "no network: the next step names the offline variable" has "STRIX_DRM_URL"
-newroot; cp "$T/up/drm.tgz" "$T/up/bad.tgz"; printf 'X' | dd of="$T/up/bad.tgz" bs=1 seek=100 conv=notrunc 2>/dev/null; XENV="STRIX_DRM_URL=file://$T/up/bad.tgz"; run install
+newroot; cp "$T/up/drm.tgz" "$T/up/bad.tgz"; printf 'X' >> "$T/up/bad.tgz"; XENV="STRIX_DRM_URL=file://$T/up/bad.tgz"; run install
 chk_refusal "tampered drm-kmod archive" 4 "failed its size or sha256 check"
 newroot; mkdir -p "$T/tb2"; cp "$T/tb"/* "$T/tb2/" 2>/dev/null; rm -f "$T/tb2/cc"; XENV="STRIX_TOOLBIN=$T/tb2"; run install
 chk_refusal "compiler missing" 3 "cc is missing"
@@ -182,6 +182,9 @@ newroot; run build --out "$T/o2"; XENV="STRIX_KERNEL_FILE=$FX/kernel-match.txt"
 t "positive: build when a prebuilt module for the kernel exists in the package index uses it" test -f "$T/o2/amdgpu.ko"
 
 echo "== 1d. kmod.build: a published prebuilt archive"
+# the package ships prebuilt.pub; these cases are about a package with no key, so the staged copy is set aside
+[ -f "$SH/prebuilt.pub" ] || { echo "FAIL: the staged package has no prebuilt.pub"; FAILN=$((FAILN + 1)); }
+cp "$SH/prebuilt.pub" "$T/shipped.pub"; rm -f "$SH/prebuilt.pub"
 PRE=$T/pre; mkdir -p "$PRE/mk"
 for m in amdgpu drm ttm dmabuf; do printf 'ELF prebuilt %s\nLinker: LLD 19.1.0\n' "$m" > "$PRE/mk/$m.ko"; done
 tar -cf "$PRE/mods.tar" -C "$PRE/mk" amdgpu.ko drm.ko ttm.ko dmabuf.ko
@@ -730,6 +733,56 @@ if command -v openssl >/dev/null 2>&1 && openssl genrsa -out "$KEY" 2048 >/dev/n
 else
 	t "openssl can make a test key" false
 fi
+
+echo "== 7b. the shipped signing key and the publish step"
+cp "$T/shipped.pub" "$SH/prebuilt.pub"
+t "the shipped prebuilt.pub is a valid public key" openssl pkey -pubin -in "$SH/prebuilt.pub" -noout
+t "the shipped key is in the repo's firmware directory" cmp -s "$SRC/firmware/prebuilt.pub" "$SH/prebuilt.pub"
+t "no private key is anywhere in the source tree" sh -c '! grep -rIl "PRIVATE KEY" "$1" --exclude-dir=build --exclude-dir=tmp --exclude-dir=.git --exclude=test-real-providers.sh --exclude=sign-index.sh --exclude=README.md --exclude=strix-amdgpu.8 | grep -q .' x "$SRC"
+mk_index; rm -f "$PRE/index.sig"
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run install
+chk_refusal "shipped key, unsigned index" 4 "no signature"
+# a throwaway key stands in for the private key; sign-index.sh is the publish step
+TK=$T/other.key; TP=$T/other.pub
+openssl genrsa -out "$TK" 2048 >/dev/null 2>&1; openssl rsa -in "$TK" -pubout -out "$TP" >/dev/null 2>&1; chmod 600 "$TK"
+OUT=$(sh "$SRC/tools/sign-index.sh" --key "$TK" --pub "$T/shipped.pub" "$PRE" 2>&1); RC=$?
+t "signing with a key that is not the shipped one is refused (1)" rc 1
+t "wrong key: says it is not the one the package ships" has "not the one the package ships"
+t "wrong key: no signature was written" absent "$PRE/index.sig"
+OUT=$(sh "$SRC/tools/sign-index.sh" --key "$TK" --pub "$TP" "$PRE" 2>&1); RC=$?
+t "signing with the matching key works (0)" rc 0
+t "the signature verifies against the public key" openssl dgst -sha256 -verify "$TP" -signature "$PRE/index.sig" "$PRE/index"
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$TP"; run install
+t "an index signed by the publish step installs (0)" rc 0
+t "signed install says prebuilt" has "module (prebuilt)"
+printf 'module %s %s GENERIC 1 %s mods.tar\n' "$ARCH" "$KNEW" "$(sha "$PRE/mods.tar")" > "$PRE/index"
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$TP"; run install
+chk_refusal "tampered index after the publish step" 4 "failed its signature check"
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run install
+chk_refusal "index signed by another key than the shipped one" 4 "failed its signature check"
+# publish-step refusals
+chmod 644 "$TK"; OUT=$(sh "$SRC/tools/sign-index.sh" --key "$TK" --pub "$TP" "$PRE" 2>&1); RC=$?
+t "a group- or world-readable key is refused (1)" rc 1
+t "loose key: says the mode" has "must be 600 or 400"
+chmod 600 "$TK"
+OUT=$(sh "$SRC/tools/sign-index.sh" --key "$T/nosuch.key" --pub "$TP" "$PRE" 2>&1); RC=$?
+t "a missing key is refused (1)" rc 1
+t "missing key: says so and what to do" has "does not exist"
+OUT=$(sh "$SRC/tools/sign-index.sh" --key "$TK" --pub "$TP" "$T/nosuchdir" 2>&1); RC=$?
+t "a missing directory is refused (1)" rc 1
+mkdir -p "$T/emptyidx"; OUT=$(sh "$SRC/tools/sign-index.sh" --key "$TK" --pub "$TP" "$T/emptyidx" 2>&1); RC=$?
+t "a directory with no index is refused (1)" rc 1
+t "no index: nothing signed" absent "$T/emptyidx/index.sig"
+OUT=$(sh "$SRC/tools/sign-index.sh" 2>&1); RC=$?
+t "no arguments is a usage error (2)" rc 2
+OUT=$(sh "$SRC/tools/sign-index.sh" --bogus x 2>&1); RC=$?
+t "an unknown option is a usage error (2)" rc 2
+: > "$T/garbage.key"; chmod 600 "$T/garbage.key"
+OUT=$(sh "$SRC/tools/sign-index.sh" --key "$T/garbage.key" --pub "$TP" "$PRE" 2>&1); RC=$?
+t "a file that is not a private key is refused (1)" rc 1
+OUT=$(sh "$SRC/tools/sign-index.sh" --help 2>&1); RC=$?
+t "--help works (0)" rc 0
+t "--help says what it does" has "sign DIR/index"
 
 echo "== 6. the stubs are gone"
 t "the real providers do not say not implemented" sh -c "! grep -rq 'not implemented\|not written yet\|not available yet' $SRC/tools/providers $SRC/README.md $SRC/man"
