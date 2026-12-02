@@ -1,5 +1,9 @@
 #!/bin/sh
 # fake dmesg(8): the saved text in FAKE_DMESG; fails when FAKE_DMESG_FAIL is set.
+# FAKE_DMESG_BEFORE (when set) is served until the first kldload is logged in FAKE_LOG, unless
+# FAKE_LOADED says the driver was loaded before the run.
 [ -z "${FAKE_DMESG_FAIL:-}" ] || { echo "dmesg: cannot read kernel message buffer" >&2; exit 1; }
-[ -r "${FAKE_DMESG:-}" ] && cat "$FAKE_DMESG"
+f=${FAKE_DMESG:-}
+if [ -n "${FAKE_DMESG_BEFORE:-}" ] && [ -z "${FAKE_LOADED:-}" ] && ! grep -q '^kldload ' "${FAKE_LOG:-/dev/null}" 2>/dev/null; then f=$FAKE_DMESG_BEFORE; fi
+[ -r "$f" ] && cat "$f"
 exit 0

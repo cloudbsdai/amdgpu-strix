@@ -89,12 +89,14 @@ or
 replace a first-light value.
 The value must be accepted by the knob's row of the table; otherwise the run
 stops with exit status 2.
+A mask is hexadecimal (0x...) or a decimal without leading zeros: 030 is refused
+because the loader would read it as octal.
 .It Cm check
 Report whether this is a supported laptop and what module the kernel needs.
 Exit status 3 when it is not.
 .It Cm status
 Report what is installed and whether it is healthy.
-.It Cm load Op Fl -auto Op Fl -fetch Op Fl -wait Ar seconds
+.It Cm load Oo Fl -auto Oc Oo Fl -fetch Oc Oo Fl -wait Ar seconds Oc
 Check the installed module against the running kernel and every firmware file
 against the manifest, print what will be loaded, load the driver, then read
 the kernel messages and the sysctl tree to see whether the panel lit
@@ -275,10 +277,13 @@ The matched lines are kept in
 Loading a graphics driver can leave a laptop with a dark panel.
 Before it loads amdgpu,
 .Nm Cm load
-records
+runs every check, so a refused load leaves no guard, then records
 .Pa /var/db/strix-amdgpu/boot-guard
 as
-.Em loading .
+.Em loading
+and flushes the disk (sync(8)) so the record survives a hang.
+The panel check reads only the kernel messages printed after that point, so a
+failure from an earlier attempt in the same boot is not held against this one.
 A lit panel removes the file.
 Otherwise it stays, as
 .Em failed
@@ -327,6 +332,8 @@ Without a network, copy the files to a directory and run
 Where the release is served (https:// or file://).
 .It Ev STRIX_ROOT
 Install under this directory instead of /; no root needed.
+A value made only of slashes
+means the real system, not a scratch root.
 .It Ev STRIX_FWDIR
 Firmware directory.
 .It Ev TMPDIR
@@ -357,6 +364,28 @@ Replace the drm-kmod download URL; the pinned size and sha256 still apply.
 A directory (https:// or file://) with an index of prebuilt module archives,
 one line per kernel:
 .Dq module ARCH K IDENT SIZE SHA256 FILE .
+The index must be accompanied by
+.Pa index.sig ,
+an openssl(1) SHA-256 signature over it, made with the key in
+.Pa /usr/local/share/strix-amdgpu/prebuilt.pub
+or named in
+.Ev STRIX_PREBUILT_PUBKEY .
+A missing or wrong signature, a missing or unusable key and a missing openssl
+are all refused (exit 4) and nothing is built instead.
+A package with no key and no
+.Ev STRIX_PREBUILT_PUBKEY
+refuses too, unless
+.Ev STRIX_PREBUILT_ALLOW_UNSIGNED
+is 1.
+Firmware is not affected: it is always checked against the manifest's sha256.
+.It Ev STRIX_PREBUILT_PUBKEY
+The public key (a PEM file) to verify the prebuilt index with,
+instead of the packaged one.
+.It Ev STRIX_PREBUILT_ALLOW_UNSIGNED
+Set to 1 to accept a prebuilt index that cannot be verified
+because no key exists.
+The console then says the index is not verified.
+Any other value, or a key that exists, changes nothing.
 .It Ev STRIX_JOBS
 Build jobs (default half of
 .Va hw.ncpu ) .

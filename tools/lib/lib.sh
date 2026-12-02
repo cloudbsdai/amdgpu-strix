@@ -28,7 +28,7 @@ check_safe() { # check_safe NAME VALUE
 
 # ---- paths -----------------------------------------------------------
 R=${STRIX_ROOT:-}
-R=${R%/}
+while [ "${R%/}" != "$R" ]; do R=${R%/}; done   # "//" and "/" both mean the real system, never a scratch root
 PREFIX=/usr/local   # fixed: the rc script and devd rule name this path
 check_safe STRIX_ROOT "$R"
 DEST=$R$PREFIX
@@ -79,7 +79,7 @@ tune_check() {
 	_acc=$(tune_accepted "$1")
 	case $_k in
 	mask)
-		printf '%s\n' "$2" | grep -Eq '^(0x[0-9a-fA-F]{1,8}|[0-9]{1,10})$' || { TUNE_WHY="$1 value '$2' is not a hex (0x...) or decimal number"; return 1; }
+		printf '%s\n' "$2" | grep -Eq '^(0x[0-9a-fA-F]{1,8}|0|[1-9][0-9]{0,9})$' || { TUNE_WHY="$1 value '$2' is not a hex (0x...) or decimal number without leading zeros (030 would read as octal)"; return 1; }
 		_all=0; for _b in $_acc; do _all=$((_all | _b)); done
 		[ $(( $2 & ~_all )) -eq 0 ] || { TUNE_WHY="$1 value '$2' sets bits outside the accepted ones ($_acc)"; return 1; } ;;
 	set)
@@ -442,7 +442,8 @@ mkwork() {
 # Errors reach the person looking at a dark panel: stderr, syslog (real root
 # only) and the console, which is the only place a dark-panel user can read.
 feedback() { # feedback MESSAGE NEXT
-	_msg="$PROG: $1 The panel stays on the firmware framebuffer or dark. Next: $2"
+	# text that came from dmesg, sysctl or a file never reaches the console with control characters
+	_msg=$(printf '%s' "$PROG: $1 The panel stays on the firmware framebuffer or dark. Next: $2" | LC_ALL=C tr -d '\000-\010\013-\037\177')
 	printf '%s\n' "$_msg" >&2
 	_con=${STRIX_CONSOLE:-}
 	[ -z "$_con" ] && [ -z "$R" ] && _con=/dev/console

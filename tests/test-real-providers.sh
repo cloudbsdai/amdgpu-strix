@@ -91,7 +91,7 @@ mkdir -p "$T/bl" "$T/nobl"; : > "$T/bl/backlight0"
 SC_GOOD=$T/sysctl.good; printf 'kern.ostype: FreeBSD\nsys.device.drmn0.card0-eDP-1.status: connected\n' > "$SC_GOOD"
 : > "$T/empty"
 
-HARN="STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$T/kernel-newk.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console STRIX_SRC=$T/src STRIX_TOOLBIN=$T/tb FAKE_LOG=$T/fake.log FAKE_DMESG=$DM_GOOD FAKE_SYSCTL=$SC_GOOD STRIX_PANEL_WAIT=1 STRIX_PANEL_CONNECTOR_WAIT=1 STRIX_BACKLIGHT_DIR=$T/bl"
+HARN="STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$T/kernel-newk.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console STRIX_SRC=$T/src STRIX_TOOLBIN=$T/tb FAKE_LOG=$T/fake.log FAKE_DMESG=$DM_GOOD FAKE_DMESG_BEFORE=$T/empty FAKE_SYSCTL=$SC_GOOD STRIX_PANEL_WAIT=1 STRIX_PANEL_CONNECTOR_WAIT=1 STRIX_BACKLIGHT_DIR=$T/bl"
 XENV=
 newroot() { N=$((N + 1)); ROOT=$T/r$N; mkdir -p "$ROOT"; XENV=; : > "$T/console"; : > "$T/fake.log"; rm -f "$T/fake.log.sc"; }
 run() { OUT=$(env $HARN $XENV PATH="$T/fb:$PATH" STRIX_ROOT=$ROOT timeout 120 "$TOOL" "$@" 2>&1); RC=$?; }
@@ -187,30 +187,30 @@ for m in amdgpu drm ttm dmabuf; do printf 'ELF prebuilt %s\nLinker: LLD 19.1.0\n
 tar -cf "$PRE/mods.tar" -C "$PRE/mk" amdgpu.ko drm.ko ttm.ko dmabuf.ko
 mk_index() { printf 'module %s %s GENERIC %s %s mods.tar\n' "$ARCH" "$KNEW" "$(wc -c < "$PRE/mods.tar" | tr -d ' ')" "$(sha "$PRE/mods.tar")" > "$PRE/index"; }
 mk_index
-newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run build --out "$T/o3"
+newroot; XENV="STRIX_PREBUILT_ALLOW_UNSIGNED=1 STRIX_PREBUILT_URL=file://$PRE"; run build --out "$T/o3"
 t "a matching prebuilt archive is used (0)" rc 0
 t "the prebuilt modules are the published ones" same "$(sha "$T/o3/drm.ko")" "$(sha "$PRE/mk/drm.ko")"
 t "the build is not run" notinlog "make "
 t "the record says prebuilt" grep -q '"how":"prebuilt"' "$T/o3/build.json"
-newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run install
+newroot; XENV="STRIX_PREBUILT_ALLOW_UNSIGNED=1 STRIX_PREBUILT_URL=file://$PRE"; run install
 t "install with a prebuilt archive succeeds" rc 0
 t "install says prebuilt" has "module (prebuilt)"
 t "install without a source tree needs none" notinlog "make "
-newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_SRC=$T/nosuch"; run install
+newroot; XENV="STRIX_PREBUILT_ALLOW_UNSIGNED=1 STRIX_PREBUILT_URL=file://$PRE STRIX_SRC=$T/nosuch"; run install
 t "prebuilt archive needs no kernel source" rc 0
 printf 'module %s %s GENERIC %s 0000000000000000000000000000000000000000000000000000000000000000 mods.tar\n' "$ARCH" "$KNEW" "$(wc -c < "$PRE/mods.tar" | tr -d ' ')" > "$PRE/index"
-newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run install
+newroot; XENV="STRIX_PREBUILT_ALLOW_UNSIGNED=1 STRIX_PREBUILT_URL=file://$PRE"; run install
 chk_refusal "prebuilt archive with a wrong sha256" 4 "failed their size or sha256 check"
 t "prebuilt with a wrong sha256: never built instead" notinlog "make "
 mk_index; printf 'module %s %s OTHERIDENT %s %s mods.tar\n' "$ARCH" "$KNEW" "$(wc -c < "$PRE/mods.tar" | tr -d ' ')" "$(sha "$PRE/mods.tar")" > "$PRE/index"
-newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run build --out "$T/o4"
+newroot; XENV="STRIX_PREBUILT_ALLOW_UNSIGNED=1 STRIX_PREBUILT_URL=file://$PRE"; run build --out "$T/o4"
 t "an archive for another ident is not used: it builds (0)" rc 0
 t "an archive for another ident: make ran" inlog "make "
 mk_index; printf 'ELF\nGNU ld\n' > "$PRE/mk/drm.ko"; tar -cf "$PRE/mods.tar" -C "$PRE/mk" amdgpu.ko drm.ko ttm.ko dmabuf.ko; mk_index
-newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run install
+newroot; XENV="STRIX_PREBUILT_ALLOW_UNSIGNED=1 STRIX_PREBUILT_URL=file://$PRE"; run install
 chk_refusal "prebuilt archive with a module not linked by LLD" 4 "not linked by LLD"
 printf 'x' > "$PRE/mk/extra.ko"; tar -cf "$PRE/mods.tar" -C "$PRE/mk" amdgpu.ko drm.ko ttm.ko dmabuf.ko extra.ko; mk_index
-newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run install
+newroot; XENV="STRIX_PREBUILT_ALLOW_UNSIGNED=1 STRIX_PREBUILT_URL=file://$PRE"; run install
 chk_refusal "prebuilt archive with an extra file" 4 "does not hold exactly"
 newroot; XENV="STRIX_PREBUILT_URL=ftp://x"; run install
 t "prebuilt URL that is not https or file: usage error (2)" rc 2
@@ -422,7 +422,7 @@ t "a backlight at brightness 0: dark (1)" rc 1
 t "a backlight at brightness 0: says so" has "reads brightness 0"
 inst; XENV="FAKE_BACKLIGHT_FAIL=1"; run load
 t "an unreadable backlight is unknown, never dark (0)" rc 0
-t "an unreadable backlight: says unknown" has "UNKNOWN"
+t "an unreadable backlight: says unknown" has "could not be confirmed"
 t "an unreadable backlight: not the dark message" hasnt "did not light"
 t "an unreadable backlight: not reported lit" hasnt "panel is lit"
 inst; XENV="FAKE_SYSCTL=$SC_GOOD FAKE_LATE_AFTER=1 STRIX_PANEL_CONNECTOR_WAIT=3"; run load
@@ -441,7 +441,7 @@ inst; XENV="STRIX_PANEL_CONNECTOR_WAIT=-1"; run load
 t "panel connector wait: below its range is a usage error (2)" rc 2
 inst; XENV="FAKE_DMESG_FAIL=1"; run load
 t "dmesg that cannot be read is unknown, never dark (0)" rc 0
-t "dmesg unreadable: says unknown" has "UNKNOWN"
+t "dmesg unreadable: says unknown" has "could not be confirmed"
 t "dmesg unreadable: not the dark message" hasnt "did not light"
 t "dmesg unreadable: says the buffer could not be read" has "could not be read"
 inst; XENV="FAKE_DMESG=$T/empty"; run load
@@ -449,7 +449,7 @@ t "an empty dmesg is unknown, never dark (0)" rc 0
 t "an empty dmesg: not the dark message" hasnt "did not light"
 inst; XENV="FAKE_SYSCTL_FAIL=1"; run load
 t "a sysctl tree that cannot be read is unknown (0)" rc 0
-t "sysctl unreadable: says unknown" has "UNKNOWN"
+t "sysctl unreadable: says unknown" has "could not be confirmed"
 inst; XENV="FAKE_SYSCTL=$T/empty"; run load
 t "an empty sysctl tree is unknown (0)" rc 0
 inst; XENV="FAKE_DMESG_FAIL=1 FAKE_SYSCTL=$SC_NOCONN"; run load
@@ -624,6 +624,10 @@ cp "$T/tunables.keep" "$SH/tunables.table"; cp "$T/tunables.keep" "$T/tunables.g
 inst; XENV="FAKE_BACKLIGHT_FAIL=1"; run load
 t "unknown: the console has the message" grep -q "could not be confirmed" "$T/console"
 t "unknown: the text does not end mid-sentence" hasnt "panel.;"
+inst; XENV="FAKE_DMESG=$T/dm.esc"; { cat "$DM_GOOD"; printf 'drmn0: amdgpu_device_ip_init failed \033[2J\007bell\n'; } > "$T/dm.esc"; : > "$T/console"; run load
+t "a dmesg line with control characters: still refused (1)" rc 1
+t "control characters: none reach the console" sh -c '! LC_ALL=C grep -q "$(printf "[\\001-\\010\\013-\\037]")" "$1"' x "$T/console"
+t "control characters: the readable text still does" grep -q "amdgpu_device_ip_init failed" "$T/console"
 inst; XENV="FAKE_SYSCTL=$SC_NOCONN"; run load
 t "dark: the console says the next boot will not load amdgpu" grep -q "next boot will not load amdgpu" "$T/console"
 : > "$T/console"; XENV=; run --auto load
@@ -634,6 +638,98 @@ run --json tunables
 t "tunables --json carries the description" has '"description":"seconds to wait for a connector and the backlight'
 OUT=$(sh "$SRC/tools/gen-manifest.sh" --commit $COMMIT --manifest "$T/mock.manifest" --url-template "https://cdn.example/fw/@NAME@#@COMMIT@" 2>&1); RC=$?
 t "a template whose @COMMIT@ is only in the fragment is refused (2)" rc 2
+
+echo "== 7. next-round review items: guard order, octal masks, root spelling, dmesg scope, signed index"
+# a refused load leaves no guard behind and a real load syncs the guard before kldload
+newroot; inst; XENV="FAKE_KLDLOAD_FAIL=@none@"; rm -f "$ROOT/$B/drm.ko"; run load
+t "kld_check refusal (module gone): refused (3)" rc 3
+t "kld_check refusal: no boot guard was left" absent "$ROOT/$S/boot-guard"
+t "kld_check refusal: nothing was loaded" notinlog "kldload "
+inst; XENV=; run load
+t "a normal load still works after the reorder (0)" rc 0
+# the guard is flushed before the first kldload: the order in the fake log, and a mutated tool that can fail it
+sync_first() { awk '/^sync$/ && !k { s = 1 } /^kldload / { k = 1; if (!s) bad = 1 } END { exit !(s && !bad && k) }' "$T/fake.log"; }
+t "sync is logged before the first kldload" sync_first
+cp -R "$T/st" "$T/stm"; sed -i '' '/command -v sync/d' "$T/stm/usr/local/sbin/strix-amdgpu"
+t "the mutation really removed the sync call" sh -c '! grep -q "command -v sync" "$1"' x "$T/stm/usr/local/sbin/strix-amdgpu"
+inst; TOOL_SAVE=$TOOL; TOOL=$T/stm/usr/local/sbin/strix-amdgpu; XENV=; run load; TOOL=$TOOL_SAVE
+t "mutated tool (no sync) still loads (0)" rc 0
+no_sync_first() { ! sync_first; }
+t "mutated tool: the order check FAILS, so the test can catch a removed sync" no_sync_first
+rm -rf "$T/stm"
+# octal-looking masks
+for bad in compat.linuxkpi.amdgpu_dcdebugmask=030 compat.linuxkpi.amdgpu_dcdebugmask=0010 compat.linuxkpi.amdgpu_dcdebugmask=00; do
+	newroot; run --tune "$bad" install
+	t "leading zero refused: $bad (2)" rc 2
+	t "leading zero refused: $bad: says octal" has "leading zeros"
+	t "leading zero refused: $bad: nothing installed" absent "$ROOT/boot"
+done
+newroot; run --tune compat.linuxkpi.amdgpu_dcdebugmask=0 install
+t "a plain 0 mask is accepted (0)" rc 0
+newroot; run --tune compat.linuxkpi.amdgpu_dcdebugmask=1024 install
+t "a decimal mask without leading zeros is accepted (0)" rc 0
+# STRIX_ROOT spelled with only slashes is the real system, never a scratch root
+OUT=$(LIBEXEC=$T/st/usr/local/libexec/strix-amdgpu SHARE=$SH PROG=x STRIX_ROOT=// sh -c '. "$LIBEXEC/lib.sh"; echo "R=[$R]"' 2>&1)
+t "STRIX_ROOT=// is the empty root" has "R=[]"
+OUT=$(LIBEXEC=$T/st/usr/local/libexec/strix-amdgpu SHARE=$SH PROG=x STRIX_ROOT=/// sh -c '. "$LIBEXEC/lib.sh"; echo "R=[$R]"' 2>&1)
+t "STRIX_ROOT=/// is the empty root" has "R=[]"
+OUT=$(LIBEXEC=$T/st/usr/local/libexec/strix-amdgpu SHARE=$SH PROG=x STRIX_ROOT=/a/b// sh -c '. "$LIBEXEC/lib.sh"; echo "R=[$R]"' 2>&1)
+t "trailing slashes are stripped from a real root" has "R=[/a/b]"
+# dmesg of an earlier attempt in the same boot is not this attempt's
+printf '[drm] earlier attempt\ndrmn0: amdgpu_device_ip_init failed\nlast line before this load\n' > "$T/dm.before"
+{ cat "$T/dm.before"; cat "$DM_GOOD"; } > "$T/dm.after"
+inst; XENV="FAKE_DMESG_BEFORE=$T/dm.before FAKE_DMESG=$T/dm.after"; run load
+t "a stale failure before the load mark is ignored: lit (0)" rc 0
+t "the stale failure is not reported" hasnt "failure"
+{ cat "$T/dm.before"; cat "$DM_GOOD"; echo "drmn0: amdgpu_device_ip_init failed"; } > "$T/dm.after2"
+inst; XENV="FAKE_DMESG_BEFORE=$T/dm.before FAKE_DMESG=$T/dm.after2"; run load
+t "a failure after the mark still counts: dark (1)" rc 1
+printf 'unrelated\n' > "$T/dm.wrapped"
+inst; XENV="FAKE_DMESG_BEFORE=$T/dm.wrapped FAKE_DMESG=$T/dm.after2"; run load
+t "a mark that wrapped out of the buffer reads the whole buffer: dark (1)" rc 1
+# prebuilt index authenticity
+KEY=$T/pre.key; PUB=$T/pre.pub
+# a good archive for the signature tests
+rm -f "$PRE/mk/extra.ko"; for m in amdgpu drm ttm dmabuf; do printf 'ELF prebuilt %s\nLinker: LLD 19.1.0\n' "$m" > "$PRE/mk/$m.ko"; done
+tar -cf "$PRE/mods.tar" -C "$PRE/mk" amdgpu.ko drm.ko ttm.ko dmabuf.ko
+# no key at all: an unsigned index is refused unless the operator overrides on purpose
+mk_index; rm -f "$PRE/index.sig"
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run install
+chk_refusal "no key and no override: unsigned index" 4 "cannot be verified"
+t "no key: never built instead" notinlog "make "
+t "no key: the next step names the key and the override" has "STRIX_PREBUILT_ALLOW_UNSIGNED"
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run build --out "$T/oU"
+t "no key: build also refuses (4)" rc 4
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_ALLOW_UNSIGNED=0"; run install
+chk_refusal "override set to 0 is not an override" 4 "cannot be verified"
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_ALLOW_UNSIGNED=1"; run install
+t "the explicit override accepts the unsigned index (0)" rc 0
+t "the override says the index is not verified" has "NOT verified"
+if command -v openssl >/dev/null 2>&1 && openssl genrsa -out "$KEY" 2048 >/dev/null 2>&1 && openssl rsa -in "$KEY" -pubout -out "$PUB" >/dev/null 2>&1; then
+	mk_index; rm -f "$PRE/index.sig"
+	newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$PUB"; run install
+	chk_refusal "signed index required but index.sig missing" 4 "no signature"
+	t "missing signature: never built instead" notinlog "make "
+	openssl dgst -sha256 -sign "$KEY" -out "$PRE/index.sig" "$PRE/index"
+	newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$PUB"; run install
+	t "a correctly signed index is used (0)" rc 0
+	t "signed index: says prebuilt" has "module (prebuilt)"
+	printf 'module %s %s GENERIC 1 %s mods.tar\n' "$ARCH" "$KNEW" "$(sha "$PRE/mods.tar")" > "$PRE/index"
+	newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$PUB"; run install
+	chk_refusal "index changed after signing" 4 "failed its signature check"
+	t "changed index: never built instead" notinlog "make "
+	mk_index; openssl dgst -sha256 -sign "$KEY" -out "$PRE/index.sig" "$PRE/index"; head -c 20 "$PRE/index" > "$PRE/index.cut"; mv "$PRE/index.cut" "$PRE/index"
+	newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$PUB"; run install
+	chk_refusal "truncated index" 4 "failed its signature check"
+	: > "$PRE/index.sig"
+	mk_index
+	newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$PUB"; run install
+	chk_refusal "empty signature file" 4 "signature"
+	newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$T/nosuch.pub"; run install
+	chk_refusal "pinned key file unusable" 4 "failed its signature check"
+else
+	t "openssl can make a test key" false
+fi
 
 echo "== 6. the stubs are gone"
 t "the real providers do not say not implemented" sh -c "! grep -rq 'not implemented\|not written yet\|not available yet' $SRC/tools/providers $SRC/README.md $SRC/man"

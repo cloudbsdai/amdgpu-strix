@@ -8,7 +8,7 @@ PROG=strix-amdgpu
 BIN=$(cd "$(dirname "$0")" && pwd) || exit 1
 TREE=$(dirname "$BIN")
 case ${1:-} in -h|--help)
-	echo "usage: strix-amdgpu [--json] [--dry-run] [--test-device] [--url URL] [--from-dir DIR] [--tune NAME=VALUE] [--out DIR] [--auto] install|uninstall|firmware|build|tunables|check|status|load|version (see strix-amdgpu(8); run the copy in build/stage after make build)"
+	echo "usage: strix-amdgpu [--json] [--dry-run] [--test-device] [--url URL] [--from-dir DIR] [--tune NAME=VALUE] [--out DIR] install|uninstall|firmware|build|tunables|check|status|load|version (see strix-amdgpu(8); run the copy in build/stage after make build)"
 	exit 0 ;;
 esac
 LIBEXEC=$TREE/libexec/strix-amdgpu
@@ -501,10 +501,13 @@ cmd_load() {
 		fi
 	fi
 	fi
+	[ -n "$DRYRUN" ] || kld_check   # a refusal here must not leave a "loading" guard behind
 	if [ -z "$DRYRUN" ] && ! guard_set loading "amdgpu was being loaded"; then
 		feedback "the boot guard could not be recorded in $STATE, so amdgpu was not loaded." "check that $STATE is writable and has free space, then run: strix-amdgpu load"
 		die 1 "cannot record the boot guard" "check $STATE"
 	fi
+	[ -n "$DRYRUN" ] || { command -v sync >/dev/null 2>&1 && sync; }   # the guard is on disk before the module can hang the machine
+	[ -n "$DRYRUN" ] || { kld_loaded amdgpu || PM_DMESG_MARK=$(dmesg 2>/dev/null | tail -n 1); export PM_DMESG_MARK; }
 	kld_load || { [ -n "$DRYRUN" ] || guard_mark failed "the module did not load (see dmesg)"; feedback "the module did not load." "check dmesg, then run: strix-amdgpu status"; die 1 "kldload failed" "dmesg | tail"; }
 	[ -z "$DRYRUN" ] || return 0
 	_pso=$(panel_state) || { _r=$?; guard_mark unconfirmed "the panel check did not complete"; say "the panel check did not complete; the next boot will not load amdgpu until it is confirmed: strix-amdgpu load" >&2; exit $_r; }
@@ -512,7 +515,7 @@ cmd_load() {
 	case $_ps in
 	lit) guard_clear; note "driver loaded; panel is lit"; [ -z "$_pw" ] || note "$_pw" ;;
 	unknown) guard_mark unconfirmed "$_pw"
-	   feedback "the driver loaded but the panel could not be confirmed (state UNKNOWN): ${_pw:-no reason given}" "the next boot will not load amdgpu until you run: strix-amdgpu load"
+	   feedback "the driver loaded but the panel could not be confirmed: ${_pw:-no reason given}" "if the screen is on, run: strix-amdgpu load (it confirms the panel and removes the boot guard); if it is dark, run: strix-amdgpu uninstall && shutdown -r now; until then the next boot will not load amdgpu"
 	   ;;
 	*) guard_mark dark "${_pw:-no reason given}"
 	   feedback "the driver loaded but the panel did not light: ${_pw:-no reason given}" "the next boot will not load amdgpu; to remove the driver: strix-amdgpu uninstall && shutdown -r now   (details: dmesg | grep -i amdgpu)"

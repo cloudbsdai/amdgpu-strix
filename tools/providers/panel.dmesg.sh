@@ -26,6 +26,17 @@ pm_scan() { # pm_scan KIND SOURCE-FILE: the matching lines
 	[ -n "$_re" ] || return 1
 	grep -E -- "$_re" "$2" 2>/dev/null
 }
+# pm_dmesg FILE: the kernel messages of this load attempt. PM_DMESG_MARK is the last line the
+# buffer held before kldload; only what follows its last occurrence counts, so a failure printed
+# by an earlier attempt in the same boot is not read as this one's. A mark that is gone (the
+# buffer wrapped) or unset means the whole buffer.
+pm_dmesg() {
+	dmesg > "$1" 2>/dev/null || return 1
+	[ -n "${PM_DMESG_MARK:-}" ] || return 0
+	_ln=$(grep -n -F -x -- "$PM_DMESG_MARK" "$1" | tail -n 1 | cut -d: -f1)
+	[ -n "$_ln" ] || return 0
+	tail -n +"$((_ln + 1))" "$1" > "$1.scoped" && mv -f "$1.scoped" "$1"
+}
 PM_W=20 PM_CW=30
 pm_wait() { # PM_W: seconds to wait for the driver to attach; PM_CW: for a connector and the backlight
 	rt_table_ok || die 1 "the tunables table is broken: $TUNE_WHY" "reinstall the package"
@@ -58,7 +69,7 @@ panel_state() {
 	_unk=
 	# phase 1: the driver finishes attaching
 	while :; do
-		if dmesg > "$_t/dmesg" 2>/dev/null && [ -s "$_t/dmesg" ]; then _unk=; else _unk=1; fi
+		if pm_dmesg "$_t/dmesg" && [ -s "$_t/dmesg" ]; then _unk=; else _unk=1; fi
 		[ -z "$_unk" ] || break
 		_ao=$(pm_scan attach-ok "$_t/dmesg"); _af=$(pm_scan attach-fail "$_t/dmesg")
 		_do=$(pm_scan dc-ok "$_t/dmesg"); _df=$(pm_scan dc-fail "$_t/dmesg")
