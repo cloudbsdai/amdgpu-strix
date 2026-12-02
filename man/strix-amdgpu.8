@@ -94,7 +94,7 @@ Report whether this is a supported laptop and what module the kernel needs.
 Exit status 3 when it is not.
 .It Cm status
 Report what is installed and whether it is healthy.
-.It Cm load Op Fl -auto Op Fl -fetch Op Fl -wait Ar seconds
+.It Cm load Oo Fl -auto Oc Oo Fl -fetch Oc Oo Fl -wait Ar seconds Oc
 Check the installed module against the running kernel and every firmware file
 against the manifest, print what will be loaded, load the driver, then read
 the kernel messages and the sysctl tree to see whether the panel lit

@@ -8,7 +8,7 @@ PROG=strix-amdgpu
 BIN=$(cd "$(dirname "$0")" && pwd) || exit 1
 TREE=$(dirname "$BIN")
 case ${1:-} in -h|--help)
-	echo "usage: strix-amdgpu [--json] [--dry-run] [--test-device] [--url URL] [--from-dir DIR] [--tune NAME=VALUE] [--out DIR] [--auto] install|uninstall|firmware|build|tunables|check|status|load|version (see strix-amdgpu(8); run the copy in build/stage after make build)"
+	echo "usage: strix-amdgpu [--json] [--dry-run] [--test-device] [--url URL] [--from-dir DIR] [--tune NAME=VALUE] [--out DIR] install|uninstall|firmware|build|tunables|check|status|load|version (see strix-amdgpu(8); run the copy in build/stage after make build)"
 	exit 0 ;;
 esac
 LIBEXEC=$TREE/libexec/strix-amdgpu
@@ -512,7 +512,7 @@ cmd_load() {
 	case $_ps in
 	lit) guard_clear; note "driver loaded; panel is lit"; [ -z "$_pw" ] || note "$_pw" ;;
 	unknown) guard_mark unconfirmed "$_pw"
-	   feedback "the driver loaded but the panel could not be confirmed (state UNKNOWN): ${_pw:-no reason given}" "the next boot will not load amdgpu until you run: strix-amdgpu load"
+	   feedback "the driver loaded but the panel could not be confirmed: ${_pw:-no reason given}" "if the screen is on, run: strix-amdgpu load (it confirms the panel and removes the boot guard); if it is dark, run: strix-amdgpu uninstall && shutdown -r now; until then the next boot will not load amdgpu"
 	   ;;
 	*) guard_mark dark "${_pw:-no reason given}"
 	   feedback "the driver loaded but the panel did not light: ${_pw:-no reason given}" "the next boot will not load amdgpu; to remove the driver: strix-amdgpu uninstall && shutdown -r now   (details: dmesg | grep -i amdgpu)"

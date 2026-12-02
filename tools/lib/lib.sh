@@ -442,7 +442,8 @@ mkwork() {
 # Errors reach the person looking at a dark panel: stderr, syslog (real root
 # only) and the console, which is the only place a dark-panel user can read.
 feedback() { # feedback MESSAGE NEXT
-	_msg="$PROG: $1 The panel stays on the firmware framebuffer or dark. Next: $2"
+	# text that came from dmesg, sysctl or a file never reaches the console with control characters
+	_msg=$(printf '%s' "$PROG: $1 The panel stays on the firmware framebuffer or dark. Next: $2" | LC_ALL=C tr -d '\000-\010\013-\037\177')
 	printf '%s\n' "$_msg" >&2
 	_con=${STRIX_CONSOLE:-}
 	[ -z "$_con" ] && [ -z "$R" ] && _con=/dev/console

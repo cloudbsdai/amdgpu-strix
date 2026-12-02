@@ -422,7 +422,7 @@ t "a backlight at brightness 0: dark (1)" rc 1
 t "a backlight at brightness 0: says so" has "reads brightness 0"
 inst; XENV="FAKE_BACKLIGHT_FAIL=1"; run load
 t "an unreadable backlight is unknown, never dark (0)" rc 0
-t "an unreadable backlight: says unknown" has "UNKNOWN"
+t "an unreadable backlight: says unknown" has "could not be confirmed"
 t "an unreadable backlight: not the dark message" hasnt "did not light"
 t "an unreadable backlight: not reported lit" hasnt "panel is lit"
 inst; XENV="FAKE_SYSCTL=$SC_GOOD FAKE_LATE_AFTER=1 STRIX_PANEL_CONNECTOR_WAIT=3"; run load
@@ -441,7 +441,7 @@ inst; XENV="STRIX_PANEL_CONNECTOR_WAIT=-1"; run load
 t "panel connector wait: below its range is a usage error (2)" rc 2
 inst; XENV="FAKE_DMESG_FAIL=1"; run load
 t "dmesg that cannot be read is unknown, never dark (0)" rc 0
-t "dmesg unreadable: says unknown" has "UNKNOWN"
+t "dmesg unreadable: says unknown" has "could not be confirmed"
 t "dmesg unreadable: not the dark message" hasnt "did not light"
 t "dmesg unreadable: says the buffer could not be read" has "could not be read"
 inst; XENV="FAKE_DMESG=$T/empty"; run load
@@ -449,7 +449,7 @@ t "an empty dmesg is unknown, never dark (0)" rc 0
 t "an empty dmesg: not the dark message" hasnt "did not light"
 inst; XENV="FAKE_SYSCTL_FAIL=1"; run load
 t "a sysctl tree that cannot be read is unknown (0)" rc 0
-t "sysctl unreadable: says unknown" has "UNKNOWN"
+t "sysctl unreadable: says unknown" has "could not be confirmed"
 inst; XENV="FAKE_SYSCTL=$T/empty"; run load
 t "an empty sysctl tree is unknown (0)" rc 0
 inst; XENV="FAKE_DMESG_FAIL=1 FAKE_SYSCTL=$SC_NOCONN"; run load
@@ -624,6 +624,10 @@ cp "$T/tunables.keep" "$SH/tunables.table"; cp "$T/tunables.keep" "$T/tunables.g
 inst; XENV="FAKE_BACKLIGHT_FAIL=1"; run load
 t "unknown: the console has the message" grep -q "could not be confirmed" "$T/console"
 t "unknown: the text does not end mid-sentence" hasnt "panel.;"
+inst; XENV="FAKE_DMESG=$T/dm.esc"; { cat "$DM_GOOD"; printf 'drmn0: amdgpu_device_ip_init failed \033[2J\007bell\n'; } > "$T/dm.esc"; : > "$T/console"; run load
+t "a dmesg line with control characters: still refused (1)" rc 1
+t "control characters: none reach the console" sh -c '! LC_ALL=C grep -q "$(printf "[\\001-\\010\\013-\\037]")" "$1"' x "$T/console"
+t "control characters: the readable text still does" grep -q "amdgpu_device_ip_init failed" "$T/console"
 inst; XENV="FAKE_SYSCTL=$SC_NOCONN"; run load
 t "dark: the console says the next boot will not load amdgpu" grep -q "next boot will not load amdgpu" "$T/console"
 : > "$T/console"; XENV=; run --auto load
