@@ -12,8 +12,13 @@ from ..version import version_object
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FLAGS = os.path.join(HERE, "data", "amd", "flags.tsv")
-# The manifest ships beside the tool; STRIX_MANIFEST overrides it (tests, packaging).
-MANIFEST_DEFAULT = os.path.join(os.path.dirname(os.path.dirname(HERE)), "firmware", "devices.manifest")
+# Where the manifest is looked for, first hit wins: STRIX_MANIFEST, a copy beside the provider's data
+# (data/amd/devices.manifest, for a provider that moved into the shared package), then this
+# package's own firmware/devices.manifest (the provider still in this repository).
+MANIFEST_CANDIDATES = (
+    os.path.join(HERE, "data", "amd", "devices.manifest"),
+    os.path.join(os.path.dirname(os.path.dirname(HERE)), "firmware", "devices.manifest"),
+)
 # manifest IP block -> the probe document's common names; other blocks keep their own name
 IP_NAMES = {"gc": "graphics", "vcn": "media", "dcn": "display"}
 ISSUES_URL = "https://github.com/cloudbsdai/amdgpu-strix/issues"
@@ -32,6 +37,8 @@ def _flag_table(path=FLAGS):
                 r = line.split("\t")
                 if len(r) < 3:
                     raise ManifestError("flag row needs index, name and state: %r" % line)
+                if not r[0].isdigit():
+                    raise ManifestError("flag row has a bad index %r (want an integer): %r" % (r[0], line))
                 table.append({"index": int(r[0]), "name": r[1], "state": r[2],
                               "reason": r[3] if len(r) > 3 and r[3] else None})
     return table
@@ -95,6 +102,18 @@ def load_manifest(path):
     return chips, files
 
 
+def find_manifest():
+    """The manifest path: STRIX_MANIFEST, else the first candidate that exists, else the last
+    candidate (so the error names a real place)."""
+    env = os.environ.get("STRIX_MANIFEST")
+    if env:
+        return env
+    for c in MANIFEST_CANDIDATES:
+        if os.path.exists(c):
+            return c
+    return MANIFEST_CANDIDATES[-1]
+
+
 class AmdProvider(Provider):
     name = "amd"
     label = "AMD"
@@ -103,10 +122,18 @@ class AmdProvider(Provider):
     display_classes = (0x03,)
     driver_aliases = {"amdgpu": "amdgpu", "radeon": "radeon", "drmn": "amdgpu"}
 
-    def __init__(self, manifest=None):
-        path = manifest or os.environ.get("STRIX_MANIFEST") or MANIFEST_DEFAULT
-        self.chips, self.fwfiles = load_manifest(path)
-        self.flags = _flag_table()
+    def __init__(self, manifest=None, flags=None):
+        # Importing the provider must never break the package it is dropped into: a manifest or flag
+        # table that cannot be read leaves a registered provider with no chips and a reason, and
+        # every AMD device is then reported unsupported with that reason.
+        self.problem = None
+        self.chips, self.fwfiles, self.flags = [], {}, []
+        try:
+            self.chips, self.fwfiles = load_manifest(manifest or find_manifest())
+            self.flags = _flag_table(flags or FLAGS)
+        except (ManifestError, IOError, OSError) as e:
+            self.chips, self.fwfiles, self.flags = [], {}, []
+            self.problem = str(e)
 
     def _chip(self, dev):
         for c in self.chips:
@@ -144,6 +171,11 @@ class AmdProvider(Provider):
         }
 
     def unsupported_message(self, dev, driver, prog):
+        if self.problem:
+            return ("%s: no AMD manifest: %s. %04x:%04x cannot be classified until the manifest "
+                    "is found (set STRIX_MANIFEST to firmware/devices.manifest, or copy it to "
+                    "data/amd/devices.manifest). Attached driver: %s."
+                    % (prog, self.problem, dev.vendor_id, dev.device_id, driver))
         return ("%s: %04x:%04x is not an AMD GPU this package supports (Strix Point, Navi 33). "
                 "Attached driver: %s. If this is an AMD card, run '%s record --output amd-probe-sample.txt' "
                 "and attach the file to the issues at %s."

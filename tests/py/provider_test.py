@@ -5,7 +5,9 @@ import sys
 import tempfile
 
 sys.path.insert(0, sys.argv[1])
-os.environ["STRIX_MANIFEST"] = sys.argv[2]
+NOMANIFEST = sys.argv[2] == "-"   # the provider as dropped into the shared package: no STRIX_MANIFEST
+if not NOMANIFEST:
+    os.environ["STRIX_MANIFEST"] = sys.argv[2]
 from gpuprobe import registry, providers  # noqa: E402
 from gpuprobe.providers import amd  # noqa: E402
 
@@ -32,6 +34,32 @@ class Ctx(object):
 
 reg = registry.DEFAULT
 p = reg.by_name("amd")
+if NOMANIFEST:
+    # importing must not break the shared package even with no manifest anywhere (the run got here
+    # without an ImportError); the provider reports the problem instead of classifying
+    check(p is not None and p.problem is not None, "no manifest: amd still registers, with a recorded problem")
+    check(reg.by_name("intel") is not None, "no manifest: the other vendors are unaffected")
+    d = Dev(0x1002, 0x150E, "amdgpu")
+    check(reg.for_device(d) is p and p.classify(d, Ctx()) is None, "no manifest: an AMD device is claimed but not classified")
+    m = p.unsupported_message(d, "amdgpu", "gpuprobe")
+    check("no AMD manifest" in m and "STRIX_MANIFEST" in m and "1002:150e" in m, "no manifest: the message says no AMD manifest and what to set")
+    # a manifest copied beside the provider's data is found
+    mf = os.path.join(sys.argv[1], "gpuprobe", "data", "amd", "devices.manifest")
+    import shutil
+    shutil.copy(sys.argv[6], mf)
+    q = amd.AmdProvider()
+    check(q.problem is None and q.classify(d, Ctx()) is not None, "a data/amd/devices.manifest copy is found without STRIX_MANIFEST")
+    os.unlink(mf)
+    # flag table errors are reported, not raised
+    for text, what in (("x\tapu\ton\tok\n", "a non-numeric flag index"), ("0\tapu\n", "a short flag row")):
+        fd, fp = tempfile.mkstemp(prefix="f", dir=os.environ.get("TMPDIR") or None)
+        os.write(fd, text.encode()); os.close(fd)
+        try:
+            q = amd.AmdProvider(manifest=sys.argv[6], flags=fp)
+            check(q.problem is not None and "flag row" in q.problem, what + " is a recorded problem, not a traceback")
+        finally:
+            os.unlink(fp)
+    sys.exit(1 if fails else 0)
 check(p is not None and p.vendor_id == 0x1002, "amd registers by name with the AMD vendor ID")
 check(reg.by_name("intel") is not None, "the other vendors stay registered beside it")
 strix = Dev(0x1002, 0x150E, "amdgpu")

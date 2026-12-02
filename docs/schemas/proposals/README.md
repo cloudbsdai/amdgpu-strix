@@ -40,7 +40,8 @@ Until then `tests/test-provider.sh` validates each `ip` and `firmware` entry aga
 
 1. Replace `docs/schemas/intel-probe-1.schema.json` with the proposed file (renamed
    `gpu-probe-1.schema.json`, `$id` unchanged here) and keep the old name as a copy during one release.
-2. Drop `tools/gpuprobe/providers/amd.py` and `data/amd/flags.tsv` into the shared package and
+2. Drop `tools/gpuprobe/providers/amd.py`, `data/amd/flags.tsv` and a copy of
+   `firmware/devices.manifest` (as `data/amd/devices.manifest`) into the shared package and
    add `from . import amd` to `providers/__init__.py` (the module list is the only place provider
    names appear).
 3. Add an `--provider` choice for the AMD tool entry point, as `intel-probe` does for Intel.

@@ -187,30 +187,30 @@ for m in amdgpu drm ttm dmabuf; do printf 'ELF prebuilt %s\nLinker: LLD 19.1.0\n
 tar -cf "$PRE/mods.tar" -C "$PRE/mk" amdgpu.ko drm.ko ttm.ko dmabuf.ko
 mk_index() { printf 'module %s %s GENERIC %s %s mods.tar\n' "$ARCH" "$KNEW" "$(wc -c < "$PRE/mods.tar" | tr -d ' ')" "$(sha "$PRE/mods.tar")" > "$PRE/index"; }
 mk_index
-newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run build --out "$T/o3"
+newroot; XENV="STRIX_PREBUILT_ALLOW_UNSIGNED=1 STRIX_PREBUILT_URL=file://$PRE"; run build --out "$T/o3"
 t "a matching prebuilt archive is used (0)" rc 0
 t "the prebuilt modules are the published ones" same "$(sha "$T/o3/drm.ko")" "$(sha "$PRE/mk/drm.ko")"
 t "the build is not run" notinlog "make "
 t "the record says prebuilt" grep -q '"how":"prebuilt"' "$T/o3/build.json"
-newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run install
+newroot; XENV="STRIX_PREBUILT_ALLOW_UNSIGNED=1 STRIX_PREBUILT_URL=file://$PRE"; run install
 t "install with a prebuilt archive succeeds" rc 0
 t "install says prebuilt" has "module (prebuilt)"
 t "install without a source tree needs none" notinlog "make "
-newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_SRC=$T/nosuch"; run install
+newroot; XENV="STRIX_PREBUILT_ALLOW_UNSIGNED=1 STRIX_PREBUILT_URL=file://$PRE STRIX_SRC=$T/nosuch"; run install
 t "prebuilt archive needs no kernel source" rc 0
 printf 'module %s %s GENERIC %s 0000000000000000000000000000000000000000000000000000000000000000 mods.tar\n' "$ARCH" "$KNEW" "$(wc -c < "$PRE/mods.tar" | tr -d ' ')" > "$PRE/index"
-newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run install
+newroot; XENV="STRIX_PREBUILT_ALLOW_UNSIGNED=1 STRIX_PREBUILT_URL=file://$PRE"; run install
 chk_refusal "prebuilt archive with a wrong sha256" 4 "failed their size or sha256 check"
 t "prebuilt with a wrong sha256: never built instead" notinlog "make "
 mk_index; printf 'module %s %s OTHERIDENT %s %s mods.tar\n' "$ARCH" "$KNEW" "$(wc -c < "$PRE/mods.tar" | tr -d ' ')" "$(sha "$PRE/mods.tar")" > "$PRE/index"
-newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run build --out "$T/o4"
+newroot; XENV="STRIX_PREBUILT_ALLOW_UNSIGNED=1 STRIX_PREBUILT_URL=file://$PRE"; run build --out "$T/o4"
 t "an archive for another ident is not used: it builds (0)" rc 0
 t "an archive for another ident: make ran" inlog "make "
 mk_index; printf 'ELF\nGNU ld\n' > "$PRE/mk/drm.ko"; tar -cf "$PRE/mods.tar" -C "$PRE/mk" amdgpu.ko drm.ko ttm.ko dmabuf.ko; mk_index
-newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run install
+newroot; XENV="STRIX_PREBUILT_ALLOW_UNSIGNED=1 STRIX_PREBUILT_URL=file://$PRE"; run install
 chk_refusal "prebuilt archive with a module not linked by LLD" 4 "not linked by LLD"
 printf 'x' > "$PRE/mk/extra.ko"; tar -cf "$PRE/mods.tar" -C "$PRE/mk" amdgpu.ko drm.ko ttm.ko dmabuf.ko extra.ko; mk_index
-newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run install
+newroot; XENV="STRIX_PREBUILT_ALLOW_UNSIGNED=1 STRIX_PREBUILT_URL=file://$PRE"; run install
 chk_refusal "prebuilt archive with an extra file" 4 "does not hold exactly"
 newroot; XENV="STRIX_PREBUILT_URL=ftp://x"; run install
 t "prebuilt URL that is not https or file: usage error (2)" rc 2
@@ -647,6 +647,16 @@ t "kld_check refusal: no boot guard was left" absent "$ROOT/$S/boot-guard"
 t "kld_check refusal: nothing was loaded" notinlog "kldload "
 inst; XENV=; run load
 t "a normal load still works after the reorder (0)" rc 0
+# the guard is flushed before the first kldload: the order in the fake log, and a mutated tool that can fail it
+sync_first() { awk '/^sync$/ && !k { s = 1 } /^kldload / { k = 1; if (!s) bad = 1 } END { exit !(s && !bad && k) }' "$T/fake.log"; }
+t "sync is logged before the first kldload" sync_first
+cp -R "$T/st" "$T/stm"; sed -i '' '/command -v sync/d' "$T/stm/usr/local/sbin/strix-amdgpu"
+t "the mutation really removed the sync call" sh -c '! grep -q "command -v sync" "$1"' x "$T/stm/usr/local/sbin/strix-amdgpu"
+inst; TOOL_SAVE=$TOOL; TOOL=$T/stm/usr/local/sbin/strix-amdgpu; XENV=; run load; TOOL=$TOOL_SAVE
+t "mutated tool (no sync) still loads (0)" rc 0
+no_sync_first() { ! sync_first; }
+t "mutated tool: the order check FAILS, so the test can catch a removed sync" no_sync_first
+rm -rf "$T/stm"
 # octal-looking masks
 for bad in compat.linuxkpi.amdgpu_dcdebugmask=030 compat.linuxkpi.amdgpu_dcdebugmask=0010 compat.linuxkpi.amdgpu_dcdebugmask=00; do
 	newroot; run --tune "$bad" install
@@ -679,9 +689,23 @@ inst; XENV="FAKE_DMESG_BEFORE=$T/dm.wrapped FAKE_DMESG=$T/dm.after2"; run load
 t "a mark that wrapped out of the buffer reads the whole buffer: dark (1)" rc 1
 # prebuilt index authenticity
 KEY=$T/pre.key; PUB=$T/pre.pub
+# a good archive for the signature tests
+rm -f "$PRE/mk/extra.ko"; for m in amdgpu drm ttm dmabuf; do printf 'ELF prebuilt %s\nLinker: LLD 19.1.0\n' "$m" > "$PRE/mk/$m.ko"; done
+tar -cf "$PRE/mods.tar" -C "$PRE/mk" amdgpu.ko drm.ko ttm.ko dmabuf.ko
+# no key at all: an unsigned index is refused unless the operator overrides on purpose
+mk_index; rm -f "$PRE/index.sig"
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run install
+chk_refusal "no key and no override: unsigned index" 4 "cannot be verified"
+t "no key: never built instead" notinlog "make "
+t "no key: the next step names the key and the override" has "STRIX_PREBUILT_ALLOW_UNSIGNED"
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run build --out "$T/oU"
+t "no key: build also refuses (4)" rc 4
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_ALLOW_UNSIGNED=0"; run install
+chk_refusal "override set to 0 is not an override" 4 "cannot be verified"
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_ALLOW_UNSIGNED=1"; run install
+t "the explicit override accepts the unsigned index (0)" rc 0
+t "the override says the index is not verified" has "NOT verified"
 if command -v openssl >/dev/null 2>&1 && openssl genrsa -out "$KEY" 2048 >/dev/null 2>&1 && openssl rsa -in "$KEY" -pubout -out "$PUB" >/dev/null 2>&1; then
-	rm -f "$PRE/mk/extra.ko"; for m in amdgpu drm ttm dmabuf; do printf 'ELF prebuilt %s\nLinker: LLD 19.1.0\n' "$m" > "$PRE/mk/$m.ko"; done
-	tar -cf "$PRE/mods.tar" -C "$PRE/mk" amdgpu.ko drm.ko ttm.ko dmabuf.ko
 	mk_index; rm -f "$PRE/index.sig"
 	newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$PUB"; run install
 	chk_refusal "signed index required but index.sig missing" 4 "no signature"
@@ -694,6 +718,9 @@ if command -v openssl >/dev/null 2>&1 && openssl genrsa -out "$KEY" 2048 >/dev/n
 	newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$PUB"; run install
 	chk_refusal "index changed after signing" 4 "failed its signature check"
 	t "changed index: never built instead" notinlog "make "
+	mk_index; openssl dgst -sha256 -sign "$KEY" -out "$PRE/index.sig" "$PRE/index"; head -c 20 "$PRE/index" > "$PRE/index.cut"; mv "$PRE/index.cut" "$PRE/index"
+	newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$PUB"; run install
+	chk_refusal "truncated index" 4 "failed its signature check"
 	: > "$PRE/index.sig"
 	mk_index
 	newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$PUB"; run install

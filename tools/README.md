@@ -19,7 +19,7 @@ Run them from the repository root as `sh tools/<name>`; the tests are in
 | `summarize-build-log.sh` | reduce a build log to its exit status, modules and diagnostics |
 | `strix-delta-scan.sh` | rank the scoped amdgpu files that differ between two source trees |
 | `fetch-scope-commits.sh` | list upstream commit subjects touching the scope in a date window |
-| `gpuprobe/` | the AMD provider for the shared GPU provider registry (`providers/amd.py`, flag index in `data/amd/flags.tsv`). It reads `firmware/devices.manifest`, so a new chip is a manifest entry and no code. It is dropped into the shared `gpuprobe` package beside the other vendors and needs one import line there; it is not installed by this package |
+| `gpuprobe/` | the AMD provider for the shared GPU provider registry (`providers/amd.py`, flag index in `data/amd/flags.tsv`). It reads `firmware/devices.manifest`, so a new chip is a manifest entry and no code. It is dropped into the shared `gpuprobe` package beside the other vendors and needs one import line there, plus a copy of the manifest at `data/amd/devices.manifest` (or `STRIX_MANIFEST`); with no manifest it still imports, registers, and reports "no AMD manifest" for AMD devices. It is not installed by this package |
 | `scope.manifest` | the path scope the two delta tools read |
 
 ## strix-amdgpu, build.sh, mkfw.sh, preflight.sh

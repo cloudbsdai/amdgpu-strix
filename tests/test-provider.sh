@@ -19,6 +19,9 @@ cp "$root/tools/gpuprobe/providers/amd.py" "$work/gpuprobe/providers/"
 mkdir -p "$work/gpuprobe/data/amd"
 cp "$root/tools/gpuprobe/data/amd/flags.tsv" "$work/gpuprobe/data/amd/"
 echo "from . import amd  # noqa: F401" >> "$work/gpuprobe/providers/__init__.py"
+# the provider as dropped into the shared package: STRIX_MANIFEST unset, no manifest anywhere
+env -u STRIX_MANIFEST PYTHONDONTWRITEBYTECODE=1 \
+	python3 -I -B "$here/py/provider_test.py" "$work" - "" "" "" "$root/firmware/devices.manifest" || exit 1
 STRIX_MANIFEST=$root/firmware/devices.manifest PYTHONDONTWRITEBYTECODE=1 \
 	python3 -I -B "$here/py/provider_test.py" "$work" "$root/firmware/devices.manifest" \
 	"$root/docs/schemas/proposals/gpu-probe-1.schema.json" "$shared/../../tests/validate.py" "$shared/../../docs/schemas/samples/dg2.json"

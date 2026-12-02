@@ -360,15 +360,28 @@ Replace the drm-kmod download URL; the pinned size and sha256 still apply.
 A directory (https:// or file://) with an index of prebuilt module archives,
 one line per kernel:
 .Dq module ARCH K IDENT SIZE SHA256 FILE .
-When the package carries a public key
-.Pq Pa /usr/local/share/strix-amdgpu/prebuilt.pub
-the index must be accompanied by
+The index must be accompanied by
 .Pa index.sig ,
-an openssl(1) SHA-256 signature over it;
-a missing or wrong signature is refused (exit 4) and nothing is built instead.
-Without a key the index is trusted as far as its https:// source is.
+an openssl(1) SHA-256 signature over it, made with the key in
+.Pa /usr/local/share/strix-amdgpu/prebuilt.pub
+or named in
+.Ev STRIX_PREBUILT_PUBKEY .
+A missing or wrong signature, a missing or unusable key and a missing openssl
+are all refused (exit 4) and nothing is built instead.
+A package with no key and no
+.Ev STRIX_PREBUILT_PUBKEY
+refuses too, unless
+.Ev STRIX_PREBUILT_ALLOW_UNSIGNED
+is 1.
+Firmware is not affected: it is always checked against the manifest's sha256.
 .It Ev STRIX_PREBUILT_PUBKEY
-Test harness only: use this public key instead of the packaged one.
+The public key (a PEM file) to verify the prebuilt index with,
+instead of the packaged one.
+.It Ev STRIX_PREBUILT_ALLOW_UNSIGNED
+Set to 1 to accept a prebuilt index that cannot be verified
+because no key exists.
+The console then says the index is not verified.
+Any other value, or a key that exists, changes nothing.
 .It Ev STRIX_JOBS
 Build jobs (default half of
 .Va hw.ncpu ) .

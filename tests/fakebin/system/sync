@@ -1,0 +1,4 @@
+#!/bin/sh
+# fake sync(8): records the call so a test can check it ran before kldload.
+echo "sync" >> "${FAKE_LOG:-/dev/null}"
+exit 0
