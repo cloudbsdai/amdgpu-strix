@@ -20,7 +20,7 @@ Run them from the repository root as `sh tools/<name>`; the tests are in
 | `strix-delta-scan.sh` | rank the scoped amdgpu files that differ between two source trees |
 | `fetch-scope-commits.sh` | list upstream commit subjects touching the scope in a date window |
 | `gpuprobe/` | the AMD provider for the shared GPU provider registry (`providers/amd.py`, flag index in `data/amd/flags.tsv`). It reads `firmware/devices.manifest`, so a new chip is a manifest entry and no code. It is dropped into the shared `gpuprobe` package beside the other vendors and needs one import line there, plus a copy of the manifest at `data/amd/devices.manifest` (or `STRIX_MANIFEST`); with no manifest it still imports, registers, and reports "no AMD manifest" for AMD devices. It is not installed by this package |
-| `sign-index.sh` | the publish step for the prebuilt index: sign `DIR/index` into `DIR/index.sig` with the Strix signing key (read in place from its root-only store, refused unless mode 600 or 400) and verify it against the shipped `firmware/prebuilt.pub` before leaving it; run through `doas`, or `make sign-index INDEX_DIR=dir` |
+| `sign-index.sh` | the publish step for the prebuilt index: sign `DIR/index` into `DIR/index.sig` with the Strix signing key (read in place from its root-only store, refused unless owned by root and mode 600 or 400; an index over 65536 bytes is refused too) and verify it against the shipped `firmware/prebuilt.pub` before leaving it (the key's SHA-256 fingerprint is in the man page); run through `doas`, or `make sign-index INDEX_DIR=dir` |
 | `scope.manifest` | the path scope the two delta tools read |
 
 ## strix-amdgpu, build.sh, mkfw.sh, preflight.sh

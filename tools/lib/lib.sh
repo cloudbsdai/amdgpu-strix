@@ -435,6 +435,8 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 mkwork() {
 	WORK=$(mktemp -d "${TMPDIR:-/var/tmp}/strix-amdgpu.XXXXXX") || die 1 "cannot create a work directory in ${TMPDIR:-/var/tmp}" "set TMPDIR to a writable directory"
+	# a path with spaces or odd characters breaks sha256(1) and the build; refuse it before any download
+	case $WORK in *[!A-Za-z0-9._/+-]*) _w=$WORK; rm -rf "$WORK"; die 2 "the work directory $_w has characters outside A-Za-z0-9._/+-" "set TMPDIR to a plain path" ;; esac
 	: > "$WORK/journal"; : > "$WORK/newfiles"; : > "$WORK/newdirs"
 }
 

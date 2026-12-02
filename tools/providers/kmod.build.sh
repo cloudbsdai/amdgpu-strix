@@ -69,16 +69,24 @@ kb_lld() { grep -aq 'Linker: LLD' "$1"; }
 # instead of a build; a match whose size or sha256 differs is refused, never skipped.
 # Authenticity: sha256 values in the index prove the archive is the one the index names, not that
 # the index is ours. So the index must come with index.sig, an openssl sha256 signature over it,
-# checked against the public key the package carries (share/strix-amdgpu/prebuilt.pub) or the one
-# the operator names in STRIX_PREBUILT_PUBKEY. A missing signature, a wrong one, a missing or
+# checked against the public key the package carries (share/strix-amdgpu/prebuilt.pub). The packaged
+# key wins: STRIX_PREBUILT_PUBKEY names another one only for a package that carries none, or with
+# STRIX_PREBUILT_PUBKEY_OVERRIDE=1. A missing signature, a wrong one, a missing or
 # unusable key and a missing openssl are all refused (exit 4). With no key at all the check cannot
 # run, and that is refused too, unless the operator says so on purpose with
 # STRIX_PREBUILT_ALLOW_UNSIGNED=1 (the console then says the index is unverified). Firmware is not
 # affected: it is always checked against the manifest's sha256.
 # Returns 0 when OUT and its siblings were filled, 1 when nothing matched.
-kb_pubkey() { # the key to verify with: the operator's, else the packaged one, else nothing
-	if [ -n "${STRIX_PREBUILT_PUBKEY:-}" ]; then printf '%s\n' "$STRIX_PREBUILT_PUBKEY"; return 0; fi
-	[ ! -f "$SHARE/prebuilt.pub" ] || printf '%s\n' "$SHARE/prebuilt.pub"
+kb_pubkey() { # the key to verify with: the packaged one wins; an operator key is used only when the
+	# package carries none, or with STRIX_PREBUILT_PUBKEY_OVERRIDE=1 (said on the console)
+	if [ -f "$SHARE/prebuilt.pub" ]; then
+		if [ -n "${STRIX_PREBUILT_PUBKEY:-}" ] && [ "${STRIX_PREBUILT_PUBKEY_OVERRIDE:-}" = 1 ]; then
+			say "WARNING: verifying the prebuilt index with $STRIX_PREBUILT_PUBKEY instead of the packaged key (STRIX_PREBUILT_PUBKEY_OVERRIDE=1)" >&2
+			printf '%s\n' "$STRIX_PREBUILT_PUBKEY"; return 0
+		fi
+		printf '%s\n' "$SHARE/prebuilt.pub"; return 0
+	fi
+	[ -z "${STRIX_PREBUILT_PUBKEY:-}" ] || printf '%s\n' "$STRIX_PREBUILT_PUBKEY"
 }
 # kb_index URL: fetch the index into $WORK/pre/index and verify its signature.
 # 1: no index; dies (4) when the index cannot be verified.

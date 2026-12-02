@@ -41,7 +41,7 @@ What it does:
    refuses archives with odd names, links or devices, and unpacks it.
 3. Matches the module to the running kernel exactly. CURRENT has no stable kernel interface,
    so the key is architecture, `uname -K` and the kernel ident. A published prebuilt archive for
-   exactly that kernel is used if there is one (sha256 checked, and its index signature verified; a bad or missing signature stops the run, and the package ships the public key it is checked with (`make sign-index INDEX_DIR=dir` signs a published index with the private key through `doas`; see the PUBLISHING A PREBUILT INDEX section of strix-amdgpu(8)); the failure and unsigned-index policy is in strix-amdgpu(8)); if no prebuilt archive matches, amdgpu.ko, drm.ko, ttm.ko
+   exactly that kernel is used if there is one (sha256 checked, and its index signature verified; a bad or missing signature stops the run, and the package ships the public key it is checked with (`make sign-index INDEX_DIR=dir` signs a published index with the private key through `doas`; the shipped key's SHA-256 fingerprint, over the DER public key, is `510291ea874f22ed0cf01d91a8f45caa988a96cd16a4e59a8e9cea7859f726c3`; see the PUBLISHING A PREBUILT INDEX section of strix-amdgpu(8)); the failure and unsigned-index policy is in strix-amdgpu(8)); if no prebuilt archive matches, amdgpu.ko, drm.ko, ttm.ko
    and dmabuf.ko are built with the base compiler and LLD from the pinned drm-kmod source, with the
    overlay patches, against kernel source of the same version (`/usr/src` if it matches, else the
    source archive the release offers). Without a network or a matching source it stops and says what to do.
@@ -104,7 +104,7 @@ to run the installer again.
 | `install.sh` | the one-line installer served with each release |
 | `tools/` | the `strix-amdgpu` tool and its providers, the release builder, preflight, and the checking helpers (symbol and object checks for a built module, build-log summaries, delta scans); see `tools/README.md` |
 | `overlay/` | the drm-kmod patch series the module build applies (`patches/`, `series`) and the port pin bump (`drm_v6.12.110_2`) with how to apply it |
-| `firmware/` | the device and firmware manifest (written by `tools/gen-manifest.sh`; hashes only, firmware itself is never stored here), the build pins, the loader-settings table and the panel-check patterns |
+| `firmware/` | the device and firmware manifest (written by `tools/gen-manifest.sh`; hashes only, firmware itself is never stored here), the public key the prebuilt index is verified with (`prebuilt.pub`), the build pins, the loader-settings table and the panel-check patterns |
 | `devd/`, `rc.d/` | the devd rule and the rc script the installer puts in place |
 | `man/` | `strix-amdgpu(8)` |
 | `tests/` | positive and negative tests for every tool; `make test` runs them all |
@@ -119,7 +119,7 @@ to run the installer again.
     make install DESTDIR=/some/dir     # stage the package files into a tree
     make install YES=1                 # install the package files into this system
 
-`make test` needs python3, mandoc, `cc` and `nm`; `make preflight` says what is missing and
+`make test` needs python3, mandoc, openssl, `cc` and `nm`; `make preflight` says what is missing and
 `make install-deps` installs it.
 
 ## Trying it without the laptop

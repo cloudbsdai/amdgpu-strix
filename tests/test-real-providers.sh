@@ -735,54 +735,99 @@ else
 fi
 
 echo "== 7b. the shipped signing key and the publish step"
+SI() { env STRIX_TEST_HARNESS=1 sh "$SRC/tools/sign-index.sh" "$@"; }
 cp "$T/shipped.pub" "$SH/prebuilt.pub"
 t "the shipped prebuilt.pub is a valid public key" openssl pkey -pubin -in "$SH/prebuilt.pub" -noout
 t "the shipped key is in the repo's firmware directory" cmp -s "$SRC/firmware/prebuilt.pub" "$SH/prebuilt.pub"
-t "no private key is anywhere in the source tree" sh -c '! grep -rIl "PRIVATE KEY" "$1" --exclude-dir=build --exclude-dir=tmp --exclude-dir=.git --exclude=test-real-providers.sh --exclude=sign-index.sh --exclude=README.md --exclude=strix-amdgpu.8 | grep -q .' x "$SRC"
+TK=$T/other.key; TP=$T/other.pub
+openssl genrsa -out "$TK" 2048 >/dev/null 2>&1; openssl rsa -in "$TK" -pubout -out "$TP" >/dev/null 2>&1; chmod 600 "$TK"
+nopem() { ! grep -rIlE "BEGIN (RSA |EC |ENCRYPTED )?PRIVATE KEY" "$1" --exclude-dir=.git --exclude-dir=tmp --exclude=test-real-providers.sh | grep -q .; }
+t "no private key anywhere in the source tree or the stage" nopem "$SRC"
+mkdir -p "$T/pemtree"; printf -- '-----BEGIN %s-----\nxx\n' "PRIVATE KEY" > "$T/pemtree/README.md"
+no_nopem() { ! nopem "$T/pemtree"; }
+t "the private-key check goes red on a PEM pasted into a README" no_nopem
+# the shipped key: its fingerprint (SHA-256 of the DER SubjectPublicKeyInfo) is documented and pinned
+FPR=510291ea874f22ed0cf01d91a8f45caa988a96cd16a4e59a8e9cea7859f726c3
+fp_of() { openssl pkey -pubin -in "$1" -outform DER 2>/dev/null | openssl dgst -sha256 | awk '{print $NF}'; }
+t "the shipped key has the documented fingerprint" same "$(fp_of "$SH/prebuilt.pub")" "$FPR"
+t "the man page documents that fingerprint" grep -q "$FPR" "$SRC/man/strix-amdgpu.8"
+t "the README documents that fingerprint" grep -q "$FPR" "$SRC/README.md"
+cp "$T/other.pub" "$T/swapped.pub"
+t "a swapped public key would NOT have the documented fingerprint (the check can go red)" sh -c '[ "$1" != "$2" ]' x "$(fp_of "$T/swapped.pub")" "$FPR"
 mk_index; rm -f "$PRE/index.sig"
 newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run install
 chk_refusal "shipped key, unsigned index" 4 "no signature"
 # a throwaway key stands in for the private key; sign-index.sh is the publish step
-TK=$T/other.key; TP=$T/other.pub
-openssl genrsa -out "$TK" 2048 >/dev/null 2>&1; openssl rsa -in "$TK" -pubout -out "$TP" >/dev/null 2>&1; chmod 600 "$TK"
-OUT=$(sh "$SRC/tools/sign-index.sh" --key "$TK" --pub "$T/shipped.pub" "$PRE" 2>&1); RC=$?
+OUT=$(SI --key "$TK" --pub "$T/shipped.pub" "$PRE" 2>&1); RC=$?
 t "signing with a key that is not the shipped one is refused (1)" rc 1
 t "wrong key: says it is not the one the package ships" has "not the one the package ships"
 t "wrong key: no signature was written" absent "$PRE/index.sig"
-OUT=$(sh "$SRC/tools/sign-index.sh" --key "$TK" --pub "$TP" "$PRE" 2>&1); RC=$?
+OUT=$(SI --key "$TK" --pub "$TP" "$PRE" 2>&1); RC=$?
 t "signing with the matching key works (0)" rc 0
 t "the signature verifies against the public key" openssl dgst -sha256 -verify "$TP" -signature "$PRE/index.sig" "$PRE/index"
-newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$TP"; run install
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$TP STRIX_PREBUILT_PUBKEY_OVERRIDE=1"; run install
 t "an index signed by the publish step installs (0)" rc 0
 t "signed install says prebuilt" has "module (prebuilt)"
 printf 'module %s %s GENERIC 1 %s mods.tar\n' "$ARCH" "$KNEW" "$(sha "$PRE/mods.tar")" > "$PRE/index"
-newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$TP"; run install
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$TP STRIX_PREBUILT_PUBKEY_OVERRIDE=1"; run install
 chk_refusal "tampered index after the publish step" 4 "failed its signature check"
 newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run install
 chk_refusal "index signed by another key than the shipped one" 4 "failed its signature check"
 # publish-step refusals
-chmod 644 "$TK"; OUT=$(sh "$SRC/tools/sign-index.sh" --key "$TK" --pub "$TP" "$PRE" 2>&1); RC=$?
+chmod 644 "$TK"; OUT=$(SI --key "$TK" --pub "$TP" "$PRE" 2>&1); RC=$?
 t "a group- or world-readable key is refused (1)" rc 1
 t "loose key: says the mode" has "must be 600 or 400"
 chmod 600 "$TK"
-OUT=$(sh "$SRC/tools/sign-index.sh" --key "$T/nosuch.key" --pub "$TP" "$PRE" 2>&1); RC=$?
+OUT=$(SI --key "$T/nosuch.key" --pub "$TP" "$PRE" 2>&1); RC=$?
 t "a missing key is refused (1)" rc 1
 t "missing key: says so and what to do" has "does not exist"
-OUT=$(sh "$SRC/tools/sign-index.sh" --key "$TK" --pub "$TP" "$T/nosuchdir" 2>&1); RC=$?
+OUT=$(SI --key "$TK" --pub "$TP" "$T/nosuchdir" 2>&1); RC=$?
 t "a missing directory is refused (1)" rc 1
-mkdir -p "$T/emptyidx"; OUT=$(sh "$SRC/tools/sign-index.sh" --key "$TK" --pub "$TP" "$T/emptyidx" 2>&1); RC=$?
+mkdir -p "$T/emptyidx"; OUT=$(SI --key "$TK" --pub "$TP" "$T/emptyidx" 2>&1); RC=$?
 t "a directory with no index is refused (1)" rc 1
 t "no index: nothing signed" absent "$T/emptyidx/index.sig"
-OUT=$(sh "$SRC/tools/sign-index.sh" 2>&1); RC=$?
+OUT=$(SI 2>&1); RC=$?
 t "no arguments is a usage error (2)" rc 2
-OUT=$(sh "$SRC/tools/sign-index.sh" --bogus x 2>&1); RC=$?
+OUT=$(SI --bogus x 2>&1); RC=$?
 t "an unknown option is a usage error (2)" rc 2
 : > "$T/garbage.key"; chmod 600 "$T/garbage.key"
-OUT=$(sh "$SRC/tools/sign-index.sh" --key "$T/garbage.key" --pub "$TP" "$PRE" 2>&1); RC=$?
+OUT=$(SI --key "$T/garbage.key" --pub "$TP" "$PRE" 2>&1); RC=$?
 t "a file that is not a private key is refused (1)" rc 1
-OUT=$(sh "$SRC/tools/sign-index.sh" --help 2>&1); RC=$?
+# owner: the key must belong to root; outside the harness a key owned by this user is refused
+OUT=$(sh "$SRC/tools/sign-index.sh" --key "$TK" --pub "$TP" "$PRE" 2>&1); RC=$?
+t "a key not owned by root is refused (1)" rc 1
+t "not root: says so and where the key belongs" has "is not owned by root"
+# index size: over what the consumer reads is refused
+mkdir -p "$T/bigidx"; head -c 65537 /dev/zero | tr '\0' 'a' > "$T/bigidx/index"
+OUT=$(SI --key "$TK" --pub "$TP" "$T/bigidx" 2>&1); RC=$?
+t "an index over 65536 bytes is refused (1)" rc 1
+t "oversize: says the limit" has "at most 65536"
+t "oversize: no signature written" absent "$T/bigidx/index.sig"
+head -c 65536 /dev/zero | tr '\0' 'a' > "$T/bigidx/index"
+OUT=$(SI --key "$TK" --pub "$TP" "$T/bigidx" 2>&1); RC=$?
+t "an index of exactly 65536 bytes is signed (0)" rc 0
+# a truncated signature is refused by the consumer
+mk_index; SI --key "$TK" --pub "$TP" "$PRE" >/dev/null 2>&1
+sz=$(wc -c < "$PRE/index.sig" | tr -d ' '); head -c $((sz / 2)) "$PRE/index.sig" > "$PRE/index.sig.cut"; mv "$PRE/index.sig.cut" "$PRE/index.sig"
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$TP STRIX_PREBUILT_PUBKEY_OVERRIDE=1"; run install
+chk_refusal "truncated signature" 4 "failed its signature check"
+# the packaged key wins over an operator key unless the override is explicit
+mk_index; SI --key "$TK" --pub "$TP" "$PRE" >/dev/null 2>&1
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$TP"; run install
+chk_refusal "an operator key does not replace the packaged key" 4 "failed its signature check"
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$TP STRIX_PREBUILT_PUBKEY_OVERRIDE=1"; run install
+t "the explicit override uses the operator key (0)" rc 0
+t "the override is said on the console" has "instead of the packaged key"
+# missing openssl: a PATH with the base tools but no openssl
+mkdir -p "$T/nossl"; for x in sh sed awk tr cat head wc stat dirname mktemp rm cp mv chown id grep tar sha256 uname mkdir date; do p=$(command -v $x 2>/dev/null) && [ -x "$p" ] && ln -sf "$p" "$T/nossl/$x"; done
+OUT=$(env PATH="$T/nossl" STRIX_TEST_HARNESS=1 /bin/sh "$SRC/tools/sign-index.sh" --key "$TK" --pub "$TP" "$PRE" 2>&1); RC=$?
+t "publish step without openssl is refused (1)" rc 1
+t "no openssl: says so" has "openssl is not installed"
+OUT=$(SI --help 2>&1); RC=$?
 t "--help works (0)" rc 0
 t "--help says what it does" has "sign DIR/index"
+t "--help prints no script code" hasnt "here=\$("
+t "--help prints no key path assignment" hasnt "KEY=\${"
 
 echo "== 6. the stubs are gone"
 t "the real providers do not say not implemented" sh -c "! grep -rq 'not implemented\|not written yet\|not available yet' $SRC/tools/providers $SRC/README.md $SRC/man"
