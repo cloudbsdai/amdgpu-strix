@@ -1,0 +1,480 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gpu-probe-1.schema.json",
+  "title": "GPU probe --json document, schema version 1 (vendor-neutral proposal)",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "tool",
+    "version",
+    "provider",
+    "host",
+    "status",
+    "devices",
+    "unsupported"
+  ],
+  "properties": {
+    "schema_version": {
+      "$ref": "#/$defs/version"
+    },
+    "tool": {
+      "type": "string"
+    },
+    "version": {
+      "$ref": "#/$defs/version"
+    },
+    "provider": {
+      "type": "string"
+    },
+    "host": {
+      "$ref": "#/$defs/host"
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "none",
+        "unsupported",
+        "error"
+      ]
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/device"
+      }
+    },
+    "unsupported": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/unsupported"
+      }
+    },
+    "error": {
+      "type": "string"
+    }
+  },
+  "$defs": {
+    "version": {
+      "type": "object",
+      "required": [
+        "string",
+        "major",
+        "minor",
+        "patch"
+      ],
+      "properties": {
+        "string": {
+          "type": "string"
+        },
+        "major": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "minor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "patch": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "ipversion": {
+      "type": "object",
+      "required": [
+        "string",
+        "major",
+        "minor",
+        "patch",
+        "verified"
+      ],
+      "properties": {
+        "string": {
+          "type": "string"
+        },
+        "major": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "minor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "patch": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "verified": {
+          "type": "boolean"
+        }
+      }
+    },
+    "warning": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "driver": {
+      "type": "object",
+      "required": [
+        "name",
+        "raw"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "raw": {
+          "type": "string"
+        }
+      }
+    },
+    "bar": {
+      "type": "object",
+      "required": [
+        "register",
+        "kind",
+        "prefetchable",
+        "bits",
+        "size_bytes",
+        "enabled"
+      ],
+      "properties": {
+        "register": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "memory",
+            "io"
+          ]
+        },
+        "prefetchable": {
+          "type": "boolean"
+        },
+        "bits": {
+          "enum": [
+            32,
+            64
+          ]
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
+    "flag": {
+      "type": "object",
+      "required": [
+        "index",
+        "name",
+        "state",
+        "reason"
+      ],
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "on",
+            "off"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "firmware_entry": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "directory": {
+          "type": "string"
+        },
+        "fatal": {
+          "type": "boolean"
+        },
+        "authentication": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "directory",
+        "fatal"
+      ]
+    },
+    "device": {
+      "type": "object",
+      "required": [
+        "id",
+        "vendor_id",
+        "device_id",
+        "subvendor_id",
+        "subdevice_id",
+        "class_code",
+        "unit",
+        "attached_driver",
+        "generation",
+        "expected_driver",
+        "driver_ok",
+        "board",
+        "ip",
+        "firmware",
+        "bars",
+        "vram_bar",
+        "small_bar",
+        "rebar",
+        "link",
+        "flags",
+        "warnings"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{4}:[0-9a-f]{4}$"
+        },
+        "vendor_id": {
+          "type": "integer"
+        },
+        "device_id": {
+          "type": "integer"
+        },
+        "subvendor_id": {
+          "type": "integer"
+        },
+        "subdevice_id": {
+          "type": "integer"
+        },
+        "class_code": {
+          "type": "integer"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "attached_driver": {
+          "$ref": "#/$defs/driver"
+        },
+        "generation": {
+          "type": "object",
+          "required": [
+            "name",
+            "variant",
+            "marketing",
+            "family"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "variant": {
+              "type": "string"
+            },
+            "marketing": {
+              "type": "string"
+            },
+            "family": {
+              "type": "string"
+            }
+          }
+        },
+        "expected_driver": {
+          "type": "string"
+        },
+        "driver_ok": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "board": {
+          "type": "object",
+          "required": [
+            "subsystem",
+            "decorator"
+          ],
+          "properties": {
+            "subsystem": {
+              "type": "string"
+            },
+            "decorator": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "ip": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "IP block versions by name; graphics, media and display are the common names, a provider may add others",
+          "additionalProperties": {
+            "$ref": "#/$defs/ipversion"
+          }
+        },
+        "firmware": {
+          "type": "object",
+          "description": "firmware entries by name; the names are the provider's",
+          "additionalProperties": {
+            "$ref": "#/$defs/firmware_entry"
+          }
+        },
+        "bars": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/bar"
+          }
+        },
+        "vram_bar": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "register": {
+              "type": "string"
+            },
+            "size_bytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "small_bar": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "rebar": {
+          "type": "object",
+          "required": [
+            "capable",
+            "current_bytes",
+            "applied"
+          ],
+          "properties": {
+            "capable": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "current_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "applied": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        },
+        "link": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "width": {
+              "type": "integer"
+            },
+            "max_width": {
+              "type": "integer"
+            },
+            "speed_gts": {
+              "type": "number"
+            },
+            "max_speed_gts": {
+              "type": "number"
+            }
+          }
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/flag"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/warning"
+          }
+        }
+      }
+    },
+    "unsupported": {
+      "type": "object",
+      "required": [
+        "id",
+        "vendor_id",
+        "device_id",
+        "unit",
+        "attached_driver",
+        "message"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "vendor_id": {
+          "type": "integer"
+        },
+        "device_id": {
+          "type": "integer"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "attached_driver": {
+          "$ref": "#/$defs/driver"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "host": {
+      "type": "object",
+      "required": [
+        "arch"
+      ],
+      "properties": {
+        "arch": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

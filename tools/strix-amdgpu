@@ -501,10 +501,13 @@ cmd_load() {
 		fi
 	fi
 	fi
+	[ -n "$DRYRUN" ] || kld_check   # a refusal here must not leave a "loading" guard behind
 	if [ -z "$DRYRUN" ] && ! guard_set loading "amdgpu was being loaded"; then
 		feedback "the boot guard could not be recorded in $STATE, so amdgpu was not loaded." "check that $STATE is writable and has free space, then run: strix-amdgpu load"
 		die 1 "cannot record the boot guard" "check $STATE"
 	fi
+	[ -n "$DRYRUN" ] || { command -v sync >/dev/null 2>&1 && sync; }   # the guard is on disk before the module can hang the machine
+	[ -n "$DRYRUN" ] || { kld_loaded amdgpu || PM_DMESG_MARK=$(dmesg 2>/dev/null | tail -n 1); export PM_DMESG_MARK; }
 	kld_load || { [ -n "$DRYRUN" ] || guard_mark failed "the module did not load (see dmesg)"; feedback "the module did not load." "check dmesg, then run: strix-amdgpu status"; die 1 "kldload failed" "dmesg | tail"; }
 	[ -z "$DRYRUN" ] || return 0
 	_pso=$(panel_state) || { _r=$?; guard_mark unconfirmed "the panel check did not complete"; say "the panel check did not complete; the next boot will not load amdgpu until it is confirmed: strix-amdgpu load" >&2; exit $_r; }

@@ -67,7 +67,26 @@ kb_lld() { grep -aq 'Linker: LLD' "$1"; }
 #   module ARCH K IDENT SIZE SHA256 FILE
 # and the FILE archives (tar, the four modules). An exact match on arch, K and ident is used
 # instead of a build; a match whose size or sha256 differs is refused, never skipped.
+# Authenticity: sha256 values in the index prove the archive is the one the index names, not that
+# the index is ours. When the package carries a public key (share/strix-amdgpu/prebuilt.pub), the
+# index must come with index.sig, an openssl sha256 signature over it, and a missing or wrong one is
+# refused. Without a key the index is trusted as far as its https:// source is (file:// is the
+# operator's own directory).
 # Returns 0 when OUT and its siblings were filled, 1 when nothing matched.
+kb_pubkey() { # the pinned public key, or nothing; a harness may point at another one
+	if test_harness && [ -n "${STRIX_PREBUILT_PUBKEY:-}" ]; then printf '%s\n' "$STRIX_PREBUILT_PUBKEY"; return 0; fi
+	[ ! -f "$SHARE/prebuilt.pub" ] || printf '%s\n' "$SHARE/prebuilt.pub"
+}
+# kb_index URL: fetch the index into $WORK/pre/index and, with a pinned key, verify its signature.
+# 1: no index; dies (4) on a missing or bad signature or an unusable key.
+kb_index() {
+	fetch_url "$1/index" "$WORK/pre/index" 65536 || return 1
+	_kp=$(kb_pubkey); [ -n "$_kp" ] || return 0
+	command -v openssl >/dev/null 2>&1 || die 4 "the prebuilt index must be verified and openssl is not installed; refused" "install openssl, or unset STRIX_PREBUILT_URL to build from source"
+	fetch_url "$1/index.sig" "$WORK/pre/index.sig" 4096 || die 4 "the prebuilt index at $1 has no signature (index.sig); refused" "unset STRIX_PREBUILT_URL to build from source"
+	openssl dgst -sha256 -verify "$_kp" -signature "$WORK/pre/index.sig" "$WORK/pre/index" >/dev/null 2>&1 || { rm -f "$WORK/pre/index"; die 4 "the prebuilt index at $1 failed its signature check; refused" "unset STRIX_PREBUILT_URL to build from source, or report that the source serves a changed index"; }
+	return 0
+}
 kb_prebuilt() { # kb_prebuilt OUTDIR
 	_pod=$1
 	_pu=${STRIX_PREBUILT_URL:-$(pin prebuilt-url)}
@@ -75,7 +94,7 @@ kb_prebuilt() { # kb_prebuilt OUTDIR
 	case $_pu in https://*|file://*) ;; *) die 2 "STRIX_PREBUILT_URL must start with https:// or file:// (got '$_pu')" "unset STRIX_PREBUILT_URL or give a plain URL" ;; esac
 	_pu=${_pu%/}
 	mkdir -p "$WORK/pre"
-	fetch_url "$_pu/index" "$WORK/pre/index" 65536 || { say "no prebuilt index at $_pu; building from source" >&2; return 1; }
+	kb_index "$_pu" || { say "no prebuilt index at $_pu; building from source" >&2; return 1; }
 	_l=$(awk -v a="$K_ARCH" -v k="$K_K" -v i="$K_IDENT" '$1=="module" && $2==a && $3==k && $4==i {print; exit}' "$WORK/pre/index")
 	[ -n "$_l" ] || { say "no prebuilt modules for $K_ARCH kernel $K_K ($K_IDENT); building from source" >&2; return 1; }
 	set -- $_l
@@ -221,7 +240,7 @@ kmod_need_src() {
 	if [ -n "$_pu" ]; then
 		case $_pu in https://*|file://*) ;; *) return 0 ;; esac
 		mkdir -p "$WORK/pre"
-		if fetch_url "${_pu%/}/index" "$WORK/pre/index" 65536; then
+		if kb_index "${_pu%/}"; then
 			awk -v a="$K_ARCH" -v k="$K_K" -v i="$K_IDENT" '$1=="module" && $2==a && $3==k && $4==i {f=1} END{exit !f}' "$WORK/pre/index" && return 1
 		fi
 	fi

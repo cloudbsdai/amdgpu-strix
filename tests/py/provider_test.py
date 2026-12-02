@@ -86,4 +86,49 @@ manifest_error("chip x\n  name X\n", "a chip without an id is refused")
 manifest_error("chip x\n  id nonsense\n", "a malformed id is refused")
 manifest_error("chip x\n  id 1002:150e\n  ip gc\n", "a malformed ip item is refused")
 
+# the vendor-neutral schema proposal: the AMD document validates, and so does Intel's own sample
+import json  # noqa: E402
+import subprocess  # noqa: E402
+from gpuprobe import pciconf, probe  # noqa: E402
+
+schema, validator, intel_sample = sys.argv[3], sys.argv[4], sys.argv[5]
+if os.path.exists(validator):
+    text = ("vgapci0@pci0:195:0:0:\tclass=0x030000 rev=0xc1 hdr=0x00 vendor=0x1002 device=0x150e "
+            "subvendor=0xf111 subdevice=0x0006\n"
+            "    class      = display\n    subclass   = VGA\n"
+            "    bar   [10] = type Prefetchable Memory, range 64, base 0x380000000000, size 268435456, enabled\n")
+    devs = pciconf.parse(text)
+    doc, rc = probe.build_report(devs, p, "amd64", "gpuprobe")
+    check(doc["status"] == "ok" and rc == 0, "the probe core builds an ok document for the AMD device")
+    fd, path = tempfile.mkstemp(prefix="doc", dir=os.environ.get("TMPDIR") or None)
+    os.write(fd, json.dumps(doc).encode())
+    os.close(fd)
+    r = subprocess.run([sys.executable, "-I", "-B", validator, schema, path], capture_output=True, text=True)
+    check(r.returncode == 0, "the AMD document validates against the proposed neutral schema " + r.stdout.strip() + r.stderr.strip())
+    # the shared validator subset only enforces additionalProperties: false, so the schema-valued
+    # additionalProperties of ip and firmware are checked by validating each entry against its definition
+    defs = json.load(open(schema))["$defs"]
+
+    def entry_ok(defname, value):
+        sch = {"$schema": "https://json-schema.org/draft/2020-12/schema", "$ref": "#/$defs/" + defname, "$defs": defs}
+        open(path, "w").write(json.dumps(value))
+        sp = path + ".schema"
+        open(sp, "w").write(json.dumps(sch))
+        try:
+            return subprocess.run([sys.executable, "-I", "-B", validator, sp, path],
+                                  capture_output=True, text=True).returncode == 0
+        finally:
+            os.unlink(sp)
+
+    fwd = doc["devices"][0]["firmware"]
+    check(all(entry_ok("firmware_entry", v) for v in fwd.values()), "every AMD firmware entry is a valid firmware_entry")
+    check(all(entry_ok("ipversion", v) for v in doc["devices"][0]["ip"].values()), "every AMD ip entry is a valid ipversion")
+    check(not entry_ok("firmware_entry", {"fatal": "yes"}), "a malformed firmware entry is refused (negative)")
+    check(not entry_ok("ipversion", {"string": "11.5.0"}), "an ip entry without integer parts is refused (negative)")
+    r = subprocess.run([sys.executable, "-I", "-B", validator, schema, intel_sample], capture_output=True, text=True)
+    check(r.returncode == 0, "the Intel DG2 sample still validates against the proposed schema")
+    os.unlink(path)
+else:
+    check(True, "skipped: the shared validator is not at " + validator)
+
 sys.exit(1 if fails else 0)

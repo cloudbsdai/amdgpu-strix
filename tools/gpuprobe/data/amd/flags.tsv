@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # The amdgpu family base: indexed feature flags. The index is stable; never reuse or renumber.
-# columns: index, name, state, reason. The state is what this package enables by policy.
-0	apu	info	integrated GPU sharing system memory
-1	dgpu	info	discrete GPU with its own VRAM
-2	psp-toc	info	the PSP boots from a TOC image (Strix); no separate SOS image
-3	psp-sos	info	the PSP boots from a SOS image (Navi 33)
-4	vpe	info	video processing engine present
-5	vcn4.0.5	info	VCN 4.0.5 video block
-6	vcn4.0.4	info	VCN 4.0.4 video block
-7	dcn3.5	info	display core next 3.5
-8	dcn3.2	info	display core next 3.2
+# columns: index, name, state, reason. The state is on for a trait the chip has (the probe reads no runtime state).
+0	apu	on	integrated GPU sharing system memory
+1	dgpu	on	discrete GPU with its own VRAM
+2	psp-toc	on	the PSP boots from a TOC image (Strix); no separate SOS image
+3	psp-sos	on	the PSP boots from a SOS image (Navi 33)
+4	vpe	on	video processing engine present
+5	vcn4.0.5	on	VCN 4.0.5 video block
+6	vcn4.0.4	on	VCN 4.0.4 video block
+7	dcn3.5	on	display core next 3.5
+8	dcn3.2	on	display core next 3.2

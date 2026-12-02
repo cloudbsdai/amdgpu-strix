@@ -28,7 +28,7 @@ check_safe() { # check_safe NAME VALUE
 
 # ---- paths -----------------------------------------------------------
 R=${STRIX_ROOT:-}
-R=${R%/}
+while [ "${R%/}" != "$R" ]; do R=${R%/}; done   # "//" and "/" both mean the real system, never a scratch root
 PREFIX=/usr/local   # fixed: the rc script and devd rule name this path
 check_safe STRIX_ROOT "$R"
 DEST=$R$PREFIX
@@ -79,7 +79,7 @@ tune_check() {
 	_acc=$(tune_accepted "$1")
 	case $_k in
 	mask)
-		printf '%s\n' "$2" | grep -Eq '^(0x[0-9a-fA-F]{1,8}|[0-9]{1,10})$' || { TUNE_WHY="$1 value '$2' is not a hex (0x...) or decimal number"; return 1; }
+		printf '%s\n' "$2" | grep -Eq '^(0x[0-9a-fA-F]{1,8}|0|[1-9][0-9]{0,9})$' || { TUNE_WHY="$1 value '$2' is not a hex (0x...) or decimal number without leading zeros (030 would read as octal)"; return 1; }
 		_all=0; for _b in $_acc; do _all=$((_all | _b)); done
 		[ $(( $2 & ~_all )) -eq 0 ] || { TUNE_WHY="$1 value '$2' sets bits outside the accepted ones ($_acc)"; return 1; } ;;
 	set)

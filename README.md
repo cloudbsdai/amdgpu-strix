@@ -41,7 +41,7 @@ What it does:
    refuses archives with odd names, links or devices, and unpacks it.
 3. Matches the module to the running kernel exactly. CURRENT has no stable kernel interface,
    so the key is architecture, `uname -K` and the kernel ident. A published prebuilt archive for
-   exactly that kernel is used if there is one (sha256 checked); otherwise amdgpu.ko, drm.ko, ttm.ko
+   exactly that kernel is used if there is one (sha256 checked, and the index signature when the package carries a public key); otherwise amdgpu.ko, drm.ko, ttm.ko
    and dmabuf.ko are built with the base compiler and LLD from the pinned drm-kmod source, with the
    overlay patches, against kernel source of the same version (`/usr/src` if it matches, else the
    source archive the release offers). Without a network or a matching source it stops and says what to do.
