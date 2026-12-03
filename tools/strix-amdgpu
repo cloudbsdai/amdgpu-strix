@@ -403,8 +403,8 @@ cmd_check() {
 	kernel_key
 	_k=no; [ -n "$(kmod_prebuilt_line)" ] && _k=prebuilt; [ $_k = no ] && [ -n "$(kmod_src_line)" ] && _k=build
 	if [ -n "$JSON" ]; then
-		printf '{"schema":1,"version":%s,"supported":%s,"accepted":%s,"vendor":%s,"device":%s,"subsystem":%s,"board":%s,"chip":%s,"target":%s,"ip":%s,"firmware_set":%s,"kernel":{"arch":%s,"k":%s,"ident":%s,"module":%s}}\n' \
-			"$(jver)" "$(jbool $_s)" "$(jbool $_ok)" "$(jstr "$HW_VENDOR")" "$(jstr "$HW_DEVICE")" "$(jstr "$HW_SUBSYS")" "$(jstr "$([ $_s = 1 ] && board_label "$CHIP" "$HW_SUBSYS" || echo none)")" "$(jstr "$CHIP")" "$(jstr "$CHIP_TARGET")" "$([ $_s = 1 ] && chip_ip_json "$CHIP" || echo '{}')" "$(jstr "$FWSET")" "$(jstr "$K_ARCH")" "$K_K" "$(jstr "$K_IDENT")" "$(jstr $_k)"
+		printf '{"schema":1,"version":%s,"supported":%s,"accepted":%s,"vendor":%s,"device":%s,"subsystem":%s,"board":%s,"family":%s,"chip":%s,"target":%s,"ip":%s,"firmware_set":%s,"kernel":{"arch":%s,"k":%s,"ident":%s,"module":%s}}\n' \
+			"$(jver)" "$(jbool $_s)" "$(jbool $_ok)" "$(jstr "$HW_VENDOR")" "$(jstr "$HW_DEVICE")" "$(jstr "$HW_SUBSYS")" "$(jstr "$([ $_s = 1 ] && board_label "$CHIP" "$HW_SUBSYS" || echo none)")" "$(fam_json "$HW_VENDOR:$HW_DEVICE")" "$(jstr "$CHIP")" "$(jstr "$CHIP_TARGET")" "$([ $_s = 1 ] && chip_ip_json "$CHIP" || echo '{}')" "$(jstr "$FWSET")" "$(jstr "$K_ARCH")" "$K_K" "$(jstr "$K_IDENT")" "$(jstr $_k)"
 	else
 		if [ $_s = 1 ]; then say "$CHIP_NAME $HW_VENDOR:$HW_DEVICE found ($CHIP_TARGET target), board: $(board_label "$CHIP" "$HW_SUBSYS")"; else say "no supported device found"; fi
 		[ $_s = 1 ] && [ $_ok = 0 ] && say "it is a test device: pass --test-device to use it"

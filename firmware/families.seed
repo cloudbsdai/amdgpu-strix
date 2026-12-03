@@ -1,0 +1,22 @@
+# The AMD display devices this package knows by name, curated and validated against its sources by
+# tools/gen-families.sh (a seed ID that is missing from pci.ids, a chip symbol Mesa does not have, or a GC
+# version with no firmware names fails the generator). One line per ID:
+#   id VENDOR:DEVICE chip KEY status supported|test|recognized gc GC|unknown basis BASIS [mesa CHIP_SYMBOL]
+# status: supported = this package pins a firmware set for it (a chip in devices.manifest); test = a test
+# target (--test-device); recognized = known, but this package has no pinned firmware set for it yet.
+# basis (how the GC version was derived, never from one machine):
+#   mesa-gfx-name      the Mesa gfx name of the chip (gfx1150 = GC 11.5.0)
+#   mesa-device-table  the family constant of the ID in Mesa's amdgpu_devices.c
+#   package-manifest   this package's own manifest (the RX 7600 test target)
+#   inferred           the firmware tree has files for it and the name pairs with a known chip
+#   none               no source gives it; the GC version must come from IP discovery at run time
+id 1002:150e chip strix1      status supported  gc 11.5.0 basis mesa-gfx-name mesa CHIP_STRIX1
+id 1002:1586 chip strix_halo  status recognized gc 11.5.1 basis mesa-gfx-name mesa CHIP_STRIX_HALO
+id 1002:1114 chip krackan1    status recognized gc 11.5.2 basis mesa-gfx-name mesa CHIP_KRACKAN1
+id 1002:1902 chip krackan2    status recognized gc unknown basis none
+id 1002:15bf chip phoenix1    status recognized gc 11.0.1 basis mesa-device-table mesa CHIP_PHOENIX
+id 1002:15c8 chip phoenix2    status recognized gc 11.0.4 basis inferred mesa CHIP_PHOENIX2
+id 1002:164f chip phoenix     status recognized gc unknown basis none
+id 1002:1900 chip hawkpoint1  status recognized gc unknown basis none
+id 1002:1901 chip hawkpoint2  status recognized gc unknown basis none
+id 1002:7480 chip navi33      status test       gc 11.0.2 basis package-manifest mesa CHIP_NAVI33

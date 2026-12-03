@@ -954,6 +954,78 @@ ipcheck() { awk -v M="$SRC/firmware/devices.manifest" '
 t "every chip lists firmware files for each of its own IP versions" ipcheck
 t "the Strix ISP is IP 4.1.0 and no isp_4_1_1 file is pinned" sh -c 'grep -q "isp=4.1.0" "$1" && ! grep -q "isp_4_1_1" "$1"' x "$SRC/firmware/devices.manifest"
 
+echo "== 9. the family table: sources, every family ID, an unknown ID, the runtime IP cross-check"
+FT=$SRC/firmware/families.table
+t "the table records pci.ids with its version" grep -q "^source pci.ids [0-9][0-9.]* sha256 [0-9a-f]\{64\}$" "$FT"
+t "the table records the Mesa AMD tables with a full revision and licence" grep -q "^source mesa-amd-tables [0-9a-f]\{40\} files .* licence MIT$" "$FT"
+t "the table records the linux-firmware revision and name count" grep -q "^source linux-firmware [0-9a-f]\{40\} names [0-9][0-9]* file " "$FT"
+t "the firmware name list is names only and carries its revision" sh -c 'grep -q "^# linux-firmware-revision [0-9a-f]\{40\}$" "$1" && ! grep -v "^#" "$1" | grep -qv "^[a-z0-9_]*\.bin$"' x "$SRC/firmware/amdgpu-fwnames.txt"
+t "the pinned firmware revision is the manifest's" sh -c '[ "$(sed -n "s/^source linux-firmware \([0-9a-f]*\) .*/\1/p" "$1")" = "$(sed -n "s/^revision //p" "$2" | sed -n 1p)" ]' x "$FT" "$SRC/firmware/devices.manifest"
+t "no Linux or GPL driver table is named as a source" sh -c '! grep -qiE "linux.*(pci|amdgpu_drv|drivers/gpu)|gpl" "$1"' x "$FT"
+GEN=$SRC/tools/gen-families.sh
+if [ -r /usr/local/share/hwdata/pci.ids ] && [ -d "${STRIX_MESA_DIR:-$HOME/work/gb10/mesa-fork/mesa-cloudbsd}/src/amd/common" ]; then
+	OUT=$(sh "$GEN" --out "$T/fam.regen" 2>&1); RC=$?
+	t "the generator runs from the three sources (0)" rc 0
+	t "the shipped table is what the generator writes from its sources" cmp -s "$T/fam.regen" "$FT"
+	printf 'id 1002:ffff chip nothing status recognized gc unknown basis none\n' > "$T/seed.badid"
+	OUT=$(sh "$GEN" --seed "$T/seed.badid" --out "$T/fam.bad" 2>&1); RC=$?
+	t "a seed ID that pci.ids does not list fails the generator (1)" rc 1
+	t "unknown seed ID: says it is not in pci.ids" has "is not in pci.ids"
+	t "failed generator writes nothing" absent "$T/fam.bad"
+	printf 'id 1002:150e chip strix1 status supported gc 11.5.1 basis mesa-gfx-name mesa CHIP_STRIX1\n' > "$T/seed.badgfx"
+	OUT=$(sh "$GEN" --seed "$T/seed.badgfx" --out "$T/fam.bad" 2>&1); RC=$?
+	t "a GC version that Mesa's gfx name for the chip contradicts fails (1)" rc 1
+	t "contradicting GC: says what Mesa names" has "Mesa names CHIP_STRIX1 'gfx1150'"
+	printf 'id 1002:150e chip strix1 status supported gc 11.9.9 basis none\n' > "$T/seed.badfw"
+	OUT=$(sh "$GEN" --seed "$T/seed.badfw" --out "$T/fam.bad" 2>&1); RC=$?
+	t "a GC version with no firmware names fails (1)" rc 1
+	t "no firmware names: says so" has "no gc_11_9_9_pfp.bin"
+	printf 'id 1002:150e chip strix1 status supported gc 11.5.0 basis mesa-gfx-name mesa CHIP_NOSUCH\n' > "$T/seed.badsym"
+	OUT=$(sh "$GEN" --seed "$T/seed.badsym" --out "$T/fam.bad" 2>&1); RC=$?
+	t "a chip symbol Mesa does not have fails (1)" rc 1
+	OUT=$(sh "$GEN" --pci-ids "$T/nosuch.ids" --out "$T/fam.bad" 2>&1); RC=$?
+	t "a missing source is a usage-level refusal (2)" rc 2
+fi
+mkpci() { printf 'hostb0@pci0:0:0:0:\tclass=0x060000 rev=0x00 hdr=0x00 vendor=0x1022 device=0x1507 subvendor=0x1234 subdevice=0x5678\nnone0@pci0:9:0:0:\tclass=0x038000 rev=0x00 hdr=0x00 vendor=0x1002 device=0x%s subvendor=0x1234 subdevice=0x5678\n' "$1" > "$T/pci.$1"; }
+for id in $(awk '$1=="id"{sub(/1002:/, "", $2); print $2}' "$FT"); do
+	mkpci "$id"; line=$(grep "^id 1002:$id " "$FT"); st=$(printf '%s\n' "$line" | awk '{print $6}'); nm=$(printf '%s\n' "$line" | sed 's/.* name //'); chip=$(printf '%s\n' "$line" | awk '{print $4}')
+	newroot; XENV="STRIX_PCI_FILE=$T/pci.$id"; run --json check
+	t "family ID $id: check reports it as known" has '"family":{"known":true'
+	t "family ID $id: check reports the chip $chip and status $st" has "\"chip\":\"$chip\",\"status\":\"$st\""
+	newroot; XENV="STRIX_PCI_FILE=$T/pci.$id"; run install
+	case $st in
+	supported) t "family ID $id: a supported chip installs (0)" rc 0 ;;
+	test)
+		t "family ID $id: a test chip is refused without --test-device (3)" rc 3
+		t "family ID $id: the refusal says it is a test device" has "a test device"
+		newroot; XENV="STRIX_PCI_FILE=$T/pci.$id"; run --test-device install
+		t "family ID $id: a test chip installs with --test-device (0)" rc 0 ;;
+	recognized)
+		t "family ID $id: a recognized chip is refused (3)" rc 3
+		t "family ID $id: says it is recognized as its name" has "is recognized as $nm"
+		t "family ID $id: says there is no pinned firmware set" has "no pinned firmware set"
+		t "family ID $id: nothing was changed" absent "$ROOT/boot"
+		t "family ID $id: gives a next step" has "next:" ;;
+	esac
+done
+mkpci ffff; newroot; XENV="STRIX_PCI_FILE=$T/pci.ffff"; run install
+t "an unknown 1002 ID is refused (3)" rc 3
+t "unknown ID: says it is not a known AMD GPU ID" has "is not a known AMD GPU ID"
+t "unknown ID: names the sources it was checked against" has "pci.ids "
+t "unknown ID: nothing was changed" absent "$ROOT/boot"
+t "unknown ID: gives a next step" has "next:"
+newroot; XENV="STRIX_PCI_FILE=$T/pci.ffff"; run --json check
+t "unknown ID: check says the family is not known" has '"family":{"known":false}'
+# the runtime IP version is the family key: a display core of another DCN than the table's means unconfirmed
+printf '[drm] amdgpu kernel modesetting enabled.\n[drm] Display Core v3.2.369 initialized on DCN 3.1\n[drm] Initialized amdgpu 3.57.0 20150101 for drmn0 on minor 0\nfb0: amdgpudrmfb frame buffer device\n' > "$T/dm.dcn31"
+inst; XENV="FAKE_DMESG=$T/dm.dcn31"; run load
+t "a display core of another DCN version than the table's is unconfirmed, not lit (0)" rc 0
+t "DCN mismatch: says what the display core reports" has "reports DCN 3.1"
+t "DCN mismatch: leaves the boot guard" test -f "$ROOT/$S/boot-guard"
+t "DCN mismatch: evidence records both versions" grep -q "ip-check dcn observed 3.1 expected 3.5.0" "$ROOT/$S/panel.evidence"
+inst; XENV=; run load
+t "the matching DCN is recorded as such" grep -q "ip-check dcn observed 3.5 expected 3.5.0" "$ROOT/$S/panel.evidence"
+
 echo "== 6. the stubs are gone"
 t "the real providers do not say not implemented" sh -c "! grep -rq 'not implemented\|not written yet\|not available yet' $SRC/tools/providers $SRC/README.md $SRC/man"
 
