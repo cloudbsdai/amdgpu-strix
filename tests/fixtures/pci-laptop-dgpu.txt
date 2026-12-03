@@ -1,0 +1,10 @@
+hostb0@pci0:0:0:0:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1022 device=0x1507 subvendor=0xf111 subdevice=0x000d
+vgapci0@pci0:194:0:0:	class=0x030000 rev=0xa1 hdr=0x00 vendor=0x10de device=0x2d58 subvendor=0xf111 subdevice=0x000e
+    vendor     = 'NVIDIA Corporation'
+    device     = 'GB206M [GeForce RTX 5070 Max-Q / Mobile]'
+    class      = display
+    subclass   = VGA
+none1@pci0:195:0:0:	class=0x038000 rev=0xc1 hdr=0x00 vendor=0x1002 device=0x150e subvendor=0xf111 subdevice=0x000d
+    vendor     = 'Advanced Micro Devices, Inc. [AMD/ATI]'
+    device     = 'Strix [Radeon 880M / 890M]'
+    class      = display

@@ -18,7 +18,8 @@ chip strix
   flags apu psp-toc vpe vcn4.0.5 dcn3.5
   id 1002:150e
   cpu Ryzen AI 9 HX 370
-  ip gc=11.5.0 dcn=3.5.0 vcn=4.0.5 sdma=6.1.0 psp=14.0.0 smu=14.0.0 vpe=6.1.0
+  ip gc=11.5.0 dcn=3.5.0 vcn=4.0.5 sdma=6.1.0 psp=14.0.0 smu=14.0.0 vpe=6.1.0 isp=4.1.0
+  board f111:000d Framework Computer (observed)
   fwset strix
 chip navi33
   name Radeon RX 7600 (Navi 33)
@@ -42,7 +43,6 @@ file strix sdma_6_1_0.bin 34560 85f9f3714de68eee74cdf4852d709bc36a5c73a00e943b70
 file strix vcn_4_0_5.bin 403856 4481b9b377bc7c06727032b826456f3e8b9f896792c696de77f9bf8018b164c9
 file strix vpe_6_1_0.bin 25984 10a900e43e8633bc1ebe03d2d88f9b3e2f96a43c1961b190023fa1d26423a41a
 file strix dcn_3_5_dmcub.bin 522784 3a8b2c5a2381a725ba8e310d4226da3f519de6ce5e46377c920d2b422e15f14d
-optional strix isp_4_1_1.bin 3859408 f8ab7f5cf10b732a49774b8ac33b0a95a03ff008db167ce119c2e29c93b80932
 optional strix umsch_mm_4_0_0.bin 386656 6062fdd774e89251d5990df6bf4eb0cf546ce8e26beae1667bcdbdfc6f93c7f8
 file navi33 psp_13_0_7_sos.bin 248496 94db505fa6482f258c33a0a8d412050f6d843ab4ada368252e988f82f8a26fa8
 file navi33 psp_13_0_7_ta.bin 246784 0b7fc5a0bea6e3559df9791a57ae5a648ec6246679f8f8a6bc27defb2aa7a75e

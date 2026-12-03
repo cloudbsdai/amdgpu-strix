@@ -36,7 +36,7 @@ fi
 
 if [ -n "${STRIX_PCI_FILE:-}" ]; then pci=$(cat "$STRIX_PCI_FILE"); else pci=$(pciconf -l 2>/dev/null); fi
 printf '%s\n' "$pci" | grep -Eq 'class=0x03[0-9a-f]{4}.*vendor=0x1002' ||
-	fail "no AMD GPU found; this installer is for the Framework Laptop 16 (Radeon 890M, Strix Point) only" "nothing to do on this machine" 3
+	fail "no AMD GPU found; this installer is for machines with a Radeon 890M (Strix Point)" "nothing to do on this machine" 3
 
 case $URL in https://*|file://*) ;; *) fail "STRIX_URL must start with https:// or file://" "unset STRIX_URL" 2 ;; esac
 W=$(mktemp -d "${TMPDIR:-/var/tmp}/strix-install.XXXXXX") || fail "cannot create a work directory" "set TMPDIR to a writable directory"

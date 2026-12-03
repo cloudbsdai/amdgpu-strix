@@ -211,6 +211,12 @@ CHIP= CHIP_NAME= CHIP_TARGET= FWSET=
 chip_select() {
 	CHIP=$1; CHIP_NAME=$(chip_field "$1" name); CHIP_TARGET=$(chip_field "$1" target); FWSET=$(chip_field "$1" fwset)
 }
+# board decorators: "board SUBVENDOR:SUBDEVICE LABEL" lines inside a chip. A board only adds a
+# label; no chip needs one, and an unknown board is the plain family base ("generic").
+board_label() { # board_label CHIP SUBVENDOR:SUBDEVICE
+	_bl=$(awk -v c="$1" -v s="$2" '$1=="chip"{cur=$2; next} cur==c && $1=="board" && $2==s { $1=$2=""; sub(/^ +/,""); print; exit }' "$MANIFEST")
+	printf '%s\n' "${_bl:-generic}"
+}
 chip_ip_json() { # {"gc":"11.5.0",...} from the chip's ip line
 	printf '{'; _first=1
 	for _kv in $(chip_field "$1" ip); do
@@ -239,26 +245,27 @@ TESTDEV=
 # table lists (product chips first), then a chip's cpu pattern as a fallback.
 # Sets HW_*, and selects the chip.
 hw_resolve() {
-	HW_VENDOR= HW_DEVICE= HW_STRIX=0 HW_CHIP=
+	HW_VENDOR= HW_DEVICE= HW_SUBSYS= HW_STRIX=0 HW_CHIP=
 	_cpu=$(cpu_model)
 	_pcilist=$(pci_list) || exit $?
-	_amd=$(printf '%s\n' "$_pcilist" | awk '$1=="1002" && substr($3,1,2)=="03" {print $1, $2}')
+	_amd=$(printf '%s\n' "$_pcilist" | awk '$1=="1002" && substr($3,1,2)=="03" {print $1, $2, ($4 == "" ? "0000" : $4), ($5 == "" ? "0000" : $5)}')
 	[ -n "$_amd" ] || return 1
 	for _pass in product test; do
 		for _c in $(tbl_chips); do
 			[ "$(chip_field "$_c" target)" = $_pass ] || continue
-			while read _v _d; do
+			while read _v _d _sv _sd; do
 				for _i in $(chip_field "$_c" id); do
-					[ "$_i" = "$_v:$_d" ] && { HW_VENDOR=$_v HW_DEVICE=$_d HW_CHIP=$_c; chip_select "$_c"; HW_STRIX=1; return 0; }
+					[ "$_i" = "$_v:$_d" ] && { HW_VENDOR=$_v HW_DEVICE=$_d HW_SUBSYS=$_sv:$_sd HW_CHIP=$_c; chip_select "$_c"; HW_STRIX=1; return 0; }
 				done
 			done <<EOT
 $_amd
 EOT
 		done
 	done
-	read HW_VENDOR HW_DEVICE <<EOT
+	read HW_VENDOR HW_DEVICE _sv _sd <<EOT
 $_amd
 EOT
+	HW_SUBSYS=$_sv:$_sd
 	for _c in $(tbl_chips); do
 		_re=$(chip_field "$_c" cpu)
 		if [ -n "$_re" ] && printf '%s\n' "$_cpu" | grep -Eq -- "$_re"; then HW_CHIP=$_c; chip_select "$_c"; HW_STRIX=1; return 0; fi
@@ -269,9 +276,9 @@ EOT
 gate_hardware() {
 	if ! hw_resolve; then
 		if [ -n "$HW_VENDOR" ]; then
-			die 3 "AMD display device $HW_VENDOR:$HW_DEVICE is not in this package's supported-device table" "this package supports the Radeon 890M (Strix Point, Framework Laptop 16) only"
+			die 3 "AMD display device $HW_VENDOR:$HW_DEVICE is not in this package's supported-device table" "this package supports the Radeon 890M (Strix Point) in any machine that has it"
 		fi
-		die 3 "no Radeon 890M (Strix Point) found; this package supports the Framework Laptop 16 (Ryzen AI 9 HX 370) only" "nothing to do on this machine"
+		die 3 "no Radeon 890M (Strix Point) found; this package supports the Radeon 890M (Strix Point), whatever machine it is in" "nothing to do on this machine"
 	fi
 	if [ "$CHIP_TARGET" = test ]; then
 		[ -n "$TESTDEV" ] || die 3 "found $CHIP_NAME ($HW_VENDOR:$HW_DEVICE): a test device, not the product target (Radeon 890M, Strix Point)" "to test the package on it, run again with --test-device"
