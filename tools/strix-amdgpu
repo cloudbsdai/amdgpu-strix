@@ -403,10 +403,10 @@ cmd_check() {
 	kernel_key
 	_k=no; [ -n "$(kmod_prebuilt_line)" ] && _k=prebuilt; [ $_k = no ] && [ -n "$(kmod_src_line)" ] && _k=build
 	if [ -n "$JSON" ]; then
-		printf '{"schema":1,"version":%s,"supported":%s,"accepted":%s,"vendor":%s,"device":%s,"chip":%s,"target":%s,"ip":%s,"firmware_set":%s,"kernel":{"arch":%s,"k":%s,"ident":%s,"module":%s}}\n' \
-			"$(jver)" "$(jbool $_s)" "$(jbool $_ok)" "$(jstr "$HW_VENDOR")" "$(jstr "$HW_DEVICE")" "$(jstr "$CHIP")" "$(jstr "$CHIP_TARGET")" "$([ $_s = 1 ] && chip_ip_json "$CHIP" || echo '{}')" "$(jstr "$FWSET")" "$(jstr "$K_ARCH")" "$K_K" "$(jstr "$K_IDENT")" "$(jstr $_k)"
+		printf '{"schema":1,"version":%s,"supported":%s,"accepted":%s,"vendor":%s,"device":%s,"subsystem":%s,"board":%s,"chip":%s,"target":%s,"ip":%s,"firmware_set":%s,"kernel":{"arch":%s,"k":%s,"ident":%s,"module":%s}}\n' \
+			"$(jver)" "$(jbool $_s)" "$(jbool $_ok)" "$(jstr "$HW_VENDOR")" "$(jstr "$HW_DEVICE")" "$(jstr "$HW_SUBSYS")" "$(jstr "$([ $_s = 1 ] && board_label "$CHIP" "$HW_SUBSYS" || echo none)")" "$(jstr "$CHIP")" "$(jstr "$CHIP_TARGET")" "$([ $_s = 1 ] && chip_ip_json "$CHIP" || echo '{}')" "$(jstr "$FWSET")" "$(jstr "$K_ARCH")" "$K_K" "$(jstr "$K_IDENT")" "$(jstr $_k)"
 	else
-		if [ $_s = 1 ]; then say "$CHIP_NAME $HW_VENDOR:$HW_DEVICE found ($CHIP_TARGET target)"; else say "no supported device found"; fi
+		if [ $_s = 1 ]; then say "$CHIP_NAME $HW_VENDOR:$HW_DEVICE found ($CHIP_TARGET target), board: $(board_label "$CHIP" "$HW_SUBSYS")"; else say "no supported device found"; fi
 		[ $_s = 1 ] && [ $_ok = 0 ] && say "it is a test device: pass --test-device to use it"
 		say "kernel $K_ARCH $K_K ($K_IDENT): module $_k"
 	fi
@@ -431,8 +431,8 @@ cmd_status() {
 	_total=$(man_files | wc -l | tr -d ' ')
 	if [ -n "$JSON" ]; then
 		_miss=; for _n in $FW_BAD; do _miss="$_miss${_miss:+,}$(jstr "$_n")"; done
-		printf '{"schema":1,"version":%s,"hardware":{"supported":%s,"vendor":%s,"device":%s,"chip":%s,"target":%s,"ip":%s},"installed":%s,"mode":%s,"kernel":{"arch":%s,"k":%s,"ident":%s,"matches_install":%s},"firmware":{"revision":%s,"files":%s,"verified":%s,"bad":[%s]},"last_error":%s,"next":%s}\n' \
-			"$(jver)" "$(jbool $_hw)" "$(jstr "$HW_VENDOR")" "$(jstr "$HW_DEVICE")" "$(jstr "$_chip")" "$(jstr "$CHIP_TARGET")" "$(chip_ip_json "$_chip")" "$(jbool $_inst)" "$(jstr "$_mode")" \
+		printf '{"schema":1,"version":%s,"hardware":{"supported":%s,"vendor":%s,"device":%s,"subsystem":%s,"board":%s,"chip":%s,"target":%s,"ip":%s},"installed":%s,"mode":%s,"kernel":{"arch":%s,"k":%s,"ident":%s,"matches_install":%s},"firmware":{"revision":%s,"files":%s,"verified":%s,"bad":[%s]},"last_error":%s,"next":%s}\n' \
+			"$(jver)" "$(jbool $_hw)" "$(jstr "$HW_VENDOR")" "$(jstr "$HW_DEVICE")" "$(jstr "${HW_SUBSYS:-}")" "$(jstr "$([ $_hw = 1 ] && board_label "$_chip" "$HW_SUBSYS" || echo none)")" "$(jstr "$_chip")" "$(jstr "$CHIP_TARGET")" "$(chip_ip_json "$_chip")" "$(jbool $_inst)" "$(jstr "$_mode")" \
 			"$(jstr "$K_ARCH")" "$K_K" "$(jstr "$K_IDENT")" "$(jbool $_match)" "$(jstr "$(man_revision)")" "$_total" "$(jbool $_fwok)" "$_miss" "$(jstr "$_err")" "$(jstr "$_nx")"
 	else
 		say "version $VERSION"

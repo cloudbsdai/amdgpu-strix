@@ -324,11 +324,11 @@ for kind in flip trunc grow huge empty; do
 done
 newroot; cp_server; break_fw gone gc_11_5_0_rlc.bin; XENV="STRIX_URL=file://$T/srv"; run install
 t "required firmware missing at the source: refused (5)" rc 5
-newroot; cp_server; break_fw gone isp_4_1_1.bin; XENV="STRIX_URL=file://$T/srv"; run install
+newroot; cp_server; break_fw gone umsch_mm_4_0_0.bin; XENV="STRIX_URL=file://$T/srv"; run install
 t "optional firmware missing at the source: still installs" rc 0
-t "the optional file is simply absent" absent "$ROOT/$FW/isp_4_1_1.bin"
-newroot; cp_server; break_fw flip isp_4_1_1.bin; XENV="STRIX_URL=file://$T/srv"; run install
-t "optional firmware that fails its hash is skipped, not installed" absent "$ROOT/$FW/isp_4_1_1.bin"
+t "the optional file is simply absent" absent "$ROOT/$FW/umsch_mm_4_0_0.bin"
+newroot; cp_server; break_fw flip umsch_mm_4_0_0.bin; XENV="STRIX_URL=file://$T/srv"; run install
+t "optional firmware that fails its hash is skipped, not installed" absent "$ROOT/$FW/umsch_mm_4_0_0.bin"
 # modules and sources
 newroot; cp_server; printf 'X' | dd of="$T/srv/kmods/$ARCH-1600030-GENERIC/amdgpu.ko" bs=1 seek=2 conv=notrunc 2>/dev/null
 XENV="STRIX_URL=file://$T/srv"; run install
@@ -507,42 +507,42 @@ t "files-only keeps a full install's state" has '"mode":"full"'
 newroot; run install; rm "${ROOT:?}/etc/rc.conf.d/strix_amdgpu"; run install
 t "boot enable file missing: rerun repairs it, not 'already installed'" exists "$ROOT/etc/rc.conf.d/strix_amdgpu"
 t "and does not claim nothing to do" hasnt "already installed"
-newroot; cp_server; break_fw gone isp_4_1_1.bin; XENV="STRIX_URL=file://$T/srv"; run install
-cp "$SERVER/firmware/isp_4_1_1.bin" "$T/srv/firmware/"; run firmware
-t "optional file appears later: firmware fetches it" exists "$ROOT/$FW/isp_4_1_1.bin"
+newroot; cp_server; break_fw gone umsch_mm_4_0_0.bin; XENV="STRIX_URL=file://$T/srv"; run install
+cp "$SERVER/firmware/umsch_mm_4_0_0.bin" "$T/srv/firmware/"; run firmware
+t "optional file appears later: firmware fetches it" exists "$ROOT/$FW/umsch_mm_4_0_0.bin"
 run uninstall
 t "firmware fetched after install is removed by uninstall" same "$(nfiles "$ROOT")" 0
 newroot; run install; echo "$T/outside" >> "$ROOT/var/db/strix-amdgpu/dirs"; run uninstall
 t "hostile directory in the state: uninstall refused" rc 1
 t "the outside directory is untouched" exists "$T/outside/keep"
-printf 'junk\n' > "$T/optjunk"; newroot; mkdir -p "$ROOT/$FW"; cp "$T/optjunk" "$ROOT/$FW/isp_4_1_1.bin"; cp_server; break_fw gone isp_4_1_1.bin
+printf 'junk\n' > "$T/optjunk"; newroot; mkdir -p "$ROOT/$FW"; cp "$T/optjunk" "$ROOT/$FW/umsch_mm_4_0_0.bin"; cp_server; break_fw gone umsch_mm_4_0_0.bin
 XENV="STRIX_URL=file://$T/srv"; run install
-OPTH=$(manhash isp_4_1_1.bin)
+OPTH=$(manhash umsch_mm_4_0_0.bin)
 t "a present optional file with a wrong hash and no good copy at the source: install refused (4)" rc 4
-t "that refusal names the file" has "isp_4_1_1.bin"
+t "that refusal names the file" has "umsch_mm_4_0_0.bin"
 t "that refusal gives the expected sha256" has "$OPTH"
 t "that refusal wrote nothing but the file that was there" same "$(nfiles "$ROOT")" 1
 newroot; run install
 t "positive: a present optional file with the right hash loads" rc 0
 run load
 t "positive: load with every firmware file right" rc 0
-printf 'X' | dd of="$ROOT/$FW/isp_4_1_1.bin" bs=1 seek=3 conv=notrunc 2>/dev/null; run load
+printf 'X' | dd of="$ROOT/$FW/umsch_mm_4_0_0.bin" bs=1 seek=3 conv=notrunc 2>/dev/null; run load
 t "a present optional file with a wrong hash (same size) is refused at load (4)" rc 4
-t "load names the optional file" has "isp_4_1_1.bin"
-t "load names it once in a message" same "$(printf '%s\n' "$OUT" | sed -n 1p | grep -o 'isp_4_1_1.bin' | wc -l | tr -d ' ')" 1
-t "load names the firmware directory before the detail" has "firmware in $ROOT/$FW is missing or changed: isp_4_1_1.bin has the wrong sha256"
+t "load names the optional file" has "umsch_mm_4_0_0.bin"
+t "load names it once in a message" same "$(printf '%s\n' "$OUT" | sed -n 1p | grep -o 'umsch_mm_4_0_0.bin' | wc -l | tr -d ' ')" 1
+t "load names the firmware directory before the detail" has "firmware in $ROOT/$FW is missing or changed: umsch_mm_4_0_0.bin has the wrong sha256"
 t "load gives the expected sha256" has "$OPTH"
 t "load did not load the driver" hasnt "would kldload"
 run --json status
 t "status does not call the firmware verified" has '"verified":false'
-cp "$T/optjunk" "$ROOT/$FW/isp_4_1_1.bin"; run load
+cp "$T/optjunk" "$ROOT/$FW/umsch_mm_4_0_0.bin"; run load
 t "a present optional file of the wrong size is refused at load too (4)" rc 4
 t "that names the file and the expected sha256" has "$OPTH"
 run firmware
 t "firmware repairs the bad optional file" rc 0
 run load
 t "after the repair load succeeds" rc 0
-newroot; cp_server; break_fw gone isp_4_1_1.bin; XENV="STRIX_URL=file://$T/srv"; run install; run load
+newroot; cp_server; break_fw gone umsch_mm_4_0_0.bin; XENV="STRIX_URL=file://$T/srv"; run install; run load
 t "positive: an absent optional file still loads" rc 0
 OUT=$(env $BASEENV STRIX_UID=1001 STRIX_ROOT=$ROOT "$TOOL" --dry-run firmware 2>&1); RC=$?
 t "firmware --dry-run needs no root" rc 0

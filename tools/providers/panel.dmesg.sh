@@ -37,6 +37,12 @@ pm_dmesg() {
 	[ -n "$_ln" ] || return 0
 	tail -n +"$((_ln + 1))" "$1" > "$1.scoped" && mv -f "$1.scoped" "$1"
 }
+# The panel evidence must come from the amdgpu instance, not from another GPU in the same machine
+# (an NVIDIA dGPU, a virtual display adapter): the unit name is read from amdgpu's own attach line
+# ("... for drmn1 on minor 1"), never assumed to be 0, and connectors are matched on that unit; backlight
+# nodes named for amdgpu win over other nodes. With no unit in the line, every connector counts and the
+# evidence file says so.
+pm_unit() { printf '%s\n' "$1" | sed -n 's/.* for \(drm[a-z]*[0-9][0-9]*\) .*/\1/p' | sed -n 1p; }
 PM_W=20 PM_CW=30
 pm_wait() { # PM_W: seconds to wait for the driver to attach; PM_CW: for a connector and the backlight
 	rt_table_ok || die 1 "the tunables table is broken: $TUNE_WHY" "reinstall the package"
@@ -48,7 +54,10 @@ pm_backlight_dir() { if test_harness && [ -n "${STRIX_BACKLIGHT_DIR:-}" ]; then 
 # "unreadable NODE" (a node exists and its brightness cannot be read)
 pm_backlight() {
 	_bd=$(pm_backlight_dir); _any=; _bad=
-	for _n in "$_bd"/*; do
+	_list="$_bd"/*
+	# nodes named for amdgpu win over any other GPU's backlight (a dGPU or virtual adapter may have its own)
+	for _n in "$_bd"/amdgpu*; do [ -e "$_n" ] && { _list="$_bd"/amdgpu*; break; }; done
+	for _n in $_list; do
 		[ -e "$_n" ] || continue
 		_any=1
 		_o=$(backlight -f "$_n" 2>/dev/null) || { _bad=$_n; continue; }
@@ -84,17 +93,25 @@ panel_state() {
 		return 0
 	fi
 	# phase 2: a connector and the backlight can come up after the display core; wait for them
-	_i=0; _cn=; _bl=none; _sunk=
+	_i=0; _cn=; _bl=none; _sunk=; _int=0
+	_unit=$(pm_unit "$_ao"); _bound=unit-unknown
 	while :; do
-		if sysctl -a > "$_t/sysctl" 2>/dev/null && [ -s "$_t/sysctl" ]; then _sunk=; _cn=$(pm_scan connector "$_t/sysctl"); else _sunk=1; _cn=; fi
+		if sysctl -a > "$_t/sysctl" 2>/dev/null && [ -s "$_t/sysctl" ]; then
+			_sunk=; _src=$_t/sysctl; _bound=unit-unknown
+			if [ -n "$_unit" ] && grep -qF -- ".$_unit." "$_t/sysctl"; then grep -F -- ".$_unit." "$_t/sysctl" > "$_t/sysctl.unit"; _src=$_t/sysctl.unit; _bound=$_unit; fi
+			_cn=$(pm_scan connector "$_src")
+			# an internal panel (eDP, LVDS, DSI) needs a backlight; an external display alone does not
+			_int=$(printf '%s\n' "$_cn" | grep -Ec '(eDP|LVDS|DSI)-')
+		else _sunk=1; _cn=; fi
 		_bl=$(pm_backlight)
 		if [ -n "$_af" ] || [ -n "$_df" ] || [ -z "$_ao" ] || [ -z "$_do" ]; then _cw=0; break; fi   # already failed: nothing to wait for
-		[ -z "$_sunk" ] && [ -n "$_cn" ] && case $_bl in ok*|unreadable*) break ;; esac
+		[ -z "$_sunk" ] && [ -n "$_cn" ] && { [ "$_int" = 0 ] || case $_bl in ok*|unreadable*) break ;; esac; } && { [ "$_int" != 0 ] || break; }
 		[ "$_i" -ge "$_cw" ] && break
 		_i=$((_i + 1)); sleep 1
 	done
 	_co=$(pm_scan console "$_t/dmesg")
-	{ printf '%s\n' "$_ao" "$_af" "$_do" "$_df" "$_co" "$_cn"; printf 'backlight %s\n' "$_bl"; } | grep -v '^$' > "$STATE/panel.evidence" 2>/dev/null
+	[ "$_int" != 0 ] || [ -z "$_cn" ] || _bl=external-only
+	{ printf '%s\n' "$_ao" "$_af" "$_do" "$_df" "$_co" "$_cn"; printf 'bound-to %s\n' "$_bound"; printf 'backlight %s\n' "$_bl"; } | grep -v '^$' > "$STATE/panel.evidence" 2>/dev/null
 	rm -rf "${_t:?}"
 	_st=lit
 	_why=
@@ -109,6 +126,7 @@ panel_state() {
 		_st=dark; _why="$_why no connector reports connected (waited ${_cw}s for one);"
 	fi
 	case $_bl in
+	external-only) ;;
 	none) _st=dark; _why="$_why no backlight device exists (waited ${_cw}s);" ;;
 	zero*) _st=dark; _why="$_why the backlight ${_bl#zero } reads brightness 0;" ;;
 	unreadable*) [ "$_st" = dark ] || _st=unknown; _why="$_why the backlight ${_bl#unreadable } cannot be read;" ;;
@@ -116,7 +134,7 @@ panel_state() {
 	printf '%s\n' "$_st"
 	if [ "$_st" = lit ]; then
 		printf 'connector: %s\n' "$(printf '%s' "$_cn" | sed -n 1p)"
-		printf 'backlight: %s brightness %s\n' "$(printf '%s' "$_bl" | cut -d' ' -f2)" "$(printf '%s' "$_bl" | cut -d' ' -f3)"
+		if [ "$_bl" = external-only ]; then printf 'backlight: not needed, only an external display is connected\n'; else printf 'backlight: %s brightness %s\n' "$(printf '%s' "$_bl" | cut -d' ' -f2)" "$(printf '%s' "$_bl" | cut -d' ' -f3)"; fi
 		[ -z "$_co" ] || printf 'console: %s\n' "$(printf '%s' "$_co" | sed -n 1p)"
 	else
 		printf '%s\n' "${_why# }"

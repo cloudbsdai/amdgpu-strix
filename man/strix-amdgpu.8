@@ -19,8 +19,8 @@
 .Op Fl -dry-run | Fl -uninstall | Fl -test-device
 .Sh DESCRIPTION
 .Nm
-sets up the amdgpu display driver on a Framework Laptop 16 with a
-Ryzen AI 9 HX 370 (Radeon 890M, Strix Point) running
+sets up the amdgpu display driver on any machine with a
+Radeon 890M (Strix Point, for example the Ryzen AI 9 HX 370) running
 .Fx
 16-CURRENT.
 It is one package.
@@ -153,10 +153,24 @@ The package carries a table of supported chips in its manifest: a family
 base (shared flags) and, per chip, a decorator with the PCI IDs, a CPU
 pattern,
 feature flags, the expected IP blocks and the firmware set.
-The GPU is resolved from the live PCI list each time; no bus address is used.
+The GPU is resolved from the live PCI list each time, by vendor ID, device ID
+and the display class (0x03, so a "display controller" 0x0380 counts as much as
+a VGA 0x0300); no bus address, card number or position on the bus is used, and
+another GPU in the machine, such as an NVIDIA dGPU, changes nothing.
+A chip may carry
+.Em board
+lines
+.Pq subsystem ID and a label ;
+a board only adds its label to
+.Cm check
+and
+.Cm status ,
+and an unknown board is the plain family base
+.Pq Dq generic .
+No board is required.
 .Bl -tag -width Ds
 .It Radeon 890M (Strix Point)
-The product target (Framework Laptop 16).
+The product target, in any machine that has it.
 .It Radeon RX 7600 (Navi 33)
 A test target only, accepted with
 .Fl -test-device ;
@@ -313,6 +327,15 @@ panel dark.
 If the panel would stay dark it says why, on the console as well, with the
 one-line way back
 .Pq Ic strix-amdgpu uninstall && shutdown -r now .
+The evidence is read from the amdgpu instance only: the driver unit (for example
+drmn1) is taken from amdgpu's own attach line, never assumed to be 0, and only
+that unit's connectors count; a backlight node named for amdgpu is preferred
+over another GPU's.
+If the sysctl tree names no unit, every connector counts, and the evidence says
+so
+.Pq Li bound-to unit-unknown .
+An internal panel (eDP, LVDS, DSI) needs a backlight above zero; a machine with
+only an external display connected is lit without one.
 The matched lines are kept in
 .Pa /var/db/strix-amdgpu/panel.evidence .
 .Sh BOOT GUARD

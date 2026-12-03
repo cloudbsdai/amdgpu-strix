@@ -245,11 +245,11 @@ rm -f "$T/gen2.manifest"; OUT=$(TMPDIR=$T/tmp sh "$SRC/tools/gen-manifest.sh" --
 t "gen-manifest: a required file that cannot be fetched fails (1)" rc 1
 t "gen-manifest: names the file" has "gc_11_5_0_pfp.bin"
 t "gen-manifest: writes nothing when it fails" absent "$T/gen2.manifest"
-sh "$SRC/tools/mkfw.sh" files "$UP/$COMMIT"; rm -f "$UP/$COMMIT/isp_4_1_1.bin"
+sh "$SRC/tools/mkfw.sh" files "$UP/$COMMIT"; rm -f "$UP/$COMMIT/umsch_mm_4_0_0.bin"
 OUT=$(TMPDIR=$T/tmp sh "$SRC/tools/gen-manifest.sh" --commit $COMMIT --manifest "$T/mock.manifest" --url-template "file://$UP/@COMMIT@/@NAME@" --out "$T/gen3.manifest" 2>&1); RC=$?
 t "gen-manifest: an absent optional file is left out (0)" rc 0
-t "gen-manifest: says so" has "isp_4_1_1.bin"
-t "gen-manifest: the line is gone" sh -c "! grep -q isp_4_1_1 $T/gen3.manifest"
+t "gen-manifest: says so" has "umsch_mm_4_0_0.bin"
+t "gen-manifest: the line is gone" sh -c "! grep -q umsch_mm_4_0_0 $T/gen3.manifest"
 OUT=$(sh "$SRC/tools/gen-manifest.sh" --commit main --manifest "$T/mock.manifest" 2>&1); RC=$?
 t "gen-manifest: a branch name instead of a commit is refused (2)" rc 2
 OUT=$(sh "$SRC/tools/gen-manifest.sh" --manifest "$T/mock.manifest" 2>&1); RC=$?
@@ -932,6 +932,82 @@ t "--help works (0)" rc 0
 t "--help says what it does" has "sign DIR/index"
 t "--help prints no script code" hasnt "here=\$("
 t "--help prints no key path assignment" hasnt "KEY=\${"
+
+echo "== 8. varying configurations: board decorators, dGPU, external display, instance binding"
+# jq-free JSON field read of a flat string value
+jf() { printf '%s\n' "$OUT" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" | sed -n 1p; }
+# 8a. the device is found by vendor and device ID plus the display class, whatever its bus position, subsystem,
+# class subtype or the presence of another GPU; the board is only a label
+newroot; XENV="STRIX_PCI_FILE=$FX/pci-laptop-dgpu.txt"; run --json check
+t "dGPU listed first: the AMD device is still found (0)" rc 0
+t "dGPU first: device id 150e" same "$(jf device)" 150e
+t "dGPU first: subsystem read from the device" same "$(jf subsystem)" f111:000d
+t "the Framework subsystem is a board decorator by label" same "$(jf board)" "Framework Computer (observed)"
+newroot; XENV="STRIX_PCI_FILE=$FX/pci-other-board.txt"; run --json check
+t "another vendor's subsystem, no dGPU: supported (0)" rc 0
+t "another subsystem: same device found" same "$(jf device)" 150e
+t "an unknown board is the plain family base" same "$(jf board)" generic
+newroot; XENV="STRIX_PCI_FILE=$FX/pci-no-subsystem.txt"; run --json check
+t "no subsystem in the pciconf line, no dGPU: supported (0)" rc 0
+t "no subsystem: generic board" same "$(jf board)" generic
+newroot; XENV="STRIX_PCI_FILE=$FX/pci-laptop-dgpu.txt"; run install
+t "install with a dGPU on the bus (0)" rc 0
+XENV="STRIX_PCI_FILE=$FX/pci-laptop-dgpu.txt"; run load
+t "load with a dGPU on the bus (0)" rc 0
+t "load: the panel is lit" has "panel is lit"
+newroot; XENV="STRIX_PCI_FILE=$FX/pci-nvidia.txt"; run --json check
+t "an NVIDIA-only machine is not a supported device (3)" rc 3
+# no card or unit number is written into the tools
+t "no card number or drm unit number is hardcoded in the tools" sh -c '! grep -rnE "card[0-9]|drmn?[0-9]" "$1/tools/providers" "$1/tools/lib" "$1/tools/strix-amdgpu" "$1/devd" "$1/rc.d" | grep -vE "^[^:]*:[0-9]+:[[:space:]]*#" | grep -q .' x "$SRC"
+t "no panel resolution is hardcoded in the tools" sh -c '! grep -rnE "2560|1600|1920|1080" "$1/tools/providers" "$1/tools/lib" "$1/tools/strix-amdgpu" | grep -q .' x "$SRC"
+# 8b. binding to the amdgpu instance: amdgpu is drmn1 here, drmn0 is another GPU
+printf '[drm] amdgpu kernel modesetting enabled.\n[drm] Display Core v3.2.301 initialized on DCN 3.5\n[drm] Initialized amdgpu 3.57.0 20150101 for drmn1 on minor 1\nfb0: amdgpudrmfb frame buffer device\n' > "$T/dm.unit1"
+printf 'sys.device.drmn0.eDP-2.status: connected\nsys.device.drmn1.eDP-1.status: disconnected\n' > "$T/sc.other-connected"
+inst; XENV="FAKE_DMESG=$T/dm.unit1 FAKE_SYSCTL=$T/sc.other-connected"; run load
+t "another GPU's connected connector does not light amdgpu's panel: dark (1)" rc 1
+t "other GPU's connector: says no connector reports connected" has "no connector reports connected"
+printf 'sys.device.drmn0.eDP-2.status: connected\nsys.device.drmn1.eDP-1.status: connected\n' > "$T/sc.both"
+inst; XENV="FAKE_DMESG=$T/dm.unit1 FAKE_SYSCTL=$T/sc.both"; run load
+t "amdgpu is drmn1 and its own connector is connected: lit (0)" rc 0
+t "the evidence says which unit it was bound to" grep -q "bound-to drmn1" "$ROOT/$S/panel.evidence"
+printf 'sys.device.eDP-1.status: connected\n' > "$T/sc.nounit"
+inst; XENV="FAKE_DMESG=$T/dm.unit1 FAKE_SYSCTL=$T/sc.nounit"; run load
+t "a sysctl tree that names no unit falls back to every connector: lit (0)" rc 0
+t "the fallback is recorded" grep -q "bound-to unit-unknown" "$ROOT/$S/panel.evidence"
+# the backlight of another GPU does not stand in for amdgpu's
+rm -rf "$T/bl2"; mkdir -p "$T/bl2"; : > "$T/bl2/nvidia_bl0"; : > "$T/bl2/amdgpu_bl0"
+inst; XENV="FAKE_DMESG=$DM_GOOD FAKE_SYSCTL=$SC_GOOD STRIX_BACKLIGHT_DIR=$T/bl2 FAKE_BRIGHTNESS_nvidia_bl0=0 FAKE_BRIGHTNESS_amdgpu_bl0=40"; run load
+t "another GPU's backlight at 0 does not darken amdgpu's lit panel (0)" rc 0
+inst; XENV="FAKE_DMESG=$DM_GOOD FAKE_SYSCTL=$SC_GOOD STRIX_BACKLIGHT_DIR=$T/bl2 FAKE_BRIGHTNESS_nvidia_bl0=60 FAKE_BRIGHTNESS_amdgpu_bl0=0"; run load
+t "another GPU's backlight on does not light amdgpu's dark one: dark (1)" rc 1
+t "dark amdgpu backlight: says brightness 0" has "reads brightness 0"
+# 8c. an external display alone: no internal panel, so no backlight is required
+printf 'sys.device.drmn0.eDP-1.status: disconnected\nsys.device.drmn0.DP-1.status: connected\n' > "$T/sc.external"
+inst; XENV="FAKE_DMESG=$DM_GOOD FAKE_SYSCTL=$T/sc.external STRIX_BACKLIGHT_DIR=$T/nobl"; run load
+t "external display only, no backlight node: lit (0)" rc 0
+t "external only: says the backlight is not needed" grep -q "backlight not-needed\|external-only" "$ROOT/$S/panel.evidence"
+printf 'sys.device.drmn0.eDP-1.status: disconnected\nsys.device.drmn0.DP-1.status: disconnected\n' > "$T/sc.nothing"
+inst; XENV="FAKE_DMESG=$DM_GOOD FAKE_SYSCTL=$T/sc.nothing STRIX_BACKLIGHT_DIR=$T/nobl"; run load
+t "nothing connected at all is still dark (1)" rc 1
+# an internal panel connected with no backlight is still dark
+inst; XENV="FAKE_DMESG=$DM_GOOD FAKE_SYSCTL=$SC_GOOD STRIX_BACKLIGHT_DIR=$T/nobl"; run load
+t "internal panel connected but no backlight node: dark (1)" rc 1
+# 8d. firmware follows the discovered IP versions: every file set names files for the chip's own IP blocks
+ipcheck() { awk -v M="$SRC/firmware/devices.manifest" '
+	$1=="chip" { cur=$2; next }
+	$1=="ip" && cur { for (i = 2; i <= NF; i++) { split($i, kv, "="); ip[cur, kv[1]] = kv[2] } }
+	$1=="fwset" && cur { fw[cur] = $2 }
+	$1=="file" || $1=="optional" { names[$2] = names[$2] " " $3 }
+	END { bad = 0
+		for (c in fw) for (k in ip) { split(k, kk, SUBSEP); if (kk[1] != c) continue
+			blk = kk[2]; if (blk != "gc" && blk != "vcn" && blk != "sdma" && blk != "vpe" && blk != "psp" && blk != "dcn") continue
+			v = ip[k]; n = split(v, p, "."); full = blk "_" p[1] "_" p[2] "_" p[3]; mm = blk "_" p[1] "_" p[2]
+			found = 0; m = split(names[fw[c]], f, " ")
+			for (j = 1; j <= m; j++) if (index(f[j], full) == 1 || index(f[j], mm "_") == 1) found = 1
+			if (!found) { print c, blk, v, "has no file"; bad = 1 } }
+		exit bad }' "$SRC/firmware/devices.manifest"; }
+t "every chip lists firmware files for each of its own IP versions" ipcheck
+t "the Strix ISP is IP 4.1.0 and no isp_4_1_1 file is pinned" sh -c 'grep -q "isp=4.1.0" "$1" && ! grep -q "isp_4_1_1" "$1"' x "$SRC/firmware/devices.manifest"
 
 echo "== 6. the stubs are gone"
 t "the real providers do not say not implemented" sh -c "! grep -rq 'not implemented\|not written yet\|not available yet' $SRC/tools/providers $SRC/README.md $SRC/man"

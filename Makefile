@@ -17,7 +17,7 @@ STAGE = $(BUILD)/stage/usr/local
 
 help:
 	@printf "%s\n" "purpose: $(REPO_PURPOSE)"
-	@printf "%s\n" "Installs the amdgpu driver package for the Radeon 890M (Strix Point) on a Framework Laptop 16."
+	@printf "%s\n" "Installs the amdgpu driver package for the Radeon 890M (Strix Point) in any machine that has it (Framework Laptop 16 is the first tested sample)."
 	@printf "%s\n" ""
 	@printf "%s\n" "  make preflight      what this checkout needs (JSON=1 for machines)"
 	@printf "%s\n" "  make install-deps   install missing test tools (YES=1 skips the question)"

@@ -9,7 +9,7 @@ PATH=$PATH:/sbin:/usr/sbin
 # set strix: Radeon 890M (Strix Point); set navi33: Radeon RX 7600. Names follow docs/plan.md section 3
 # (strix) and the RX 7600 build notes (navi33); both are stand-ins here.
 REQ_strix="psp_14_0_0_toc psp_14_0_0_ta gc_11_5_0_pfp gc_11_5_0_me gc_11_5_0_mec gc_11_5_0_rlc gc_11_5_0_imu gc_11_5_0_mes_2 gc_11_5_0_mes1 sdma_6_1_0 vcn_4_0_5 vpe_6_1_0 dcn_3_5_dmcub"
-OPT_strix="isp_4_1_1 umsch_mm_4_0_0"
+OPT_strix="umsch_mm_4_0_0"
 REQ_navi33="psp_13_0_7_sos psp_13_0_7_ta smu_13_0_7 gc_11_0_2_pfp gc_11_0_2_me gc_11_0_2_mec gc_11_0_2_rlc gc_11_0_2_imu gc_11_0_2_mes_2 gc_11_0_2_mes1 sdma_6_0_2 vcn_4_0_4 dcn_3_2_1_dmcub"
 OPT_navi33=""
 SETS="strix navi33"

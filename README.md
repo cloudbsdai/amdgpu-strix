@@ -1,7 +1,7 @@
 # amdgpu-strix
 
-The amdgpu display driver package for the Radeon 890M (Strix Point, Ryzen AI 9 HX 370) in the
-Framework Laptop 16, on FreeBSD 16-CURRENT. One package, no base kernel change: amdgpu is a
+The amdgpu display driver package for the Radeon 890M (Strix Point, Ryzen AI 9 HX 370) in
+any machine that has it (the Framework Laptop 16 is the first tested sample), on FreeBSD 16-CURRENT. One package, no base kernel change: amdgpu is a
 separate kernel module on the stock LinuxKPI.
 
 Version 2026.12.01 (date based).
