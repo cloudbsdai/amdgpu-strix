@@ -98,9 +98,10 @@ kb_index() {
 		say "WARNING: the prebuilt index at $1 is NOT verified (STRIX_PREBUILT_ALLOW_UNSIGNED=1)" >&2
 		return 0
 	fi
-	command -v openssl >/dev/null 2>&1 || die 4 "the prebuilt index must be verified and openssl is not installed; refused" "install openssl, or unset STRIX_PREBUILT_URL to build from source"
+	_ossl=openssl; if test_harness && [ -n "${STRIX_OPENSSL:-}" ]; then _ossl=$STRIX_OPENSSL; fi   # a harness may name a missing openssl
+	command -v "$_ossl" >/dev/null 2>&1 || die 4 "the prebuilt index must be verified and openssl is not installed; refused" "install openssl, or unset STRIX_PREBUILT_URL to build from source"
 	fetch_url "$1/index.sig" "$WORK/pre/index.sig" 4096 || die 4 "the prebuilt index at $1 has no signature (index.sig); refused" "unset STRIX_PREBUILT_URL to build from source"
-	openssl dgst -sha256 -verify "$_kp" -signature "$WORK/pre/index.sig" "$WORK/pre/index" >/dev/null 2>&1 || { rm -f "$WORK/pre/index"; die 4 "the prebuilt index at $1 failed its signature check; refused" "unset STRIX_PREBUILT_URL to build from source, or report that the source serves a changed index"; }
+	"$_ossl" dgst -sha256 -verify "$_kp" -signature "$WORK/pre/index.sig" "$WORK/pre/index" >/dev/null 2>&1 || { rm -f "$WORK/pre/index"; die 4 "the prebuilt index at $1 failed its signature check; refused" "unset STRIX_PREBUILT_URL to build from source, or report that the source serves a changed index"; }
 	return 0
 }
 kb_prebuilt() { # kb_prebuilt OUTDIR

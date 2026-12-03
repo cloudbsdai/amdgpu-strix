@@ -380,6 +380,8 @@ means the real system, not a scratch root.
 Firmware directory.
 .It Ev TMPDIR
 Work directory for downloads.
+Its path may use only A-Z, a-z, 0-9 and ._/+-; anything else is refused (exit 2)
+before a download starts.
 .It Ev STRIX_PCI_FILE , STRIX_KERNEL_FILE
 With the fixture providers: saved
 .Ic pciconf -lv
@@ -440,6 +442,8 @@ Any other value, or a key that exists, changes nothing.
 An operator who set it before the package shipped a key must now sign the
 index or unset
 .Ev STRIX_PREBUILT_URL .
+.It Ev STRIX_OPENSSL
+Test harness only: the openssl program to verify the prebuilt index with.
 .It Ev STRIX_JOBS
 Build jobs (default half of
 .Va hw.ncpu ) .

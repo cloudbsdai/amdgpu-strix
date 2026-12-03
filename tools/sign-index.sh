@@ -14,12 +14,17 @@ KEY=${STRIX_SIGN_KEY:-/root/.config/strix-sign/prebuilt.key}
 PUB=$here/../firmware/prebuilt.pub
 # the consumer (tools/providers/kmod.build.sh, kb_index) reads at most this many bytes of the index
 MAX_INDEX=65536
+# SHA-256 of the DER SubjectPublicKeyInfo of the shipped public key (documented in strix-amdgpu(8));
+# when --pub is not given, firmware/prebuilt.pub must have exactly this fingerprint, so a swapped
+# public key cannot make the self-verify circular
+PINNED_FPR=510291ea874f22ed0cf01d91a8f45caa988a96cd16a4e59a8e9cea7859f726c3
+PUBGIVEN=
 die() { printf '%s\n' "sign-index: $1" >&2; [ -z "${2:-}" ] || printf '%s\n' "next: $2" >&2; exit "${3:-1}"; }
 case ${1:-} in -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
 while [ $# -gt 0 ]; do
 	case $1 in
 	--key) shift; case ${1:-} in ""|-*) die "--key needs a file" "" 2 ;; esac; KEY=$1 ;;
-	--pub) shift; case ${1:-} in ""|-*) die "--pub needs a file" "" 2 ;; esac; PUB=$1 ;;
+	--pub) shift; case ${1:-} in ""|-*) die "--pub needs a file" "" 2 ;; esac; PUB=$1; PUBGIVEN=1 ;;
 	-*) die "unknown option $1" "see --help" 2 ;;
 	*) break ;;
 	esac
@@ -45,6 +50,16 @@ case $_perm in
 esac
 [ -r "$KEY" ] || die "cannot read $KEY" "run this through doas"
 [ -f "$PUB" ] || die "the public key $PUB is missing" "the package ships firmware/prebuilt.pub"
+if [ -z "$PUBGIVEN" ]; then
+	_fp=$(openssl pkey -pubin -in "$PUB" -outform DER 2>/dev/null | openssl dgst -sha256 | awk '{print $NF}')
+	[ "$_fp" = "$PINNED_FPR" ] || die "the public key $PUB has fingerprint ${_fp:-unreadable}, not the pinned $PINNED_FPR" "restore firmware/prebuilt.pub, or change the key on purpose in both this script and the documentation"
+fi
+# the index must have the shape the package parses: module ARCH K IDENT SIZE SHA256 FILE per line
+_bad=$(awk '/^[ \t]*(#|$)/ { next } !($1 == "module" && NF == 7 && $5 ~ /^[0-9]+$/ && $6 ~ /^[0-9a-f]{64}$/ && $7 ~ /^[A-Za-z0-9._+-]+$/) { print NR; exit }' "$DIR/index")
+[ -z "$_bad" ] || die "line $_bad of $DIR/index is not 'module ARCH K IDENT SIZE SHA256 FILE'" "fix the index; the package would refuse or ignore it"
+# no symlink games in the publish directory: this runs as root
+[ ! -L "$DIR/index.sig" ] || die "$DIR/index.sig is a symbolic link; refused" "remove it and run again"
+[ ! -e "$DIR/index.sig.new" ] && [ ! -L "$DIR/index.sig.new" ] || die "$DIR/index.sig.new already exists; refused" "remove it and run again"
 # the temporary signature lives in a private directory (0700), never at a name an attacker can guess
 _old=$(umask); umask 077
 _wd=$(mktemp -d "${TMPDIR:-/tmp}/sign-index.XXXXXX") || { umask "$_old"; die "cannot create a private work directory" "set TMPDIR to a writable directory"; }
@@ -53,10 +68,14 @@ trap 'rm -rf "$_wd"' EXIT HUP INT TERM
 _tmp="$_wd/index.sig"
 openssl dgst -sha256 -sign "$KEY" -out "$_tmp" "$DIR/index" 2>/dev/null || die "openssl could not sign with $KEY" "check that the file is a private key"
 openssl dgst -sha256 -verify "$PUB" -signature "$_tmp" "$DIR/index" >/dev/null 2>&1 || die "the signature does not verify against $PUB: the signing key is not the one the package ships" "sign with the matching key, or replace firmware/prebuilt.pub and rebuild the package"
-cp "$_tmp" "$DIR/index.sig.new" || die "cannot write into $DIR" "check the directory"
-# re-verify the bytes that will be published, then move them into place
-openssl dgst -sha256 -verify "$PUB" -signature "$DIR/index.sig.new" "$DIR/index" >/dev/null 2>&1 || { rm -f "$DIR/index.sig.new"; die "the copied signature does not verify" "run again"; }
-mv -f "$DIR/index.sig.new" "$DIR/index.sig" || die "cannot write $DIR/index.sig" "check the directory"
-# hand the artifact back to whoever owns the publish directory (doas runs this as root)
-chown "$(stat -f %u "$DIR")" "$DIR/index.sig" 2>/dev/null
+# the copy goes to an exclusive random name inside DIR (O_EXCL, never a name that can be planted),
+# is re-verified, and is renamed over index.sig; the rename replaces a link instead of following it
+_new=$(mktemp "$DIR/.index.sig.XXXXXX") || die "cannot create a temporary file in $DIR" "check the directory"
+trap 'rm -rf "$_wd"; rm -f "$_new"' EXIT HUP INT TERM
+cat "$_tmp" > "$_new" || die "cannot write into $DIR" "check the directory"
+chmod 644 "$_new"
+openssl dgst -sha256 -verify "$PUB" -signature "$_new" "$DIR/index" >/dev/null 2>&1 || die "the copied signature does not verify" "run again"
+# hand the artifact back to whoever owns the publish directory (doas runs this as root); -h: never follow a link
+chown -h "$(stat -f %u "$DIR")" "$_new" 2>/dev/null
+mv -f "$_new" "$DIR/index.sig" || die "cannot write $DIR/index.sig" "check the directory"
 printf '%s\n' "sign-index: signed $DIR/index; $DIR/index.sig verifies against $PUB"

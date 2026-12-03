@@ -156,6 +156,12 @@ chk_refusal "no network for the drm-kmod source" 5 "cannot fetch the drm-kmod so
 t "no network: the next step names the offline variable" has "STRIX_DRM_URL"
 newroot; cp "$T/up/drm.tgz" "$T/up/bad.tgz"; printf 'X' >> "$T/up/bad.tgz"; XENV="STRIX_DRM_URL=file://$T/up/bad.tgz"; run install
 chk_refusal "tampered drm-kmod archive" 4 "failed its size or sha256 check"
+# a same-size tamper: one byte changed to a different value, so only the sha256 can catch it
+newroot; cp "$T/up/drm.tgz" "$T/up/bad2.tgz"; _b=$(dd if="$T/up/bad2.tgz" bs=1 skip=100 count=1 2>/dev/null | od -An -tu1 | tr -d ' '); _n=$(( (_b + 1) % 256 ))
+printf "\\$(printf '%03o' "$_n")" | dd of="$T/up/bad2.tgz" bs=1 seek=100 conv=notrunc 2>/dev/null
+t "the same-size tamper really changed the file" sh -c '! cmp -s "$1" "$2" && [ "$(wc -c < "$1")" = "$(wc -c < "$2")" ]' x "$T/up/drm.tgz" "$T/up/bad2.tgz"
+XENV="STRIX_DRM_URL=file://$T/up/bad2.tgz"; run install
+chk_refusal "same-size tampered drm-kmod archive" 4 "failed its size or sha256 check"
 newroot; mkdir -p "$T/tb2"; cp "$T/tb"/* "$T/tb2/" 2>/dev/null; rm -f "$T/tb2/cc"; XENV="STRIX_TOOLBIN=$T/tb2"; run install
 chk_refusal "compiler missing" 3 "cc is missing"
 newroot; mkdir -p "$T/tb3"; cp "$T/tb"/* "$T/tb3/"; printf '#!/bin/sh\necho GNU ld 2.17\n' > "$T/tb3/ld.lld"; XENV="STRIX_TOOLBIN=$T/tb3"; run install
@@ -803,9 +809,52 @@ OUT=$(SI --key "$TK" --pub "$TP" "$T/bigidx" 2>&1); RC=$?
 t "an index over 65536 bytes is refused (1)" rc 1
 t "oversize: says the limit" has "at most 65536"
 t "oversize: no signature written" absent "$T/bigidx/index.sig"
-head -c 65536 /dev/zero | tr '\0' 'a' > "$T/bigidx/index"
+{ cat "$PRE/index"; n=$(wc -c < "$PRE/index" | tr -d ' '); head -c $((65536 - n - 1)) /dev/zero | tr '\0' '#'; printf '\n'; } > "$T/bigidx/index"
+t "the exact-limit index really is 65536 bytes" same "$(wc -c < "$T/bigidx/index" | tr -d ' ')" 65536
 OUT=$(SI --key "$TK" --pub "$TP" "$T/bigidx" 2>&1); RC=$?
 t "an index of exactly 65536 bytes is signed (0)" rc 0
+# index shape: a line that is not module ARCH K IDENT SIZE SHA256 FILE is refused before signing
+mkdir -p "$T/shapeidx"
+for badline in "garbage" "module a b c 12 nothex mods.tar" "module a b c x $(printf 'a%.0s' $(seq 64)) mods.tar" "module a b c 12 $(printf 'a%.0s' $(seq 64)) bad/name"; do
+	printf '%s\n' "$badline" > "$T/shapeidx/index"; rm -f "$T/shapeidx/index.sig"
+	OUT=$(SI --key "$TK" --pub "$TP" "$T/shapeidx" 2>&1); RC=$?
+	t "a malformed index line is refused (1): $badline" rc 1
+	t "malformed index line: says which line" has "line 1 of"
+	t "malformed index line: nothing signed" absent "$T/shapeidx/index.sig"
+done
+# symlinks in the publish directory: the step runs as root, so a planted link must never be followed
+symlink_case() { # symlink_case LINKNAME: plant a link at DIR/LINKNAME, run the step, the victim stays untouched
+	rm -rf "$T/lnk"; mkdir -p "$T/lnk"; cp "$PRE/index" "$T/lnk/index"; printf 'victim\n' > "$T/victim.txt"
+	ln -s "$T/victim.txt" "$T/lnk/$1"
+	OUT=$($2 --key "$TK" --pub "$TP" "$T/lnk" 2>&1); RC=$?
+}
+SIGN_REAL() { SI "$@"; }
+symlink_case index.sig.new SIGN_REAL
+t "a symlink at index.sig.new is refused (1)" rc 1
+t "index.sig.new link: the victim is untouched" same "$(cat "$T/victim.txt")" victim
+symlink_case index.sig SIGN_REAL
+t "a symlink at index.sig is refused (1)" rc 1
+t "index.sig link: the victim is untouched" same "$(cat "$T/victim.txt")" victim
+# mutation: the same script with the refusals gone and the fixed temporary name back must overwrite the victim,
+# which proves the two checks above can fail
+sed -e '/index.sig is a symbolic link/d' -e '/index.sig.new already exists/d' -e 's|^_new=$(mktemp "$DIR/.index.sig.XXXXXX").*|_new=$DIR/index.sig.new|' "$SRC/tools/sign-index.sh" > "$T/sign-index.mut.sh"
+t "the mutation changed the script" sh -c '! cmp -s "$1" "$2"' x "$T/sign-index.mut.sh" "$SRC/tools/sign-index.sh"
+MUT() { env STRIX_TEST_HARNESS=1 sh "$T/sign-index.mut.sh" "$@"; }
+symlink_case index.sig.new MUT
+t "mutated step (no refusal, fixed name): the victim IS overwritten, so the test can go red" sh -c '[ "$(cat "$1")" != victim ]' x "$T/victim.txt"
+rm -rf "$T/lnk" "$T/victim.txt" "$T/sign-index.mut.sh"
+# the pinned fingerprint: a swapped firmware/prebuilt.pub is refused unless --pub is given on purpose
+mkdir -p "$T/sx/tools" "$T/sx/firmware"; cp "$SRC/tools/sign-index.sh" "$T/sx/tools/"; cp "$TP" "$T/sx/firmware/prebuilt.pub"
+OUT=$(env STRIX_TEST_HARNESS=1 sh "$T/sx/tools/sign-index.sh" --key "$TK" "$PRE" 2>&1); RC=$?
+t "a swapped public key in firmware/ is refused (1)" rc 1
+t "swapped key: says it is not the pinned fingerprint" has "not the pinned"
+t "the pinned fingerprint in the script is the documented one" grep -q "^PINNED_FPR=$FPR" "$SRC/tools/sign-index.sh"
+rm -rf "$T/sx"
+# consumer side: no openssl at all
+mk_index; SI --key "$TK" --pub "$TP" "$PRE" >/dev/null 2>&1
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_OPENSSL=nosuch-openssl-xyz"; run install
+chk_refusal "consumer without openssl" 4 "openssl is not installed"
+t "consumer without openssl: never built instead" notinlog "make "
 # a truncated signature is refused by the consumer
 mk_index; SI --key "$TK" --pub "$TP" "$PRE" >/dev/null 2>&1
 sz=$(wc -c < "$PRE/index.sig" | tr -d ' '); head -c $((sz / 2)) "$PRE/index.sig" > "$PRE/index.sig.cut"; mv "$PRE/index.sig.cut" "$PRE/index.sig"
