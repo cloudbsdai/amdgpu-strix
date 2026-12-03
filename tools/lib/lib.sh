@@ -193,7 +193,7 @@ load_provider() { # load_provider KIND DEFAULT
 }
 
 # ---- manifest --------------------------------------------------------
-# devices.manifest lines: "revision R", "id VVVV:DDDD", "cpu REGEX",
+# devices.manifest lines: "revision R", "id VVVV:DDDD",
 # "file NAME SIZE SHA256", "optional NAME SIZE SHA256".
 man_revision() { sed -n 's/^revision //p' "$MANIFEST" | sed -n 1p; }
 # firmware lines of the selected chip's set (FWSET): "kind name size sha"
@@ -213,6 +213,11 @@ chip_select() {
 }
 # board decorators: "board SUBVENDOR:SUBDEVICE LABEL" lines inside a chip. A board only adds a
 # label; no chip needs one, and an unknown board is the plain family base ("generic").
+fam_json() { # the family-table row for an ID as JSON (known false when the ID is not in the table)
+	_fl=$(fam_line "$1")
+	if [ -z "$_fl" ]; then printf '{"known":false}'; return; fi
+	printf '{"known":true,"chip":%s,"status":%s,"gc":%s,"basis":%s,"name":%s}' "$(jstr "$(fam_get chip "$_fl")")" "$(jstr "$(fam_get status "$_fl")")" "$(jstr "$(fam_get gc "$_fl")")" "$(jstr "$(fam_get basis "$_fl")")" "$(jstr "$(fam_get name "$_fl")")"
+}
 board_label() { # board_label CHIP SUBVENDOR:SUBDEVICE
 	_bl=$(awk -v c="$1" -v s="$2" '$1=="chip"{cur=$2; next} cur==c && $1=="board" && $2==s { $1=$2=""; sub(/^ +/,""); print; exit }' "$MANIFEST")
 	printf '%s\n' "${_bl:-generic}"
@@ -237,16 +242,22 @@ man_check() { # the manifest is part of the package; refuse a malformed one
 }
 
 # ---- hardware gate ---------------------------------------------------
-# Keys on the AMD display class plus the manifest (its id list, or its cpu
-# pattern), not on one hard-coded device ID. The device is resolved live.
+# Keys on the AMD display class plus the device ID, looked up in the manifest (supported and test chips)
+# and in the family table (share/strix-amdgpu/families.table, generated from pci.ids, the Mesa AMD tables
+# and the linux-firmware names). The ID is the first-pass match; the family key is the GC/DCN version
+# the device reports once the driver is up (the panel check cross-checks it). Resolved live each time.
 HW_VENDOR= HW_DEVICE= HW_STRIX=0 HW_CHIP=
 TESTDEV=
-# Resolve the GPU live from the PCI list against the device table: first an ID the
-# table lists (product chips first), then a chip's cpu pattern as a fallback.
-# Sets HW_*, and selects the chip.
+# Resolve the GPU live from the PCI list against the device table: an ID the manifest lists
+# (product chips first). Sets HW_*, and selects the chip.
+FAMILIES=$SHARE/families.table
+fam_line() { [ -r "$FAMILIES" ] && awk -v i="$1" '$1=="id" && $2==i { print; exit }' "$FAMILIES"; }
+fam_get() { # fam_get KEY LINE: the word after KEY (name is the rest of the line)
+	if [ "$1" = name ]; then printf '%s\n' "$2" | sed 's/.* name //'; else printf '%s\n' "$2" | awk -v k="$1" '{ for (i = 2; i < NF; i++) if ($i == k) { print $(i + 1); exit } }'; fi
+}
+fam_source() { awk -v n="$1" '$1=="source" && $2==n { print $3 }' "$FAMILIES" | sed -n 1p; }
 hw_resolve() {
 	HW_VENDOR= HW_DEVICE= HW_SUBSYS= HW_STRIX=0 HW_CHIP=
-	_cpu=$(cpu_model)
 	_pcilist=$(pci_list) || exit $?
 	_amd=$(printf '%s\n' "$_pcilist" | awk '$1=="1002" && substr($3,1,2)=="03" {print $1, $2, ($4 == "" ? "0000" : $4), ($5 == "" ? "0000" : $5)}')
 	[ -n "$_amd" ] || return 1
@@ -266,17 +277,17 @@ EOT
 $_amd
 EOT
 	HW_SUBSYS=$_sv:$_sd
-	for _c in $(tbl_chips); do
-		_re=$(chip_field "$_c" cpu)
-		if [ -n "$_re" ] && printf '%s\n' "$_cpu" | grep -Eq -- "$_re"; then HW_CHIP=$_c; chip_select "$_c"; HW_STRIX=1; return 0; fi
-	done
 	return 1
 }
 # The gate: a supported chip is required; a test chip also needs --test-device.
 gate_hardware() {
 	if ! hw_resolve; then
 		if [ -n "$HW_VENDOR" ]; then
-			die 3 "AMD display device $HW_VENDOR:$HW_DEVICE is not in this package's supported-device table" "this package supports the Radeon 890M (Strix Point) in any machine that has it"
+			_fl=$(fam_line "$HW_VENDOR:$HW_DEVICE")
+			if [ -n "$_fl" ]; then
+				die 3 "AMD display device $HW_VENDOR:$HW_DEVICE is recognized as $(fam_get name "$_fl") (chip $(fam_get chip "$_fl"), GC $(fam_get gc "$_fl")), but this package has no pinned firmware set for it, so nothing was changed" "support is added as data: a chip entry and its firmware set in devices.manifest; strix-amdgpu check --json shows the family"
+			fi
+			die 3 "AMD display device $HW_VENDOR:$HW_DEVICE is not a known AMD GPU ID (pci.ids $(fam_source pci.ids), Mesa AMD tables $(fam_source mesa-amd-tables | cut -c1-8) as recorded in the package), so nothing was changed" "if it is a real AMD GPU, report the ID; the package supports the Radeon 890M (Strix Point) in any machine that has it"
 		fi
 		die 3 "no Radeon 890M (Strix Point) found; this package supports the Radeon 890M (Strix Point), whatever machine it is in" "nothing to do on this machine"
 	fi

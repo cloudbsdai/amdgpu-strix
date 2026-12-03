@@ -17,7 +17,6 @@ chip strix
   family gfx11
   flags apu psp-toc vpe vcn4.0.5 dcn3.5
   id 1002:150e
-  cpu Ryzen AI 9 HX 370
   ip gc=11.5.0 dcn=3.5.0 vcn=4.0.5 sdma=6.1.0 psp=14.0.0 smu=14.0.0 vpe=6.1.0 isp=4.1.0
   board f111:000d Framework Computer (observed)
   fwset strix

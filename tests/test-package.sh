@@ -77,7 +77,7 @@ t "version --json string and integers" has "\"string\":\"$VER\",\"major\":$VMAJ,
 newroot; run version
 t "version prints the date version" has "$VER"
 newroot; XENV="STRIX_PCI_FILE=$FX/pci-otheramd.txt"; run check
-t "other AMD ID passes when the manifest cpu pattern matches" rc 0
+t "an AMD ID the manifest does not list is refused even on the same cpu (3)" rc 3
 newroot; XENV="STRIX_KERNEL_FILE=$KFX/kernel-cpu-intel.txt"; run check
 t "the manifest id alone also passes the gate" rc 0
 

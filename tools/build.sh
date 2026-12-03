@@ -26,7 +26,7 @@ if [ -n "${MOCK:-}" ]; then
 else
 	cp "$SRC/firmware/devices.manifest" "$S/share/strix-amdgpu/"
 fi
-cp "$SRC/firmware/build.pins" "$SRC/firmware/tunables.table" "$SRC/firmware/panel.markers" "$S/share/strix-amdgpu/"
+cp "$SRC/firmware/build.pins" "$SRC/firmware/tunables.table" "$SRC/firmware/panel.markers" "$SRC/firmware/families.table" "$S/share/strix-amdgpu/"
 [ ! -f "$SRC/firmware/prebuilt.pub" ] || cp "$SRC/firmware/prebuilt.pub" "$S/share/strix-amdgpu/"
 cp "$SRC"/overlay/patches/* "$S/share/strix-amdgpu/patches/"
 cp "$SRC/overlay/series" "$S/share/strix-amdgpu/patches/series"

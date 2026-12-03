@@ -110,8 +110,14 @@ panel_state() {
 		_i=$((_i + 1)); sleep 1
 	done
 	_co=$(pm_scan console "$_t/dmesg")
+	# the IP version the device reports is the family key: the display core's own version against the one the
+	# table gives this chip's ID (a different DCN means the ID was a first-pass match only)
+	_dcnobs=$(printf '%s\n' "$_do" | sed -n 's/.*initialized on DCN \([0-9][0-9.]*\).*/\1/p' | sed -n 1p)
+	_dcnexp=$(chip_field "${CHIP:-}" ip 2>/dev/null | tr ' ' '\n' | sed -n 's/^dcn=//p' | sed -n 1p)
+	_ipmis=
+	if [ -n "$_dcnobs" ] && [ -n "$_dcnexp" ]; then case "$_dcnexp." in "$_dcnobs".*) ;; *) _ipmis=1 ;; esac; fi
 	[ "$_int" != 0 ] || [ -z "$_cn" ] || _bl=external-only
-	{ printf '%s\n' "$_ao" "$_af" "$_do" "$_df" "$_co" "$_cn"; printf 'bound-to %s\n' "$_bound"; printf 'backlight %s\n' "$_bl"; } | grep -v '^$' > "$STATE/panel.evidence" 2>/dev/null
+	{ printf '%s\n' "$_ao" "$_af" "$_do" "$_df" "$_co" "$_cn"; printf 'bound-to %s\n' "$_bound"; printf 'ip-check dcn observed %s expected %s\n' "${_dcnobs:-none}" "${_dcnexp:-none}"; printf 'backlight %s\n' "$_bl"; } | grep -v '^$' > "$STATE/panel.evidence" 2>/dev/null
 	rm -rf "${_t:?}"
 	_st=lit
 	_why=
@@ -124,6 +130,10 @@ panel_state() {
 		_why="$_why the sysctl tree could not be read or is empty, so no connector could be checked;"
 	elif [ -z "$_cn" ]; then
 		_st=dark; _why="$_why no connector reports connected (waited ${_cw}s for one);"
+	fi
+	if [ -n "$_ipmis" ]; then
+		[ "$_st" = dark ] || _st=unknown
+		_why="$_why the display core reports DCN $_dcnobs but this package's table expects DCN $_dcnexp for this device ID, so it may be a different chip than the table says;"
 	fi
 	case $_bl in
 	external-only) ;;
