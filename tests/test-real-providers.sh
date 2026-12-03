@@ -835,14 +835,69 @@ t "index.sig.new link: the victim is untouched" same "$(cat "$T/victim.txt")" vi
 symlink_case index.sig SIGN_REAL
 t "a symlink at index.sig is refused (1)" rc 1
 t "index.sig link: the victim is untouched" same "$(cat "$T/victim.txt")" victim
-# mutation: the same script with the refusals gone and the fixed temporary name back must overwrite the victim,
-# which proves the two checks above can fail
-sed -e '/index.sig is a symbolic link/d' -e '/index.sig.new already exists/d' -e 's|^_new=$(mktemp "$DIR/.index.sig.XXXXXX").*|_new=$DIR/index.sig.new|' "$SRC/tools/sign-index.sh" > "$T/sign-index.mut.sh"
+# a directory at index.sig, a symlinked publish directory, a parent others can write: refused, nothing published
+rm -rf "$T/lnk"; mkdir -p "$T/lnk/index.sig"; cp "$PRE/index" "$T/lnk/index"
+OUT=$(SI --key "$TK" --pub "$TP" "$T/lnk" 2>&1); RC=$?
+t "a directory at index.sig is refused (1)" rc 1
+t "directory at index.sig: says so" has "is a directory"
+t "directory at index.sig: no success message" hasnt "sign-index: signed"
+t "directory at index.sig: nothing was written inside it" sh -c '[ -z "$(ls -A "$1/index.sig")" ]' x "$T/lnk"
+rm -rf "$T/lnk"; mkdir -p "$T/lnk"; cp "$PRE/index" "$T/lnk/index"; ln -s "$T/lnk" "$T/lnk.link"
+OUT=$(SI --key "$TK" --pub "$TP" "$T/lnk.link" 2>&1); RC=$?
+t "a publish directory that is a symlink is refused (1)" rc 1
+t "symlinked publish directory: says so" has "is a symbolic link"
+rm -f "$T/lnk.link"
+mkdir -p "$T/wp/lnk"; cp "$PRE/index" "$T/wp/lnk/index"; chmod 777 "$T/wp"
+OUT=$(SI --key "$TK" --pub "$TP" "$T/wp/lnk" 2>&1); RC=$?
+t "a publish directory whose parent others can write is refused (1)" rc 1
+t "writable parent: says the work directory would not be private" has "would not be private"
+t "writable parent: no signature published" absent "$T/wp/lnk/index.sig"
+chmod 755 "$T/wp"; rm -rf "$T/wp"
+# the work is done in a private directory beside the publish directory: nothing is left behind, and the publish
+# directory only ever receives the final rename
+rm -rf "$T/lnk"; mkdir -p "$T/lnk"; cp "$PRE/index" "$T/lnk/index"
+OUT=$(SI --key "$TK" --pub "$TP" "$T/lnk" 2>&1); RC=$?
+t "a clean publish directory is signed (0)" rc 0
+t "the published signature is a regular file" test -f "$T/lnk/index.sig" -a ! -L "$T/lnk/index.sig"
+t "no temporary file is left in the publish directory" sh -c '[ "$(ls -A "$1" | sort | tr "\n" " ")" = "index index.sig " ]' x "$T/lnk"
+t "no work directory is left beside it" sh -c '! ls -A "$1" | grep -q "^.sign-index"' x "$T"
+# the race: a hook in a stand-in openssl acts while the step runs, as somebody who can write the publish directory would
+mkdir -p "$T/racebin"
+mkrace() { # mkrace WHEN ACTION: a stand-in openssl that runs ACTION in $RACE_DIR before the first -WHEN call, then the real one
+	printf '#!/bin/sh\nreal=%s\nfor a in "$@"; do [ "$a" = "-%s" ] && [ ! -f "$RACE_DIR/.fired" ] && { : > "$RACE_DIR/.fired"; %s; }; done\nexec "$real" "$@"\n' "$(command -v openssl)" "$1" "$2" > "$T/racebin/openssl"; chmod +x "$T/racebin/openssl"
+}
+race_run() { rm -rf "$T/lnk"; mkdir -p "$T/lnk"; cp "$PRE/index" "$T/lnk/index"; printf 'victim\n' > "$T/victim.txt"; OUT=$(env RACE_DIR="$T/lnk" PATH="$T/racebin:$PATH" STRIX_TEST_HARNESS=1 sh "${1:-$SRC/tools/sign-index.sh}" --key "$TK" --pub "$TP" "$T/lnk" 2>&1); RC=$?; }
+# 1. a link planted at index.sig after the checks: rename replaces the link, the victim stays untouched
+mkrace sign "ln -s $T/victim.txt \$RACE_DIR/index.sig"
+race_run
+t "race, link planted at index.sig during signing: the victim is untouched" same "$(cat "$T/victim.txt")" victim
+t "race, link at index.sig: the published signature is a regular file" test -f "$T/lnk/index.sig" -a ! -L "$T/lnk/index.sig"
+t "race, link at index.sig: the step still succeeds (0)" rc 0
+# 2. a link planted at every temporary-looking name: the step never opens one for writing
+mkrace sign "for n in index.sig.new .index.sig .index.sig.XXXXXX .index.sig.000000; do ln -s $T/victim.txt \$RACE_DIR/\$n; done"
+race_run
+t "race, links at temporary-looking names: the victim is untouched" same "$(cat "$T/victim.txt")" victim
+t "race, links at temporary names: the step succeeds (0)" rc 0
+# 3. a directory planted at index.sig after the checks: not reported as success, nothing published
+mkrace sign "mkdir \$RACE_DIR/index.sig"
+race_run
+t "race, directory planted at index.sig: refused (1)" rc 1
+t "race, directory at index.sig: no success message" hasnt "sign-index: signed"
+t "race, directory at index.sig: says it is not a regular file" has "not a regular file"
+# 4. the index swapped for another one while the signature was made: the signature is removed
+mkrace verify "printf 'module x y z 1 %s other.tar\\n' $(printf 'b%.0s' $(seq 64)) > \$RACE_DIR/index"
+race_run
+t "race, index swapped while it was signed: refused (1)" rc 1
+t "race, index swapped: the signature was removed" absent "$T/lnk/index.sig"
+t "race, index swapped: says the index changed" has "the index changed while it was signed"
+# mutation: without the checks after the rename, a directory planted at index.sig is reported as success, so the
+# race test above can go red
+sed -e '/is not a regular file after the rename/d' -e '/does not verify $DIR\/index after the rename/d' "$SRC/tools/sign-index.sh" > "$T/sign-index.mut.sh"
 t "the mutation changed the script" sh -c '! cmp -s "$1" "$2"' x "$T/sign-index.mut.sh" "$SRC/tools/sign-index.sh"
-MUT() { env STRIX_TEST_HARNESS=1 sh "$T/sign-index.mut.sh" "$@"; }
-symlink_case index.sig.new MUT
-t "mutated step (no refusal, fixed name): the victim IS overwritten, so the test can go red" sh -c '[ "$(cat "$1")" != victim ]' x "$T/victim.txt"
-rm -rf "$T/lnk" "$T/victim.txt" "$T/sign-index.mut.sh"
+mkrace sign "mkdir \$RACE_DIR/index.sig"
+race_run "$T/sign-index.mut.sh"
+t "mutated step (no check after the rename): a planted directory is reported as success, so the test can go red" has "sign-index: signed"
+rm -rf "$T/lnk" "$T/victim.txt" "$T/sign-index.mut.sh" "$T/racebin"
 # the pinned fingerprint: a swapped firmware/prebuilt.pub is refused unless --pub is given on purpose
 mkdir -p "$T/sx/tools" "$T/sx/firmware"; cp "$SRC/tools/sign-index.sh" "$T/sx/tools/"; cp "$TP" "$T/sx/firmware/prebuilt.pub"
 OUT=$(env STRIX_TEST_HARNESS=1 sh "$T/sx/tools/sign-index.sh" --key "$TK" "$PRE" 2>&1); RC=$?
