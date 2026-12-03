@@ -225,6 +225,48 @@ minor and patch, and each module's size and sha256) into the state directory.
 Installing the modules replaces any drm.ko, ttm.ko or dmabuf.ko already in
 .Pa /boot/modules ;
 uninstall removes them.
+.Sh PUBLISHING A PREBUILT INDEX
+The package ships the public half of the Strix signing key,
+.Pa /usr/local/share/strix-amdgpu/prebuilt.pub ,
+and every prebuilt index must be signed with the private half.
+The shipped key is 3072-bit RSA.
+Its SHA-256 fingerprint, taken over the DER SubjectPublicKeyInfo
+.Pq Li openssl pkey -pubin -in prebuilt.pub -outform DER | openssl dgst -sha256 ,
+is
+.Pp
+.Dl 510291ea874f22ed0cf01d91a8f45caa988a96cd16a4e59a8e9cea7859f726c3
+.Pp
+and its SHA-1 form is
+c2:52:75:67:35:cf:5e:97:cb:ce:85:47:4c:dc:14:4c:db:e0:e8:85.
+Compare it before trusting a package, and when reviewing any change to
+.Pa firmware/prebuilt.pub ;
+the test suite pins it.
+The private key lives in a root-only store outside every repository
+.Pq Pa /root/.config/strix-sign/prebuilt.key
+with mode 0600, and is never copied, printed or passed on a command line.
+Publishing needs doas(1) and openssl(1); the
+.Fl -key
+and
+.Fl -pub
+options of the script exist for tests only.
+To publish, write the
+.Pa index
+file into a directory beside the archives and run, from a checkout
+of the package,
+.Dl make sign-index INDEX_DIR=dir
+which runs
+.Dl doas sh tools/sign-index.sh dir
+The script refuses a key that is not owned by root or not mode 600 or 400,
+an index larger than the 65536 bytes the package reads, and signs
+.Pa dir/index
+into
+.Pa dir/index.sig
+with openssl(1) SHA-256, and verifies the result against the shipped public
+key before it leaves the file in place, so a stale or wrong key is caught
+before anything is published.
+Changing the key means replacing
+.Pa firmware/prebuilt.pub
+and building a new package.
 .Sh LOADER TUNABLES
 Install writes
 .Pa /boot/loader.conf.d/strix-amdgpu.conf
@@ -338,6 +380,8 @@ means the real system, not a scratch root.
 Firmware directory.
 .It Ev TMPDIR
 Work directory for downloads.
+Its path may use only A-Z, a-z, 0-9 and ._/+-; anything else is refused (exit 2)
+before a download starts.
 .It Ev STRIX_PCI_FILE , STRIX_KERNEL_FILE
 With the fixture providers: saved
 .Ic pciconf -lv
@@ -366,10 +410,13 @@ one line per kernel:
 .Dq module ARCH K IDENT SIZE SHA256 FILE .
 The index must be accompanied by
 .Pa index.sig ,
-an openssl(1) SHA-256 signature over it, made with the key in
-.Pa /usr/local/share/strix-amdgpu/prebuilt.pub
-or named in
-.Ev STRIX_PREBUILT_PUBKEY .
+an openssl(1) SHA-256 signature over it, verified with the public key in
+.Pa /usr/local/share/strix-amdgpu/prebuilt.pub .
+That packaged key wins:
+.Ev STRIX_PREBUILT_PUBKEY
+names another one only for a package that carries none, or together with
+.Ev STRIX_PREBUILT_PUBKEY_OVERRIDE Ns =1
+(the console then says which key is used).
 A missing or wrong signature, a missing or unusable key and a missing openssl
 are all refused (exit 4) and nothing is built instead.
 A package with no key and no
@@ -379,13 +426,24 @@ refuses too, unless
 is 1.
 Firmware is not affected: it is always checked against the manifest's sha256.
 .It Ev STRIX_PREBUILT_PUBKEY
-The public key (a PEM file) to verify the prebuilt index with,
-instead of the packaged one.
+The public key (a PEM file) to verify the prebuilt index with.
+Used only when the package carries no key, or with
+.Ev STRIX_PREBUILT_PUBKEY_OVERRIDE Ns =1 .
+.It Ev STRIX_PREBUILT_PUBKEY_OVERRIDE
+Set to 1 to let
+.Ev STRIX_PREBUILT_PUBKEY
+replace the packaged key.
+Any other value changes nothing.
 .It Ev STRIX_PREBUILT_ALLOW_UNSIGNED
 Set to 1 to accept a prebuilt index that cannot be verified
 because no key exists.
 The console then says the index is not verified.
 Any other value, or a key that exists, changes nothing.
+An operator who set it before the package shipped a key must now sign the
+index or unset
+.Ev STRIX_PREBUILT_URL .
+.It Ev STRIX_OPENSSL
+Test harness only: the openssl program to verify the prebuilt index with.
 .It Ev STRIX_JOBS
 Build jobs (default half of
 .Va hw.ncpu ) .
@@ -435,6 +493,8 @@ for an AMD display device without a driver.
 Fetches missing firmware, checks it and loads the driver at boot.
 .It Pa /etc/rc.conf.d/strix_amdgpu
 Enables the rc script.
+.It Pa /usr/local/share/strix-amdgpu/prebuilt.pub
+The public key every prebuilt index is verified with.
 .It Pa /boot/loader.conf.d/strix-amdgpu.conf
 The loader tunables (see
 .Sx LOADER TUNABLES ) .

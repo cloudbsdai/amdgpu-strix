@@ -154,8 +154,14 @@ chk_refusal "no kernel source at all (the offered archive is not it either)" 3 "
 newroot; set_pins "file://$T/up/missing.tgz"; run install; set_pins "file://$T/up/drm.tgz"
 chk_refusal "no network for the drm-kmod source" 5 "cannot fetch the drm-kmod source"
 t "no network: the next step names the offline variable" has "STRIX_DRM_URL"
-newroot; cp "$T/up/drm.tgz" "$T/up/bad.tgz"; printf 'X' | dd of="$T/up/bad.tgz" bs=1 seek=100 conv=notrunc 2>/dev/null; XENV="STRIX_DRM_URL=file://$T/up/bad.tgz"; run install
+newroot; cp "$T/up/drm.tgz" "$T/up/bad.tgz"; printf 'X' >> "$T/up/bad.tgz"; XENV="STRIX_DRM_URL=file://$T/up/bad.tgz"; run install
 chk_refusal "tampered drm-kmod archive" 4 "failed its size or sha256 check"
+# a same-size tamper: one byte changed to a different value, so only the sha256 can catch it
+newroot; cp "$T/up/drm.tgz" "$T/up/bad2.tgz"; _b=$(dd if="$T/up/bad2.tgz" bs=1 skip=100 count=1 2>/dev/null | od -An -tu1 | tr -d ' '); _n=$(( (_b + 1) % 256 ))
+printf "\\$(printf '%03o' "$_n")" | dd of="$T/up/bad2.tgz" bs=1 seek=100 conv=notrunc 2>/dev/null
+t "the same-size tamper really changed the file" sh -c '! cmp -s "$1" "$2" && [ "$(wc -c < "$1")" = "$(wc -c < "$2")" ]' x "$T/up/drm.tgz" "$T/up/bad2.tgz"
+XENV="STRIX_DRM_URL=file://$T/up/bad2.tgz"; run install
+chk_refusal "same-size tampered drm-kmod archive" 4 "failed its size or sha256 check"
 newroot; mkdir -p "$T/tb2"; cp "$T/tb"/* "$T/tb2/" 2>/dev/null; rm -f "$T/tb2/cc"; XENV="STRIX_TOOLBIN=$T/tb2"; run install
 chk_refusal "compiler missing" 3 "cc is missing"
 newroot; mkdir -p "$T/tb3"; cp "$T/tb"/* "$T/tb3/"; printf '#!/bin/sh\necho GNU ld 2.17\n' > "$T/tb3/ld.lld"; XENV="STRIX_TOOLBIN=$T/tb3"; run install
@@ -182,6 +188,9 @@ newroot; run build --out "$T/o2"; XENV="STRIX_KERNEL_FILE=$FX/kernel-match.txt"
 t "positive: build when a prebuilt module for the kernel exists in the package index uses it" test -f "$T/o2/amdgpu.ko"
 
 echo "== 1d. kmod.build: a published prebuilt archive"
+# the package ships prebuilt.pub; these cases are about a package with no key, so the staged copy is set aside
+[ -f "$SH/prebuilt.pub" ] || { echo "FAIL: the staged package has no prebuilt.pub"; FAILN=$((FAILN + 1)); }
+cp "$SH/prebuilt.pub" "$T/shipped.pub"; rm -f "$SH/prebuilt.pub"
 PRE=$T/pre; mkdir -p "$PRE/mk"
 for m in amdgpu drm ttm dmabuf; do printf 'ELF prebuilt %s\nLinker: LLD 19.1.0\n' "$m" > "$PRE/mk/$m.ko"; done
 tar -cf "$PRE/mods.tar" -C "$PRE/mk" amdgpu.ko drm.ko ttm.ko dmabuf.ko
@@ -730,6 +739,199 @@ if command -v openssl >/dev/null 2>&1 && openssl genrsa -out "$KEY" 2048 >/dev/n
 else
 	t "openssl can make a test key" false
 fi
+
+echo "== 7b. the shipped signing key and the publish step"
+SI() { env STRIX_TEST_HARNESS=1 sh "$SRC/tools/sign-index.sh" "$@"; }
+cp "$T/shipped.pub" "$SH/prebuilt.pub"
+t "the shipped prebuilt.pub is a valid public key" openssl pkey -pubin -in "$SH/prebuilt.pub" -noout
+t "the shipped key is in the repo's firmware directory" cmp -s "$SRC/firmware/prebuilt.pub" "$SH/prebuilt.pub"
+TK=$T/other.key; TP=$T/other.pub
+openssl genrsa -out "$TK" 2048 >/dev/null 2>&1; openssl rsa -in "$TK" -pubout -out "$TP" >/dev/null 2>&1; chmod 600 "$TK"
+nopem() { ! grep -rIlE "BEGIN (RSA |EC |ENCRYPTED )?PRIVATE KEY" "$1" --exclude-dir=.git --exclude-dir=tmp --exclude=test-real-providers.sh | grep -q .; }
+t "no private key anywhere in the source tree or the stage" nopem "$SRC"
+mkdir -p "$T/pemtree"; printf -- '-----BEGIN %s-----\nxx\n' "PRIVATE KEY" > "$T/pemtree/README.md"
+no_nopem() { ! nopem "$T/pemtree"; }
+t "the private-key check goes red on a PEM pasted into a README" no_nopem
+# the shipped key: its fingerprint (SHA-256 of the DER SubjectPublicKeyInfo) is documented and pinned
+FPR=510291ea874f22ed0cf01d91a8f45caa988a96cd16a4e59a8e9cea7859f726c3
+fp_of() { openssl pkey -pubin -in "$1" -outform DER 2>/dev/null | openssl dgst -sha256 | awk '{print $NF}'; }
+t "the shipped key has the documented fingerprint" same "$(fp_of "$SH/prebuilt.pub")" "$FPR"
+t "the man page documents that fingerprint" grep -q "$FPR" "$SRC/man/strix-amdgpu.8"
+t "the README documents that fingerprint" grep -q "$FPR" "$SRC/README.md"
+cp "$T/other.pub" "$T/swapped.pub"
+t "a swapped public key would NOT have the documented fingerprint (the check can go red)" sh -c '[ "$1" != "$2" ]' x "$(fp_of "$T/swapped.pub")" "$FPR"
+mk_index; rm -f "$PRE/index.sig"
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run install
+chk_refusal "shipped key, unsigned index" 4 "no signature"
+# a throwaway key stands in for the private key; sign-index.sh is the publish step
+OUT=$(SI --key "$TK" --pub "$T/shipped.pub" "$PRE" 2>&1); RC=$?
+t "signing with a key that is not the shipped one is refused (1)" rc 1
+t "wrong key: says it is not the one the package ships" has "not the one the package ships"
+t "wrong key: no signature was written" absent "$PRE/index.sig"
+OUT=$(SI --key "$TK" --pub "$TP" "$PRE" 2>&1); RC=$?
+t "signing with the matching key works (0)" rc 0
+t "the signature verifies against the public key" openssl dgst -sha256 -verify "$TP" -signature "$PRE/index.sig" "$PRE/index"
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$TP STRIX_PREBUILT_PUBKEY_OVERRIDE=1"; run install
+t "an index signed by the publish step installs (0)" rc 0
+t "signed install says prebuilt" has "module (prebuilt)"
+printf 'module %s %s GENERIC 1 %s mods.tar\n' "$ARCH" "$KNEW" "$(sha "$PRE/mods.tar")" > "$PRE/index"
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$TP STRIX_PREBUILT_PUBKEY_OVERRIDE=1"; run install
+chk_refusal "tampered index after the publish step" 4 "failed its signature check"
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE"; run install
+chk_refusal "index signed by another key than the shipped one" 4 "failed its signature check"
+# publish-step refusals
+chmod 644 "$TK"; OUT=$(SI --key "$TK" --pub "$TP" "$PRE" 2>&1); RC=$?
+t "a group- or world-readable key is refused (1)" rc 1
+t "loose key: says the mode" has "must be 600 or 400"
+chmod 600 "$TK"
+OUT=$(SI --key "$T/nosuch.key" --pub "$TP" "$PRE" 2>&1); RC=$?
+t "a missing key is refused (1)" rc 1
+t "missing key: says so and what to do" has "does not exist"
+OUT=$(SI --key "$TK" --pub "$TP" "$T/nosuchdir" 2>&1); RC=$?
+t "a missing directory is refused (1)" rc 1
+mkdir -p "$T/emptyidx"; OUT=$(SI --key "$TK" --pub "$TP" "$T/emptyidx" 2>&1); RC=$?
+t "a directory with no index is refused (1)" rc 1
+t "no index: nothing signed" absent "$T/emptyidx/index.sig"
+OUT=$(SI 2>&1); RC=$?
+t "no arguments is a usage error (2)" rc 2
+OUT=$(SI --bogus x 2>&1); RC=$?
+t "an unknown option is a usage error (2)" rc 2
+: > "$T/garbage.key"; chmod 600 "$T/garbage.key"
+OUT=$(SI --key "$T/garbage.key" --pub "$TP" "$PRE" 2>&1); RC=$?
+t "a file that is not a private key is refused (1)" rc 1
+# owner: the key must belong to root; outside the harness a key owned by this user is refused
+OUT=$(sh "$SRC/tools/sign-index.sh" --key "$TK" --pub "$TP" "$PRE" 2>&1); RC=$?
+t "a key not owned by root is refused (1)" rc 1
+t "not root: says so and where the key belongs" has "is not owned by root"
+# index size: over what the consumer reads is refused
+mkdir -p "$T/bigidx"; head -c 65537 /dev/zero | tr '\0' 'a' > "$T/bigidx/index"
+OUT=$(SI --key "$TK" --pub "$TP" "$T/bigidx" 2>&1); RC=$?
+t "an index over 65536 bytes is refused (1)" rc 1
+t "oversize: says the limit" has "at most 65536"
+t "oversize: no signature written" absent "$T/bigidx/index.sig"
+{ cat "$PRE/index"; n=$(wc -c < "$PRE/index" | tr -d ' '); head -c $((65536 - n - 1)) /dev/zero | tr '\0' '#'; printf '\n'; } > "$T/bigidx/index"
+t "the exact-limit index really is 65536 bytes" same "$(wc -c < "$T/bigidx/index" | tr -d ' ')" 65536
+OUT=$(SI --key "$TK" --pub "$TP" "$T/bigidx" 2>&1); RC=$?
+t "an index of exactly 65536 bytes is signed (0)" rc 0
+# index shape: a line that is not module ARCH K IDENT SIZE SHA256 FILE is refused before signing
+mkdir -p "$T/shapeidx"
+for badline in "garbage" "module a b c 12 nothex mods.tar" "module a b c x $(printf 'a%.0s' $(seq 64)) mods.tar" "module a b c 12 $(printf 'a%.0s' $(seq 64)) bad/name"; do
+	printf '%s\n' "$badline" > "$T/shapeidx/index"; rm -f "$T/shapeidx/index.sig"
+	OUT=$(SI --key "$TK" --pub "$TP" "$T/shapeidx" 2>&1); RC=$?
+	t "a malformed index line is refused (1): $badline" rc 1
+	t "malformed index line: says which line" has "line 1 of"
+	t "malformed index line: nothing signed" absent "$T/shapeidx/index.sig"
+done
+# symlinks in the publish directory: the step runs as root, so a planted link must never be followed
+symlink_case() { # symlink_case LINKNAME: plant a link at DIR/LINKNAME, run the step, the victim stays untouched
+	rm -rf "$T/lnk"; mkdir -p "$T/lnk"; cp "$PRE/index" "$T/lnk/index"; printf 'victim\n' > "$T/victim.txt"
+	ln -s "$T/victim.txt" "$T/lnk/$1"
+	OUT=$($2 --key "$TK" --pub "$TP" "$T/lnk" 2>&1); RC=$?
+}
+SIGN_REAL() { SI "$@"; }
+symlink_case index.sig.new SIGN_REAL
+t "a symlink at index.sig.new is refused (1)" rc 1
+t "index.sig.new link: the victim is untouched" same "$(cat "$T/victim.txt")" victim
+symlink_case index.sig SIGN_REAL
+t "a symlink at index.sig is refused (1)" rc 1
+t "index.sig link: the victim is untouched" same "$(cat "$T/victim.txt")" victim
+# a directory at index.sig, a symlinked publish directory, a parent others can write: refused, nothing published
+rm -rf "$T/lnk"; mkdir -p "$T/lnk/index.sig"; cp "$PRE/index" "$T/lnk/index"
+OUT=$(SI --key "$TK" --pub "$TP" "$T/lnk" 2>&1); RC=$?
+t "a directory at index.sig is refused (1)" rc 1
+t "directory at index.sig: says so" has "is a directory"
+t "directory at index.sig: no success message" hasnt "sign-index: signed"
+t "directory at index.sig: nothing was written inside it" sh -c '[ -z "$(ls -A "$1/index.sig")" ]' x "$T/lnk"
+rm -rf "$T/lnk"; mkdir -p "$T/lnk"; cp "$PRE/index" "$T/lnk/index"; ln -s "$T/lnk" "$T/lnk.link"
+OUT=$(SI --key "$TK" --pub "$TP" "$T/lnk.link" 2>&1); RC=$?
+t "a publish directory that is a symlink is refused (1)" rc 1
+t "symlinked publish directory: says so" has "is a symbolic link"
+rm -f "$T/lnk.link"
+mkdir -p "$T/wp/lnk"; cp "$PRE/index" "$T/wp/lnk/index"; chmod 777 "$T/wp"
+OUT=$(SI --key "$TK" --pub "$TP" "$T/wp/lnk" 2>&1); RC=$?
+t "a publish directory whose parent others can write is refused (1)" rc 1
+t "writable parent: says the work directory would not be private" has "would not be private"
+t "writable parent: no signature published" absent "$T/wp/lnk/index.sig"
+chmod 755 "$T/wp"; rm -rf "$T/wp"
+# the work is done in a private directory beside the publish directory: nothing is left behind, and the publish
+# directory only ever receives the final rename
+rm -rf "$T/lnk"; mkdir -p "$T/lnk"; cp "$PRE/index" "$T/lnk/index"
+OUT=$(SI --key "$TK" --pub "$TP" "$T/lnk" 2>&1); RC=$?
+t "a clean publish directory is signed (0)" rc 0
+t "the published signature is a regular file" test -f "$T/lnk/index.sig" -a ! -L "$T/lnk/index.sig"
+t "no temporary file is left in the publish directory" sh -c '[ "$(ls -A "$1" | sort | tr "\n" " ")" = "index index.sig " ]' x "$T/lnk"
+t "no work directory is left beside it" sh -c '! ls -A "$1" | grep -q "^.sign-index"' x "$T"
+# the race: a hook in a stand-in openssl acts while the step runs, as somebody who can write the publish directory would
+mkdir -p "$T/racebin"
+mkrace() { # mkrace WHEN ACTION: a stand-in openssl that runs ACTION in $RACE_DIR before the first -WHEN call, then the real one
+	printf '#!/bin/sh\nreal=%s\nfor a in "$@"; do [ "$a" = "-%s" ] && [ ! -f "$RACE_DIR/.fired" ] && { : > "$RACE_DIR/.fired"; %s; }; done\nexec "$real" "$@"\n' "$(command -v openssl)" "$1" "$2" > "$T/racebin/openssl"; chmod +x "$T/racebin/openssl"
+}
+race_run() { rm -rf "$T/lnk"; mkdir -p "$T/lnk"; cp "$PRE/index" "$T/lnk/index"; printf 'victim\n' > "$T/victim.txt"; OUT=$(env RACE_DIR="$T/lnk" PATH="$T/racebin:$PATH" STRIX_TEST_HARNESS=1 sh "${1:-$SRC/tools/sign-index.sh}" --key "$TK" --pub "$TP" "$T/lnk" 2>&1); RC=$?; }
+# 1. a link planted at index.sig after the checks: rename replaces the link, the victim stays untouched
+mkrace sign "ln -s $T/victim.txt \$RACE_DIR/index.sig"
+race_run
+t "race, link planted at index.sig during signing: the victim is untouched" same "$(cat "$T/victim.txt")" victim
+t "race, link at index.sig: the published signature is a regular file" test -f "$T/lnk/index.sig" -a ! -L "$T/lnk/index.sig"
+t "race, link at index.sig: the step still succeeds (0)" rc 0
+# 2. a link planted at every temporary-looking name: the step never opens one for writing
+mkrace sign "for n in index.sig.new .index.sig .index.sig.XXXXXX .index.sig.000000; do ln -s $T/victim.txt \$RACE_DIR/\$n; done"
+race_run
+t "race, links at temporary-looking names: the victim is untouched" same "$(cat "$T/victim.txt")" victim
+t "race, links at temporary names: the step succeeds (0)" rc 0
+# 3. a directory planted at index.sig after the checks: not reported as success, nothing published
+mkrace sign "mkdir \$RACE_DIR/index.sig"
+race_run
+t "race, directory planted at index.sig: refused (1)" rc 1
+t "race, directory at index.sig: no success message" hasnt "sign-index: signed"
+t "race, directory at index.sig: says it is not a regular file" has "not a regular file"
+# 4. the index swapped for another one while the signature was made: the signature is removed
+mkrace verify "printf 'module x y z 1 %s other.tar\\n' $(printf 'b%.0s' $(seq 64)) > \$RACE_DIR/index"
+race_run
+t "race, index swapped while it was signed: refused (1)" rc 1
+t "race, index swapped: the signature was removed" absent "$T/lnk/index.sig"
+t "race, index swapped: says the index changed" has "the index changed while it was signed"
+# mutation: without the checks after the rename, a directory planted at index.sig is reported as success, so the
+# race test above can go red
+sed -e '/is not a regular file after the rename/d' -e '/does not verify $DIR\/index after the rename/d' "$SRC/tools/sign-index.sh" > "$T/sign-index.mut.sh"
+t "the mutation changed the script" sh -c '! cmp -s "$1" "$2"' x "$T/sign-index.mut.sh" "$SRC/tools/sign-index.sh"
+mkrace sign "mkdir \$RACE_DIR/index.sig"
+race_run "$T/sign-index.mut.sh"
+t "mutated step (no check after the rename): a planted directory is reported as success, so the test can go red" has "sign-index: signed"
+rm -rf "$T/lnk" "$T/victim.txt" "$T/sign-index.mut.sh" "$T/racebin"
+# the pinned fingerprint: a swapped firmware/prebuilt.pub is refused unless --pub is given on purpose
+mkdir -p "$T/sx/tools" "$T/sx/firmware"; cp "$SRC/tools/sign-index.sh" "$T/sx/tools/"; cp "$TP" "$T/sx/firmware/prebuilt.pub"
+OUT=$(env STRIX_TEST_HARNESS=1 sh "$T/sx/tools/sign-index.sh" --key "$TK" "$PRE" 2>&1); RC=$?
+t "a swapped public key in firmware/ is refused (1)" rc 1
+t "swapped key: says it is not the pinned fingerprint" has "not the pinned"
+t "the pinned fingerprint in the script is the documented one" grep -q "^PINNED_FPR=$FPR" "$SRC/tools/sign-index.sh"
+rm -rf "$T/sx"
+# consumer side: no openssl at all
+mk_index; SI --key "$TK" --pub "$TP" "$PRE" >/dev/null 2>&1
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_OPENSSL=nosuch-openssl-xyz"; run install
+chk_refusal "consumer without openssl" 4 "openssl is not installed"
+t "consumer without openssl: never built instead" notinlog "make "
+# a truncated signature is refused by the consumer
+mk_index; SI --key "$TK" --pub "$TP" "$PRE" >/dev/null 2>&1
+sz=$(wc -c < "$PRE/index.sig" | tr -d ' '); head -c $((sz / 2)) "$PRE/index.sig" > "$PRE/index.sig.cut"; mv "$PRE/index.sig.cut" "$PRE/index.sig"
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$TP STRIX_PREBUILT_PUBKEY_OVERRIDE=1"; run install
+chk_refusal "truncated signature" 4 "failed its signature check"
+# the packaged key wins over an operator key unless the override is explicit
+mk_index; SI --key "$TK" --pub "$TP" "$PRE" >/dev/null 2>&1
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$TP"; run install
+chk_refusal "an operator key does not replace the packaged key" 4 "failed its signature check"
+newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$TP STRIX_PREBUILT_PUBKEY_OVERRIDE=1"; run install
+t "the explicit override uses the operator key (0)" rc 0
+t "the override is said on the console" has "instead of the packaged key"
+# missing openssl: a PATH with the base tools but no openssl
+mkdir -p "$T/nossl"; for x in sh sed awk tr cat head wc stat dirname mktemp rm cp mv chown id grep tar sha256 uname mkdir date; do p=$(command -v $x 2>/dev/null) && [ -x "$p" ] && ln -sf "$p" "$T/nossl/$x"; done
+OUT=$(env PATH="$T/nossl" STRIX_TEST_HARNESS=1 /bin/sh "$SRC/tools/sign-index.sh" --key "$TK" --pub "$TP" "$PRE" 2>&1); RC=$?
+t "publish step without openssl is refused (1)" rc 1
+t "no openssl: says so" has "openssl is not installed"
+OUT=$(SI --help 2>&1); RC=$?
+t "--help works (0)" rc 0
+t "--help says what it does" has "sign DIR/index"
+t "--help prints no script code" hasnt "here=\$("
+t "--help prints no key path assignment" hasnt "KEY=\${"
 
 echo "== 6. the stubs are gone"
 t "the real providers do not say not implemented" sh -c "! grep -rq 'not implemented\|not written yet\|not available yet' $SRC/tools/providers $SRC/README.md $SRC/man"

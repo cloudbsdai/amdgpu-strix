@@ -69,16 +69,24 @@ kb_lld() { grep -aq 'Linker: LLD' "$1"; }
 # instead of a build; a match whose size or sha256 differs is refused, never skipped.
 # Authenticity: sha256 values in the index prove the archive is the one the index names, not that
 # the index is ours. So the index must come with index.sig, an openssl sha256 signature over it,
-# checked against the public key the package carries (share/strix-amdgpu/prebuilt.pub) or the one
-# the operator names in STRIX_PREBUILT_PUBKEY. A missing signature, a wrong one, a missing or
+# checked against the public key the package carries (share/strix-amdgpu/prebuilt.pub). The packaged
+# key wins: STRIX_PREBUILT_PUBKEY names another one only for a package that carries none, or with
+# STRIX_PREBUILT_PUBKEY_OVERRIDE=1. A missing signature, a wrong one, a missing or
 # unusable key and a missing openssl are all refused (exit 4). With no key at all the check cannot
 # run, and that is refused too, unless the operator says so on purpose with
 # STRIX_PREBUILT_ALLOW_UNSIGNED=1 (the console then says the index is unverified). Firmware is not
 # affected: it is always checked against the manifest's sha256.
 # Returns 0 when OUT and its siblings were filled, 1 when nothing matched.
-kb_pubkey() { # the key to verify with: the operator's, else the packaged one, else nothing
-	if [ -n "${STRIX_PREBUILT_PUBKEY:-}" ]; then printf '%s\n' "$STRIX_PREBUILT_PUBKEY"; return 0; fi
-	[ ! -f "$SHARE/prebuilt.pub" ] || printf '%s\n' "$SHARE/prebuilt.pub"
+kb_pubkey() { # the key to verify with: the packaged one wins; an operator key is used only when the
+	# package carries none, or with STRIX_PREBUILT_PUBKEY_OVERRIDE=1 (said on the console)
+	if [ -f "$SHARE/prebuilt.pub" ]; then
+		if [ -n "${STRIX_PREBUILT_PUBKEY:-}" ] && [ "${STRIX_PREBUILT_PUBKEY_OVERRIDE:-}" = 1 ]; then
+			say "WARNING: verifying the prebuilt index with $STRIX_PREBUILT_PUBKEY instead of the packaged key (STRIX_PREBUILT_PUBKEY_OVERRIDE=1)" >&2
+			printf '%s\n' "$STRIX_PREBUILT_PUBKEY"; return 0
+		fi
+		printf '%s\n' "$SHARE/prebuilt.pub"; return 0
+	fi
+	[ -z "${STRIX_PREBUILT_PUBKEY:-}" ] || printf '%s\n' "$STRIX_PREBUILT_PUBKEY"
 }
 # kb_index URL: fetch the index into $WORK/pre/index and verify its signature.
 # 1: no index; dies (4) when the index cannot be verified.
@@ -90,9 +98,10 @@ kb_index() {
 		say "WARNING: the prebuilt index at $1 is NOT verified (STRIX_PREBUILT_ALLOW_UNSIGNED=1)" >&2
 		return 0
 	fi
-	command -v openssl >/dev/null 2>&1 || die 4 "the prebuilt index must be verified and openssl is not installed; refused" "install openssl, or unset STRIX_PREBUILT_URL to build from source"
+	_ossl=openssl; if test_harness && [ -n "${STRIX_OPENSSL:-}" ]; then _ossl=$STRIX_OPENSSL; fi   # a harness may name a missing openssl
+	command -v "$_ossl" >/dev/null 2>&1 || die 4 "the prebuilt index must be verified and openssl is not installed; refused" "install openssl, or unset STRIX_PREBUILT_URL to build from source"
 	fetch_url "$1/index.sig" "$WORK/pre/index.sig" 4096 || die 4 "the prebuilt index at $1 has no signature (index.sig); refused" "unset STRIX_PREBUILT_URL to build from source"
-	openssl dgst -sha256 -verify "$_kp" -signature "$WORK/pre/index.sig" "$WORK/pre/index" >/dev/null 2>&1 || { rm -f "$WORK/pre/index"; die 4 "the prebuilt index at $1 failed its signature check; refused" "unset STRIX_PREBUILT_URL to build from source, or report that the source serves a changed index"; }
+	"$_ossl" dgst -sha256 -verify "$_kp" -signature "$WORK/pre/index.sig" "$WORK/pre/index" >/dev/null 2>&1 || { rm -f "$WORK/pre/index"; die 4 "the prebuilt index at $1 failed its signature check; refused" "unset STRIX_PREBUILT_URL to build from source, or report that the source serves a changed index"; }
 	return 0
 }
 kb_prebuilt() { # kb_prebuilt OUTDIR
