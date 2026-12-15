@@ -291,11 +291,29 @@ printf '#!/bin/sh\necho "fetch: connection refused" >&2\nexit 1\n' > "$W/stub/fe
 PATH="$W/stub:$PATH" $GPUFW --manifest "$MAN" --root "$W/r" fetch --set strix --json >"$W/nf.json" 2>/dev/null; rc=$?
 [ $rc -eq 3 ] && [ "$(reason "$W/nf.json" gc_a.bin)" = "failed fetch-failed" ] && ok default-fetcher-refused-is-fetch-failed || bad "default-fetcher-refused-is-fetch-failed $rc"
 
-# ---- a directory that cannot be written is a named failure, not a traceback ---------------------
-restore; newroot; mkdir -p "$W/r/amdgpu"; : > "$W/r/amdgpu/.gpufw.lock"; chmod 555 "$W/r/amdgpu"
-gp "$W/r" fetch --set strix --json >"$W/ro.json" 2>"$W/ro.err"; rc=$?
-chmod 755 "$W/r/amdgpu"
-if [ $rc -eq 1 ] && [ "$(reason "$W/ro.json" gc_a.bin)" = "failed write-failed" ] && ! grep -q Traceback "$W/ro.err"; then ok unwritable-dir-write-failed; else bad "unwritable-dir-write-failed $rc"; fi
+# ---- files the caller cannot write or read are named failures, not tracebacks -----------------------
+if [ "$(id -u)" -eq 0 ]; then
+	ok "unwritable-dir-write-failed (skipped: root writes anywhere)"
+	ok "unreadable-file-named (skipped: root reads anything)"
+else
+	restore; newroot; mkdir -p "$W/r/amdgpu"; : > "$W/r/amdgpu/.gpufw.lock"; chmod 555 "$W/r/amdgpu"
+	gp "$W/r" fetch --set strix --json >"$W/ro.json" 2>"$W/ro.err"; rc=$?
+	chmod 755 "$W/r/amdgpu"
+	if [ $rc -eq 1 ] && [ "$(reason "$W/ro.json" gc_a.bin)" = "failed write-failed" ] && ! grep -q Traceback "$W/ro.err"; then ok unwritable-dir-write-failed; else bad "unwritable-dir-write-failed $rc"; fi
+	newroot; gp "$W/r" fetch --set strix >/dev/null 2>&1; chmod 000 "$W/r/amdgpu/gc_a.bin"
+	gp "$W/r" verify --set strix --json >"$W/un.json" 2>"$W/un.err"; rc=$?
+	chmod 644 "$W/r/amdgpu/gc_a.bin"
+	if [ $rc -eq 1 ] && [ "$(reason "$W/un.json" gc_a.bin)" = "bad bad-sha256" ] && ! grep -q Traceback "$W/un.err"; then ok unreadable-file-named; else bad "unreadable-file-named $rc $(reason "$W/un.json" gc_a.bin)"; fi
+fi
+# status --jsonl carries one line per file like verify
+newroot; gp "$W/r" status --set strix --jsonl >"$W/st.jsonl" 2>/dev/null
+[ "$(wc -l < "$W/st.jsonl" | tr -d ' ')" = 4 ] && ok status-jsonl-per-file-lines || bad status-jsonl-per-file-lines
+# convert takes its options before or after the file; the manifest version must be three numbers
+$GPUFW convert --manifest-version 2026.12.1 "$root/firmware/devices.manifest" >"$W/o" 2>&1; rc=$?
+[ $rc -eq 0 ] && ok convert-options-before-file || bad "convert-options-before-file $rc"
+$GPUFW convert "$root/firmware/devices.manifest" --manifest-version "1.2.3
+" >/dev/null 2>&1; [ $? -eq 2 ] && ok convert-manifest-version-no-trailing-newline || bad convert-manifest-version-no-trailing-newline
+$GPUFW convert "$root/firmware/devices.manifest" --manifest-version one.two >/dev/null 2>&1; [ $? -eq 2 ] && ok convert-manifest-version-validated || bad convert-manifest-version-validated
 printf 'manifest 1\nrevision abc\nfwsource url https://x/@COMMIT@/@NAME@\nfile s a.bin lots 00\n' > "$W/badsize.manifest"
 $GPUFW convert "$W/badsize.manifest" >"$W/o" 2>&1; rc=$?
 [ $rc -eq 1 ] && grep -q 'bad-manifest' "$W/o" && ok convert-bad-size-named || bad "convert-bad-size-named $rc"

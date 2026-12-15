@@ -28,11 +28,18 @@ for opts in (["--fetcher", script], ["--manifest", "/x.json"], ["--root", "/usr/
             bad.append("wrong status for %s" % opts)
 g.check_delegated(g.parse(["--id", "1002:150e", "fetch"]))  # the plain run is allowed
 os.environ["GPUFW_MANIFEST"] = "/home/alice/m.json"
+os.environ["DOAS_USER"] = "alice"
 try:
     g.check_delegated(g.parse(["fetch"]))
     bad.append("GPUFW_MANIFEST not refused")
 except g.Fail:
     pass
+os.environ.pop("DOAS_USER", None)
+if g.fetch_program() != "fetch":
+    bad.append("not delegated, the default fetch should be found on PATH")
+os.environ["DOAS_USER"] = "alice"
+if g.fetch_program() != g.FETCH_PROGRAM_ABSOLUTE:
+    bad.append("delegated run must use the fixed fetch(1) path, got %s" % g.fetch_program())
 if os.path.exists(marker):
     bad.append("the caller's fetcher ran")
 if bad:

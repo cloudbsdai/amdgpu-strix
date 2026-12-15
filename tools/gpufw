@@ -59,6 +59,8 @@ EXIT_OF_REASON = {R_BAD_SHA: EXIT_FAILED, R_TRUNCATED: EXIT_FAILED, R_OVERSIZE: 
 # the fetcher protocol: FETCHER URL DEST exits 0 (file in DEST), FETCH_NOT_FOUND (the
 # source has no such file) or anything else (the transfer failed)
 FETCH_NOT_FOUND = 2
+FETCH_PROGRAM_ABSOLUTE = "/usr/bin/fetch"
+MANIFEST_VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 HTTP_NOT_FOUND = b"Not Found"  # what fetch(1) prints for a 404
 FETCH_TIMEOUT_SECONDS = 60
 FETCH_SLACK_BYTES = 4096        # headroom above the pinned size before the size limit cuts a transfer off
@@ -252,12 +254,17 @@ def limit_size(nbytes):
     return apply
 
 
+def fetch_program():
+    """fetch(1): found on PATH, except in a delegated root run where the caller's PATH is not trusted."""
+    return FETCH_PROGRAM_ABSOLUTE if delegated() else "fetch"
+
+
 def run_fetcher(args, url, dest, cap):
     """Run the fetcher for one file; returns 0, FETCH_NOT_FOUND or 1."""
     if args.fetcher:
         cmd = [args.fetcher, url, dest]
     else:
-        cmd = ["fetch", "-q", "-T", str(FETCH_TIMEOUT_SECONDS), "-o", dest, url]
+        cmd = [fetch_program(), "-q", "-T", str(FETCH_TIMEOUT_SECONDS), "-o", dest, url]
     try:
         p = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                            timeout=FETCH_TIMEOUT_SECONDS * 2, preexec_fn=limit_size(cap))
@@ -313,10 +320,13 @@ def state_of(path, f):
     """absent, good or bad for an installed file."""
     if not os.path.isfile(path):
         return "absent", R_MISSING
-    if os.path.getsize(path) != f["size"]:
-        return "bad", R_BAD_SHA
-    if sha256_of(path) != f["sha256"]:
-        return "bad", R_BAD_SHA
+    try:
+        if os.path.getsize(path) != f["size"]:
+            return "bad", R_BAD_SHA
+        if sha256_of(path) != f["sha256"]:
+            return "bad", R_BAD_SHA
+    except OSError:
+        return "bad", R_BAD_SHA  # cannot be read: it cannot match its pin
     return "good", R_NONE
 
 
@@ -410,7 +420,7 @@ def cmd_verify(args, m, sets, out):
         for f in s["files"]:
             e = installed_entry(destdir, s["name"], f)
             files.append(e)
-            if args.command == "verify":
+            if args.command == "verify" or (args.command == "status" and out.mode != "text"):
                 out.file(e)
     return files
 
@@ -542,7 +552,7 @@ def parse(argv):
     p.add_argument("--manifest-version")
     p.add_argument("--version", action="store_true")
     p.add_argument("-h", "--help", action="store_true")
-    return p.parse_args(argv)
+    return p.parse_intermixed_args(argv)
 
 
 def delegated():
@@ -586,6 +596,8 @@ def main(argv):
             raise Fail(EXIT_USAGE, "", "a command is needed: %s (see --help)" % " ".join(COMMANDS))
         if args.manifest_version and args.command != "convert":
             raise Fail(EXIT_USAGE, "", "--manifest-version only goes with convert")
+        if args.manifest_version and not MANIFEST_VERSION_RE.fullmatch(args.manifest_version):
+            raise Fail(EXIT_USAGE, "", "--manifest-version must be three numbers such as 2026.12.1 (got %s)" % args.manifest_version)
         check_delegated(args)
         if args.command == "convert":
             if not args.file:
