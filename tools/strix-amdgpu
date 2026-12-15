@@ -514,6 +514,7 @@ cmd_load() {
 	_ps=$(printf '%s\n' "$_pso" | sed -n 1p); _pw=$(printf '%s\n' "$_pso" | sed 1d | tr '\n' ' ')
 	case $_ps in
 	lit) guard_clear; note "driver loaded; panel is lit"; [ -z "$_pw" ] || note "$_pw" ;;
+	nodisplay) guard_clear; note "driver loaded; ${_pw:-no display is connected}"; note "connect a display, then run: strix-amdgpu load   (it checks the display again)" ;;
 	unknown) guard_mark unconfirmed "$_pw"
 	   feedback "the driver loaded but the panel could not be confirmed: ${_pw:-no reason given}" "if the screen is on, run: strix-amdgpu load (it confirms the panel and removes the boot guard); if it is dark, run: strix-amdgpu uninstall && shutdown -r now; until then the next boot will not load amdgpu"
 	   ;;

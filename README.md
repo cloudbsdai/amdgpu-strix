@@ -81,9 +81,14 @@ returns to a safe boot environment by itself. The kit is not part of this reposi
 
 amdgpu is not in `kld_list`. At boot the rc script re-checks every firmware file against the
 manifest (fetching what is missing once the network is up) and loads the driver only if all
-pass. The panel counts as lit only when the driver attached, a connector is connected and the
-backlight reads above zero; a connector that comes up late is waited for (`STRIX_PANEL_CONNECTOR_WAIT`,
-0 to 300 seconds, default 30). If the panel would stay dark the reason and the way out are printed
+pass. A connected built-in panel (an eDP or LVDS connector) counts as lit only when the driver attached and
+the backlight reads above zero. A connected external connector (HDMI or DisplayPort on a discrete card, or on a
+laptop whose own panel is off) has no backlight: it is lit when amdgpu took the console on a frame buffer with a
+mode, and dark when it is connected and nothing is driven on it. The kernel messages name no connector for a mode
+set, so several connected connectors share it and are reported `driven-shared`. When the sysctl tree lists
+connectors and all of them are external and disconnected the result is `nodisplay`, which is not a failure of the
+driver and leaves no boot guard; no connector listed at all, or a built-in connector that is not connected, is
+dark as before. Each connector is reported with its own status in `panel.evidence`. A connector that comes up late is waited for (`STRIX_PANEL_CONNECTOR_WAIT`, 0 to 300 seconds, default 30). If the panel would stay dark the reason and the way out are printed
 on the console, and an unreadable kernel message buffer is reported as unknown, never as dark.
 
 The boot guard: before it loads amdgpu the tool records `/var/db/strix-amdgpu/boot-guard`. A lit panel

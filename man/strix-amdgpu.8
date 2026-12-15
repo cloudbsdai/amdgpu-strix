@@ -191,6 +191,10 @@ refuses and says to run
 again.
 .Sh MODULE BUILD
 The modules are amdgpu.ko and what it needs (drm.ko, ttm.ko, dmabuf.ko).
+.Cm load
+loads them in dependency order: dmabuf, drm, ttm, amdgpu.
+The kernel finds a required module only among those already loaded, so ttm
+comes after drm, which provides what it requires.
 A published prebuilt archive that names this architecture, this
 .Ic uname -K
 and this ident is used when its sha256 matches; a mismatch is refused, never
@@ -285,18 +289,43 @@ After the load the check reads
 and the sysctl tree, looking for the patterns in
 .Pa share/strix-amdgpu/panel.markers :
 amdgpu registered, the display core initialised, and a connector reported
-connected, and the backlight device
+connected.
+A connected built-in panel (an eDP or LVDS connector) also needs the backlight
+device
 .Pq Pa /dev/backlight , Xr backlight 8
-reporting a brightness above zero.
-The panel is
-.Em lit
-only when all of these hold, so a connected connector with the backlight off
-is not lit.
+to report a brightness above zero, so a connected connector with the backlight
+off is not lit.
+A connected external connector (HDMI or DisplayPort, on a discrete card or on a
+laptop whose own panel is off) has no backlight and is judged by whether amdgpu
+took the console on a frame buffer with a mode: lit when it did, dark when the
+connector is connected and nothing is driven on it.
+Another driver's console takeover is not evidence for amdgpu.
+The kernel messages name no connector for a mode set, so with several connected
+external connectors the one mode set is shared and reported as
+.Em driven-shared
+in the evidence file.
+The result is
+.Em nodisplay
+only when the sysctl tree lists connectors and every one is external and
+disconnected.
+No connector listed at all, or a built-in connector that is not connected
+(a panel the driver did not detect looks the same as a closed lid), is dark and
+leaves the boot guard, as before.
+The console output of a lit check has one
+.Dq connector: NAME STATUS driven
+line per connected connector; the evidence file has one
+.Dq connector NAME STATUS
+line for every connector, with
+.Em driven ,
+.Em driven-shared
+or
+.Em not-driven
+for a connected external one.
 It waits up to
 .Ev STRIX_PANEL_WAIT
 seconds for the driver to attach, then up to
 .Ev STRIX_PANEL_CONNECTOR_WAIT
-seconds for a connector and the backlight that appear late.
+seconds for a connector, the mode set and the backlight that appear late.
 Both are runtime settings in the table of accepted values: an integer from 0
 to 999 and from 0 to 300 (defaults 20 and 30); anything else is refused with
 exit status 2, never clamped.
@@ -304,6 +333,9 @@ exit status 2, never clamped.
 lists them.
 The result is one of
 .Em lit ,
+.Em nodisplay
+(external connectors only, none connected; the driver loaded, so this is not a
+failure and leaves no boot guard),
 .Em dark
 (the reasons are printed), or
 .Em unknown :

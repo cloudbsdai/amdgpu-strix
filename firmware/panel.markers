@@ -8,6 +8,16 @@ attach-fail Fatal error during GPU init
 attach-fail amdgpu: probe of .* failed with error
 dc-ok       Display Core v[0-9.]+ initialized on
 dc-fail     Display Core failed to initialize
+# the console moved onto a frame buffer: reported, never judged (any driver's takeover matches)
 console     fb[0-9]+: amdgpu.* frame buffer device
-console     VT: Replacing driver ".*" with new "fb"
-connector   (eDP|DP|HDMI|DVI)-[A-Za-z0-9-]*.*: connected$
+console     VT: Replacing driver ".*" with new "(drm)?fb"
+# amdgpu's own frame buffer is up with a mode; both lines name amdgpu, so another driver's console
+# takeover is not read as amdgpu driving a connector. The boot C record has the FB_INFO block
+# ("name=drmn0 id=amdgpudrmfb", "height=1080 width=1920").
+modeset     fb[0-9]+: amdgpu.* frame buffer device
+modeset     ^name=drm[a-z0-9]+ id=amdgpudrmfb
+# one connector per sysctl line, for example sys.class.drm.card0-HDMI-A-1.status: connected.
+# This is the only grammar of that line: the name is the first group and the status the second.
+connector-line card[0-9]+-([A-Za-z0-9-]+)\.status: *([a-z]+)$
+# a connector name (the part after cardN-) that is a built-in panel: it has a backlight
+internal    ^(eDP|LVDS)-[0-9]+$

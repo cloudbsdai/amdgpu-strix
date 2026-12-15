@@ -6,10 +6,15 @@
 # is printed first; with --dry-run it is all that happens.
 # SPDX-License-Identifier: BSD-2-Clause
 
-# the load order: dependencies first; the state lists the modules install placed
+# the load order: dependencies first; the state lists the modules install placed.
+# The kernel finds a dependency only among modules already loaded (or in linker.hints,
+# which /boot/modules does not have), so each module comes after what it requires:
+# dmabuf requires nothing of ours; drm provides drmn (version 2) and requires dmabuf;
+# ttm requires drmn and dmabuf; amdgpu requires all three. tests/test-kmod-deps.sh
+# checks this order against the modules' own dependency records.
 kld_order() {
 	_have=$(st_get kmod_files)
-	for _m in dmabuf ttm drm amdgpu; do
+	for _m in dmabuf drm ttm amdgpu; do
 		case " $_have " in *" $_m "*) printf '%s\n' "$_m" ;; esac
 	done
 }
