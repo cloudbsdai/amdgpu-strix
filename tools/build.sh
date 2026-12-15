@@ -33,7 +33,12 @@ cp "$SRC/overlay/series" "$S/share/strix-amdgpu/patches/series"
 cp "$SRC/docs/schemas/status.schema.json" "$S/share/strix-amdgpu/schemas/"
 cp "$SRC/devd/strix-amdgpu.conf" "$S/etc/devd/"
 cp "$SRC/rc.d/strix_amdgpu" "$S/etc/rc.d/"; chmod 755 "$S/etc/rc.d/strix_amdgpu"
-cp "$SRC/man/strix-amdgpu.8" "$S/share/man/man8/"
+cp "$SRC/man/strix-amdgpu.8" "$SRC/man/gpufw.8" "$S/share/man/man8/"
+# gpufw: the firmware fetcher, its pinned manifest (hashes only) and the schemas of its output
+mkdir -p "$S/share/gpufw"
+cp "$SRC/tools/gpufw" "$S/sbin/"; chmod 755 "$S/sbin/gpufw"
+cp "$SRC/firmware/gpufw-manifest.json" "$S/share/gpufw/manifest.json"
+cp "$SRC"/schema/gpufw-*.schema.json "$S/share/gpufw/"
 printf '%s\n' "$V" > "$S/share/strix-amdgpu/VERSION"
 idx=$S/share/strix-amdgpu/kmods.index; : > "$idx"
 if [ -n "${MOCK:-}" ]; then

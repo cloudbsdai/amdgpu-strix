@@ -42,13 +42,13 @@ count_action() { lines "$1" | awk -v a="$2" '$2==a' | wc -l | tr -d ' '; }
 # ---- the tool exists, says how to use it, and reports its version as numbers -------------
 $GPUFW --help >"$W/help" 2>&1; rc=$?
 [ $rc -eq 0 ] && ok help-exit || bad "help-exit $rc"
-for w in fetch verify status list convert --json --jsonl --manifest --root --set --id --from --fetcher -n; do
+for w in fetch verify status list convert --manifest-version --json --jsonl --manifest --root --set --id --from --fetcher -n; do
 	if grep -Eq -- "(^|[[:space:]])$w([[:space:],]|\$)" "$W/help"; then ok "help-names-$w"; else bad "help-names-$w"; fi
 done
 $GPUFW --version >"$W/ver" 2>&1; rc=$?
 if [ $rc -eq 0 ] && grep -Eq '^gpufw [0-9]+\.[0-9]+\.[0-9]+$' "$W/ver"; then ok version-line; else bad "version-line $rc $(cat "$W/ver")"; fi
 newroot
-gp "$W/r" list --json >"$W/list.json" 2>&1
+gp "$W/r" list --json >"$W/list.json" 2>/dev/null
 $PY "$here/py/validate.py" "$root/schema/gpufw-result-1.schema.json" "$W/list.json" >/dev/null 2>&1 && ok list-json-valid-schema || bad "list-json-valid-schema"
 [ "$($PY "$here/py/gpufw_get.py" "$W/list.json" tool.version.major 2>&1)" -ge 0 ] 2>/dev/null && ok version-integers || bad version-integers
 
@@ -81,34 +81,34 @@ if stat -c %a "$D/gc_a.bin" >/dev/null 2>&1; then mode=$(stat -c %a "$D/gc_a.bin
 
 # ---- a rerun changes nothing -------------------------------------------------------------
 before=$(ls -li "$D" | sort)
-gp "$W/r" fetch --set strix --json >"$W/f2.json" 2>&1; rc=$?
+gp "$W/r" fetch --set strix --json >"$W/f2.json" 2>/dev/null; rc=$?
 after=$(ls -li "$D" | sort)
 [ $rc -eq 0 ] && ok rerun-exit-0 || bad "rerun-exit-0 $rc"
 [ "$before" = "$after" ] && ok rerun-files-untouched || bad rerun-files-untouched
 [ "$(count_action "$W/f2.json" present)" = 3 ] && ok rerun-all-present || bad rerun-all-present
-FAKE_NET_DOWN=1 gp "$W/r" fetch --set strix >/dev/null 2>&1; [ $? -eq 0 ] && ok rerun-needs-no-network || bad rerun-needs-no-network
+( FAKE_NET_DOWN=1; export FAKE_NET_DOWN; gp "$W/r" fetch --set strix >/dev/null 2>&1 ); [ $? -eq 0 ] && ok rerun-needs-no-network || bad rerun-needs-no-network
 
 # ---- verify and status -------------------------------------------------------------------
-gp "$W/r" verify --set strix --json >"$W/v.json" 2>&1; rc=$?
+gp "$W/r" verify --set strix --json >"$W/v.json" 2>/dev/null; rc=$?
 [ $rc -eq 0 ] && ok verify-good-exit-0 || bad "verify-good-exit-0 $rc"
 chmod u+w "$D/gc_a.bin"; printf 'tampered' >> "$D/gc_a.bin"
-gp "$W/r" verify --set strix --json >"$W/v.json" 2>&1; rc=$?
+gp "$W/r" verify --set strix --json >"$W/v.json" 2>/dev/null; rc=$?
 [ $rc -eq 1 ] && ok verify-corrupt-exit-1 || bad "verify-corrupt-exit-1 $rc"
 [ "$(reason "$W/v.json" gc_a.bin)" = "bad bad-sha256" ] && ok verify-corrupt-named || bad "verify-corrupt-named: $(reason "$W/v.json" gc_a.bin)"
-gp "$W/r" fetch --set strix --json >"$W/f3.json" 2>&1; rc=$?
+gp "$W/r" fetch --set strix --json >"$W/f3.json" 2>/dev/null; rc=$?
 if [ $rc -eq 0 ] && [ "$(sha "$D/gc_a.bin")" = "$(sha "$FIX/src/gc_a.bin")" ]; then ok fetch-repairs-corrupt-file; else bad "fetch-repairs-corrupt-file $rc"; fi
 [ "$(reason "$W/f3.json" gc_a.bin)" = "replaced -" ] && ok fetch-repair-says-replaced || bad "fetch-repair-says-replaced: $(reason "$W/f3.json" gc_a.bin)"
 rm -f "$D/gc_b.bin"
-gp "$W/r" verify --set strix --json >"$W/v.json" 2>&1; rc=$?
+gp "$W/r" verify --set strix --json >"$W/v.json" 2>/dev/null; rc=$?
 if [ $rc -eq 1 ] && [ "$(reason "$W/v.json" gc_b.bin)" = "missing missing" ]; then ok verify-missing-named; else bad "verify-missing-named $rc"; fi
 gp "$W/r" fetch --set strix >/dev/null 2>&1
 gp "$W/r" status --set strix >"$W/s.txt" 2>&1; rc=$?
-if [ $rc -eq 0 ] && grep -q gc_a.bin "$W/s.txt"; then ok status-lists-files; else bad "status-lists-files $rc"; fi
+if [ $rc -eq 0 ] && grep -q "files installed" "$W/s.txt"; then ok status-says-how-many-installed; else bad "status-says-how-many-installed $rc"; fi
 gp "$W/r2" verify --set strix >/dev/null 2>&1; [ $? -eq 1 ] && ok verify-nothing-installed-exit-1 || bad verify-nothing-installed-exit-1
 
 # ---- dry run and device resolution ---------------------------------------------------------
 newroot
-gp "$W/r" fetch --id 1002:150e -n --json >"$W/n.json" 2>&1; rc=$?
+gp "$W/r" fetch --id 1002:150e -n --json >"$W/n.json" 2>/dev/null; rc=$?
 [ $rc -eq 0 ] && ok dryrun-id-exit-0 || bad "dryrun-id-exit-0 $rc"
 [ ! -e "$W/r/amdgpu" ] && ok dryrun-changes-nothing || bad dryrun-changes-nothing
 [ "$(count_action "$W/n.json" would-place)" = 3 ] && ok dryrun-resolves-strix-set || bad dryrun-resolves-strix-set
@@ -158,33 +158,33 @@ gp "$W/r" fetch --set strix >/dev/null 2>&1
 # truncated download
 restore; newroot
 head -c 100 "$W/pristine/gc_b.bin" > "$FIX/src/gc_b.bin"
-gp "$W/r" fetch --set strix --json >"$W/t.json" 2>&1; rc=$?
+gp "$W/r" fetch --set strix --json >"$W/t.json" 2>/dev/null; rc=$?
 if [ $rc -eq 1 ] && [ "$(reason "$W/t.json" gc_b.bin)" = "failed truncated" ]; then ok truncated-refused-named; else bad "truncated-refused-named $rc $(reason "$W/t.json" gc_b.bin)"; fi
 [ ! -e "$W/r/amdgpu/gc_b.bin" ] && ok truncated-not-installed || bad truncated-not-installed
 check truncated-no-temp-leftovers leftovers "$W/r"
 # longer than the pinned size
 restore; newroot
 cat "$W/pristine/gc_b.bin" "$W/pristine/gc_b.bin" > "$FIX/src/gc_b.bin"
-gp "$W/r" fetch --set strix --json >"$W/t.json" 2>&1; rc=$?
+gp "$W/r" fetch --set strix --json >"$W/t.json" 2>/dev/null; rc=$?
 if [ $rc -eq 1 ] && [ "$(reason "$W/t.json" gc_b.bin)" = "failed oversize" ]; then ok oversize-refused-named; else bad "oversize-refused-named $rc $(reason "$W/t.json" gc_b.bin)"; fi
 check oversize-no-temp-leftovers leftovers "$W/r"
 # a required file the source does not have
 restore; newroot; rm -f "$FIX/src/gc_b.bin"
-gp "$W/r" fetch --set strix --json >"$W/m.json" 2>&1; rc=$?
+gp "$W/r" fetch --set strix --json >"$W/m.json" 2>/dev/null; rc=$?
 if [ $rc -eq 3 ] && [ "$(reason "$W/m.json" gc_b.bin)" = "failed source-missing" ]; then ok missing-required-exit-3-named; else bad "missing-required-exit-3-named $rc $(reason "$W/m.json" gc_b.bin)"; fi
 [ -f "$W/r/amdgpu/gc_a.bin" ] && ok missing-other-files-still-placed || bad missing-other-files-still-placed
 # an optional file the source does not have is skipped
 restore; newroot; rm -f "$FIX/src/opt_c.bin"
-gp "$W/r" fetch --set strix --json >"$W/m.json" 2>&1; rc=$?
+gp "$W/r" fetch --set strix --json >"$W/m.json" 2>/dev/null; rc=$?
 if [ $rc -eq 0 ] && [ "$(reason "$W/m.json" opt_c.bin)" = "skipped-optional optional-absent" ]; then ok missing-optional-skipped; else bad "missing-optional-skipped $rc $(reason "$W/m.json" opt_c.bin)"; fi
 # network failure
 restore; newroot
-FAKE_NET_DOWN=1 gp "$W/r" fetch --set strix --json >"$W/net.json" 2>"$W/net.err"; rc=$?
+( FAKE_NET_DOWN=1; export FAKE_NET_DOWN; gp "$W/r" fetch --set strix --json >"$W/net.json" 2>"$W/net.err" ); rc=$?
 if [ $rc -eq 3 ] && [ "$(reason "$W/net.json" gc_a.bin)" = "failed fetch-failed" ]; then ok network-failure-exit-3-named; else bad "network-failure-exit-3-named $rc $(reason "$W/net.json" gc_a.bin)"; fi
 [ ! -e "$W/r/amdgpu/gc_a.bin" ] && ok network-failure-nothing-installed || bad network-failure-nothing-installed
 check network-failure-no-temp-leftovers leftovers "$W/r"
 [ "$(reason "$W/net.json" opt_c.bin)" = "failed fetch-failed" ] && ok network-failure-optional-still-fails || bad network-failure-optional-still-fails
-gp "$W/r" fetch --set strix --fetcher "$W/no-such-fetcher" >"$W/o" 2>&1; rc=$?
+newroot; gp "$W/r" fetch --set strix --fetcher "$W/no-such-fetcher" >"$W/o" 2>&1; rc=$?
 [ $rc -eq 3 ] && ok missing-fetcher-exit-3 || bad "missing-fetcher-exit-3 $rc"
 
 # ---- --from DIR --------------------------------------------------------------------------
@@ -192,7 +192,7 @@ restore; newroot
 $GPUFW --manifest "$MAN" --root "$W/r" fetch --set strix --from "$W/pristine" >/dev/null 2>&1; rc=$?
 [ $rc -eq 0 ] && [ -f "$W/r/amdgpu/gc_a.bin" ] && ok from-dir-places || bad "from-dir-places $rc"
 newroot; mkdir "$W/part"; cp "$W/pristine/gc_a.bin" "$W/part/"
-$GPUFW --manifest "$MAN" --root "$W/r" fetch --set strix --from "$W/part" --json >"$W/p.json" 2>&1; rc=$?
+$GPUFW --manifest "$MAN" --root "$W/r" fetch --set strix --from "$W/part" --json >"$W/p.json" 2>/dev/null; rc=$?
 if [ $rc -eq 3 ] && [ "$(reason "$W/p.json" gc_b.bin)" = "failed source-missing" ]; then ok from-dir-missing-named; else bad "from-dir-missing-named $rc"; fi
 $GPUFW --manifest "$MAN" --root "$W/r" fetch --set strix --from "$W/nodir" >/dev/null 2>&1; [ $? -eq 3 ] && ok from-dir-absent-exit-3 || bad from-dir-absent-exit-3
 
@@ -219,7 +219,7 @@ sys.exit(subprocess.call(sys.argv[2:]))
 [ $? -eq 4 ] && ok lock-held-exit-4 || bad "lock-held-exit-4 $(cat "$W/lock.out")"
 
 # ---- convert: the line manifest of this repo becomes a gpufw manifest -----------------------
-$GPUFW convert "$root/firmware/devices.manifest" --version 2026.12.1 >"$W/conv.json" 2>"$W/conv.err"; rc=$?
+$GPUFW convert "$root/firmware/devices.manifest" --manifest-version 2026.12.1 >"$W/conv.json" 2>"$W/conv.err"; rc=$?
 [ $rc -eq 0 ] && ok convert-exit-0 || bad "convert-exit-0 $rc $(cat "$W/conv.err")"
 $PY "$here/py/validate.py" "$root/schema/gpufw-manifest-1.schema.json" "$W/conv.json" >/dev/null 2>&1 && ok convert-valid-schema || bad convert-valid-schema
 want=$(awk '($1=="file" || $1=="optional") && $2=="strix" { print $3, $4, $5 }' "$root/firmware/devices.manifest" | sort)
@@ -239,7 +239,7 @@ $GPUFW convert "$W/nonexistent" >/dev/null 2>&1; [ $? -eq 3 ] && ok convert-abse
 # the shipped manifest is the conversion of the line manifest: nothing typed by hand
 if [ -f "$root/firmware/gpufw-manifest.json" ]; then
 	sv=$($PY "$here/py/gpufw_get.py" "$root/firmware/gpufw-manifest.json" version.string)
-	$GPUFW convert "$root/firmware/devices.manifest" --version "$sv" >"$W/conv2.json" 2>&1
+	$GPUFW convert "$root/firmware/devices.manifest" --manifest-version "$sv" >"$W/conv2.json" 2>&1
 	cmp -s "$W/conv2.json" "$root/firmware/gpufw-manifest.json" && ok shipped-manifest-is-the-conversion || bad shipped-manifest-is-the-conversion
 	$PY "$here/py/validate.py" "$root/schema/gpufw-manifest-1.schema.json" "$root/firmware/gpufw-manifest.json" >/dev/null 2>&1 && ok shipped-manifest-valid-schema || bad shipped-manifest-valid-schema
 else
@@ -247,15 +247,85 @@ else
 fi
 # the dry run for the Strix ID resolves the real set, offline
 newroot
-$GPUFW --manifest "$root/firmware/gpufw-manifest.json" --root "$W/r" fetch --id 1002:150e -n --json >"$W/real.json" 2>&1; rc=$?
+$GPUFW --manifest "$root/firmware/gpufw-manifest.json" --root "$W/r" fetch --id 1002:150e -n --json >"$W/real.json" 2>/dev/null; rc=$?
 wp=$(count_action "$W/real.json" would-place)
 wantn=$(awk '($1=="file" || $1=="optional") && $2=="strix"' "$root/firmware/devices.manifest" | wc -l | tr -d ' ')
 [ $rc -eq 0 ] && [ "$wantn" -gt 0 ] && [ "$wp" = "$wantn" ] && ok real-manifest-dryrun-resolves-strix || bad "real-manifest-dryrun-resolves-strix $rc $wp of $wantn"
 
+# ---- the version flag only prints; a missing manifest names itself; usage errors point at help ----
+newroot
+gp "$W/r" fetch --set strix --version >"$W/o" 2>&1; rc=$?
+if [ $rc -eq 0 ] && grep -Eq '^gpufw [0-9]' "$W/o" && [ ! -e "$W/r/amdgpu" ]; then ok version-flag-with-command-only-prints; else bad "version-flag-with-command-only-prints $rc"; fi
+$GPUFW --version fetch >"$W/o" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -Eq '^gpufw [0-9]' "$W/o" && ok version-flag-first-prints || bad "version-flag-first-prints $rc"
+$GPUFW --manifest "$W/nonexistent.json" list >"$W/o" 2>&1; rc=$?
+if [ $rc -eq 3 ] && grep -q 'no-manifest' "$W/o" && grep -q -- '--manifest FILE' "$W/o"; then ok no-manifest-named-with-hint; else bad "no-manifest-named-with-hint $rc"; fi
+gp "$W/r" fetch --frm x >"$W/o" 2>&1; rc=$?
+if [ $rc -eq 2 ] && grep -q -- '--help' "$W/o"; then ok usage-error-points-at-help; else bad "usage-error-points-at-help $rc"; fi
+gp "$W/r" fetch --manifest-version 1.0 >/dev/null 2>&1; [ $? -eq 2 ] && ok manifest-version-only-with-convert || bad manifest-version-only-with-convert
+
+# ---- list and status speak to people ---------------------------------------------------------
+newroot
+gp "$W/r" list --set strix >"$W/o" 2>&1; rc=$?
+if [ $rc -eq 0 ] && head -1 "$W/o" | grep -q 'SET.*FILE.*SIZE' && grep -q '0 of 3 files installed' "$W/o" && ! grep -qi failed "$W/o"; then ok list-text-header-and-count; else bad "list-text-header-and-count $rc"; fi
+gp "$W/r" status --set strix >"$W/o" 2>&1; rc=$?
+if [ $rc -eq 1 ] && grep -q 'next: run' "$W/o" && grep -q 'not installed' "$W/o"; then ok status-says-next-step; else bad "status-says-next-step $rc"; fi
+gp "$W/r" fetch --set strix >/dev/null 2>&1
+gp "$W/r" status --set strix >"$W/o" 2>&1; rc=$?
+if [ $rc -eq 0 ] && grep -q 'nothing to do' "$W/o"; then ok status-clean-says-nothing-to-do; else bad "status-clean-says-nothing-to-do $rc"; fi
+rm -f "$W/r/amdgpu/gc_b.bin"; chmod u+w "$W/r/amdgpu/gc_a.bin"; printf 'x' >> "$W/r/amdgpu/gc_a.bin"
+gp "$W/r" list --set strix --json >"$W/l.json" 2>/dev/null; gp "$W/r" verify --set strix --json >"$W/v.json" 2>/dev/null
+[ "$(lines "$W/l.json")" = "$(lines "$W/v.json")" ] && ok list-and-verify-agree-per-file || bad list-and-verify-agree-per-file
+# a failure prints once in words, not twice
+newroot
+( FAKE_NET_DOWN=1; export FAKE_NET_DOWN; gp "$W/r" fetch --set strix >"$W/o" 2>"$W/e" )
+[ ! -s "$W/e" ] && grep -q 'failed: gc_a.bin (fetch-failed)' "$W/o" && ok text-failure-printed-once || bad text-failure-printed-once
+
+# ---- the default fetcher tells a 404 from a failure --------------------------------------------
+mkdir "$W/stub"
+printf '#!/bin/sh\necho "fetch: $4: Not Found" >&2\nexit 1\n' > "$W/stub/fetch"; chmod +x "$W/stub/fetch"
+rm -rf "$W/r"; mkdir "$W/r"
+PATH="$W/stub:$PATH" $GPUFW --manifest "$MAN" --root "$W/r" fetch --set strix --json >"$W/nf.json" 2>/dev/null; rc=$?
+if [ $rc -eq 3 ] && [ "$(reason "$W/nf.json" gc_a.bin)" = "failed source-missing" ] && [ "$(reason "$W/nf.json" opt_c.bin)" = "skipped-optional optional-absent" ]; then ok default-fetcher-404-is-source-missing; else bad "default-fetcher-404-is-source-missing $rc"; fi
+printf '#!/bin/sh\necho "fetch: connection refused" >&2\nexit 1\n' > "$W/stub/fetch"
+PATH="$W/stub:$PATH" $GPUFW --manifest "$MAN" --root "$W/r" fetch --set strix --json >"$W/nf.json" 2>/dev/null; rc=$?
+[ $rc -eq 3 ] && [ "$(reason "$W/nf.json" gc_a.bin)" = "failed fetch-failed" ] && ok default-fetcher-refused-is-fetch-failed || bad "default-fetcher-refused-is-fetch-failed $rc"
+
+# ---- a directory that cannot be written is a named failure, not a traceback ---------------------
+restore; newroot; mkdir -p "$W/r/amdgpu"; : > "$W/r/amdgpu/.gpufw.lock"; chmod 555 "$W/r/amdgpu"
+gp "$W/r" fetch --set strix --json >"$W/ro.json" 2>"$W/ro.err"; rc=$?
+chmod 755 "$W/r/amdgpu"
+if [ $rc -eq 1 ] && [ "$(reason "$W/ro.json" gc_a.bin)" = "failed write-failed" ] && ! grep -q Traceback "$W/ro.err"; then ok unwritable-dir-write-failed; else bad "unwritable-dir-write-failed $rc"; fi
+printf 'manifest 1\nrevision abc\nfwsource url https://x/@COMMIT@/@NAME@\nfile s a.bin lots 00\n' > "$W/badsize.manifest"
+$GPUFW convert "$W/badsize.manifest" >"$W/o" 2>&1; rc=$?
+[ $rc -eq 1 ] && grep -q 'bad-manifest' "$W/o" && ok convert-bad-size-named || bad "convert-bad-size-named $rc"
+
+# ---- run for another user (doas): the caller cannot steer a root run ---------------------------------
+$PY "$here/py/gpufw_delegated.py" "$root/tools/gpufw" "$W" >"$W/o" 2>&1; rc=$?
+[ $rc -eq 0 ] && ok delegated-root-refuses-caller-options || bad "delegated-root-refuses-caller-options: $(cat "$W/o")"
+
+# ---- the captured samples are what the tool prints, and they validate -------------------------------
+SM=$root/tests/fixtures/gpufw-manifest.sample.json
+cmp -s "$SM" "$MAN" && ok sample-manifest-is-the-fixture || bad sample-manifest-is-the-fixture
+# the captured failure run: gc_b.bin truncated, opt_c.bin absent from the source; the root is normalised
+restore; newroot
+head -c 100 "$W/pristine/gc_b.bin" > "$FIX/src/gc_b.bin"; rm -f "$FIX/src/opt_c.bin"
+gp "$W/r" fetch --set strix --json 2>/dev/null | sed "s|$W/r|/boot/firmware|" >"$W/live.json"
+cmp -s "$W/live.json" "$root/tests/fixtures/gpufw-result.sample.json" && ok sample-result-is-live-output || bad sample-result-is-live-output
+newroot
+gp "$W/r" fetch --set strix --jsonl 2>/dev/null | sed "s|$W/r|/boot/firmware|" >"$W/live.jsonl"
+cmp -s "$W/live.jsonl" "$root/tests/fixtures/gpufw-events.sample.jsonl" && ok sample-events-are-live-output || bad sample-events-are-live-output
+restore
+$PY "$here/py/validate.py" "$root/schema/gpufw-result-1.schema.json" "$root/tests/fixtures/gpufw-result.sample.json" >/dev/null 2>&1 && ok sample-result-valid-schema || bad sample-result-valid-schema
+$PY "$here/py/gpufw_events.py" "$root/tests/fixtures/gpufw-events.sample.jsonl" >/dev/null 2>&1 && ok sample-events-valid-rules || bad sample-events-valid-rules
+for s in manifest result event; do
+	grep -q "gpufw-$s-1.schema.json" "$root/schema/samples.json" && ok "samples-json-names-$s-schema" || bad "samples-json-names-$s-schema"
+done
+
 # ---- docs ------------------------------------------------------------------------------
 check man-page-lints-clean mandoc -T lint "$root/man/gpufw.8"
 grep -q 'gpufw' "$root/README.md" && ok readme-describes-gpufw || bad readme-describes-gpufw
-for w in "--json" "--jsonl" "bad-sha256" "truncated" "source-missing" "fetch-failed" "bad-manifest" "EXIT STATUS"; do
+for w in "--json" "--jsonl" "bad-sha256" "truncated" "oversize" "source-missing" "fetch-failed" "write-failed" "bad-manifest" "no-manifest" "optional-absent" "missing" "EXIT STATUS"; do
 	grep -q -- "$w" "$root/man/gpufw.8" && ok "man-documents-$w" || bad "man-documents-$w"
 done
 for s in manifest result event; do

@@ -1,0 +1,615 @@
+#!/usr/bin/env python3
+# gpufw: fetch, verify and install GPU firmware named by a sha256-pinned manifest.
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# The manifest (schema/gpufw-manifest-1.schema.json) lists each firmware file with the
+# URL it is fetched from and the sha256 it must have. Nothing here ships firmware: a
+# file is fetched, checked against its pinned size and hash, and only then moved into
+# place with one rename, so a reader never sees a partial or unchecked file.
+# One tool, one manifest shape for every vendor; the provider is the manifest.
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import resource
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+TOOL = "gpufw"
+VERSION = "2026.12.1"
+SCHEMA = 1
+
+# exit statuses
+EXIT_OK = 0
+EXIT_FAILED = 1       # a file does not match its pin, a write failed, the manifest is bad
+EXIT_USAGE = 2        # an option or word the command does not take
+EXIT_UNAVAILABLE = 3  # the firmware or the manifest could not be had
+EXIT_LOCKED = 4       # another run holds the lock
+
+# actions and reasons: the only words the output uses
+ACT_PLACED = "placed"
+ACT_REPLACED = "replaced"
+ACT_PRESENT = "present"
+ACT_WOULD_PLACE = "would-place"
+ACT_WOULD_REPLACE = "would-replace"
+ACT_SKIPPED = "skipped-optional"
+ACT_MISSING = "missing"
+ACT_BAD = "bad"
+ACT_FAILED = "failed"
+R_NONE = ""
+R_BAD_SHA = "bad-sha256"
+R_TRUNCATED = "truncated"
+R_OVERSIZE = "oversize"
+R_FETCH_FAILED = "fetch-failed"
+R_SOURCE_MISSING = "source-missing"
+R_WRITE_FAILED = "write-failed"
+R_MISSING = "missing"
+R_OPTIONAL_ABSENT = "optional-absent"
+R_BAD_MANIFEST = "bad-manifest"
+R_NO_MANIFEST = "no-manifest"
+EXIT_OF_REASON = {R_BAD_SHA: EXIT_FAILED, R_TRUNCATED: EXIT_FAILED, R_OVERSIZE: EXIT_FAILED,
+                  R_WRITE_FAILED: EXIT_FAILED, R_MISSING: EXIT_FAILED,
+                  R_FETCH_FAILED: EXIT_UNAVAILABLE, R_SOURCE_MISSING: EXIT_UNAVAILABLE}
+
+# the fetcher protocol: FETCHER URL DEST exits 0 (file in DEST), FETCH_NOT_FOUND (the
+# source has no such file) or anything else (the transfer failed)
+FETCH_NOT_FOUND = 2
+HTTP_NOT_FOUND = b"Not Found"  # what fetch(1) prints for a 404
+FETCH_TIMEOUT_SECONDS = 60
+FETCH_SLACK_BYTES = 4096        # headroom above the pinned size before the size limit cuts a transfer off
+DEFAULT_ROOT = "/boot/firmware"
+DEFAULT_MANIFEST = "/usr/local/share/gpufw/manifest.json"
+DELEGATION_VARS = ("DOAS_USER", "SUDO_USER")
+LOCK_NAME = ".gpufw.lock"
+TEMP_PREFIX = ".gpufw."
+FILE_MODE = 0o444
+DIR_MODE = 0o755
+HASH_BLOCK = 1 << 20
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+SET_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+ID_RE = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{4}$")
+COMMANDS = ("fetch", "verify", "status", "list", "convert")
+
+
+class Fail(Exception):
+    def __init__(self, status, reason, message):
+        Exception.__init__(self, message)
+        self.status, self.reason, self.message = status, reason, message
+
+
+def version_obj(text):
+    parts = [int(re.sub(r"\D.*$", "", p) or 0) for p in (text.split(".") + ["0", "0", "0"])[:3]]
+    return {"string": text, "major": parts[0], "minor": parts[1], "patch": parts[2]}
+
+
+def sha256_of(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(HASH_BLOCK), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+# ---- the manifest ---------------------------------------------------------------------
+def bad_manifest(why):
+    return Fail(EXIT_FAILED, R_BAD_MANIFEST, why)
+
+
+def is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def check_version(v, where):
+    if not isinstance(v, dict) or not isinstance(v.get("string"), str):
+        raise bad_manifest("%s must be an object with a string and integer major, minor, patch" % where)
+    for k in ("major", "minor", "patch"):
+        if not is_int(v.get(k)) or v[k] < 0:
+            raise bad_manifest("%s.%s must be a non-negative integer" % (where, k))
+
+
+def load_manifest(path):
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError as e:
+        raise Fail(EXIT_UNAVAILABLE, R_NO_MANIFEST,
+                   "cannot read manifest %s: %s (use --manifest FILE or set GPUFW_MANIFEST, or reinstall the package)" % (path, e.strerror))
+    try:
+        m = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as e:
+        raise bad_manifest("%s is not JSON: %s" % (path, e))
+    validate_manifest(m)
+    return m
+
+
+def validate_manifest(m):
+    if not isinstance(m, dict):
+        raise bad_manifest("the manifest must be a JSON object")
+    if m.get("schema") != SCHEMA or not is_int(m.get("schema")):
+        raise bad_manifest("schema is %r; this tool reads schema %d" % (m.get("schema"), SCHEMA))
+    for k in ("vendor", "package", "revision", "install_dir"):
+        if not isinstance(m.get(k), str) or not m[k]:
+            raise bad_manifest("%s must be a non-empty string" % k)
+    check_version(m.get("version"), "version")
+    if not NAME_RE.match(m["install_dir"]) or ".." in m["install_dir"]:
+        raise bad_manifest("install_dir '%s' must be one plain directory name" % m["install_dir"])
+    if not isinstance(m.get("sets"), list) or not isinstance(m.get("devices"), list):
+        raise bad_manifest("sets and devices must be lists")
+    names = {}
+    for s in m["sets"]:
+        if not isinstance(s, dict) or not isinstance(s.get("name"), str) or not SET_RE.match(s["name"]):
+            raise bad_manifest("a set needs a name of lower case letters, digits, _ and -")
+        if s["name"] in names:
+            raise bad_manifest("set %s appears twice" % s["name"])
+        names[s["name"]] = s
+        if not isinstance(s.get("files"), list) or not s["files"]:
+            raise bad_manifest("set %s has no files" % s["name"])
+        seen = set()
+        for f in s["files"]:
+            check_file(s["name"], f, seen)
+    for d in m["devices"]:
+        if not isinstance(d, dict) or not isinstance(d.get("id"), str) or not ID_RE.match(d["id"]):
+            raise bad_manifest("a device id must be vendor:device in lower case hex (got %r)" % (d.get("id") if isinstance(d, dict) else d))
+        if d.get("set") not in names:
+            raise bad_manifest("device %s names set %r, which the manifest does not have" % (d["id"], d.get("set")))
+
+
+def check_file(setname, f, seen):
+    if not isinstance(f, dict):
+        raise bad_manifest("set %s: a file entry must be an object" % setname)
+    name = f.get("name")
+    if not isinstance(name, str) or not NAME_RE.match(name) or ".." in name:
+        raise bad_manifest("set %s: file name %r must be a plain file name (no slash, no ..)" % (setname, name))
+    if name in seen:
+        raise bad_manifest("set %s: file %s appears twice" % (setname, name))
+    seen.add(name)
+    url = f.get("url")
+    if not isinstance(url, str) or not re.match(r"^(https|file)://", url):
+        raise bad_manifest("%s: url must start with https:// or file:// (got %r)" % (name, url))
+    if not is_int(f.get("size")) or f["size"] < 1:
+        raise bad_manifest("%s: size must be a positive integer" % name)
+    if not isinstance(f.get("sha256"), str) or not SHA_RE.match(f["sha256"]):
+        raise bad_manifest("%s: sha256 must be 64 lower case hex characters" % name)
+    if not isinstance(f.get("optional"), bool):
+        raise bad_manifest("%s: optional must be true or false" % name)
+
+
+def select(m, args):
+    """The sets the command works on: --set, the set of --id, or every set."""
+    if args.set and args.id:
+        raise Fail(EXIT_USAGE, "", "give --set or --id, not both")
+    by_name = dict((s["name"], s) for s in m["sets"])
+    if args.set:
+        if args.set not in by_name:
+            raise Fail(EXIT_USAGE, "", "no set named %s (the manifest has: %s)" % (args.set, " ".join(sorted(by_name))))
+        return [by_name[args.set]]
+    if args.id:
+        if not ID_RE.match(args.id):
+            raise Fail(EXIT_USAGE, "", "--id must be vendor:device in lower case hex, such as 1002:150e (got %s)" % args.id)
+        for d in m["devices"]:
+            if d["id"] == args.id:
+                return [by_name[d["set"]]]
+        raise Fail(EXIT_USAGE, "", "no set for device %s (the manifest knows: %s)" % (args.id, " ".join(d["id"] for d in m["devices"])))
+    return list(m["sets"])
+
+
+# ---- results --------------------------------------------------------------------------
+def entry(setname, f, action, reason=R_NONE):
+    return {"set": setname, "name": f["name"], "action": action, "ok": action not in (ACT_FAILED, ACT_BAD, ACT_MISSING),
+            "reason": reason, "size": f["size"], "sha256": f["sha256"]}
+
+
+class Output:
+    def __init__(self, mode):
+        self.mode = mode  # "text", "json", "jsonl"
+
+    def file(self, e):
+        if self.mode == "jsonl":
+            ev = dict(e)
+            ev.update({"schema": SCHEMA, "event": "file"})
+            print(json.dumps(ev, sort_keys=True))
+            sys.stdout.flush()
+        elif self.mode == "text":
+            print("%s: %s%s" % (e["action"], e["name"], " (%s)" % e["reason"] if e["reason"] else ""))
+        if not e["ok"] and self.mode != "text":
+            sys.stderr.write("%s: %s: %s\n" % (TOOL, e["name"], e["reason"] or e["action"]))
+
+    def done(self, result):
+        if self.mode == "json":
+            print(json.dumps(result, indent=1, sort_keys=True))
+        elif self.mode == "jsonl":
+            ev = dict((k, v) for k, v in result.items() if k != "files")
+            ev.update({"schema": SCHEMA, "event": "summary"})
+            print(json.dumps(ev, sort_keys=True))
+        elif result["command"] in ("list", "status"):
+            say_installed(result["files"], result["command"])
+        else:
+            c = result["counts"]
+            print("%s: %d file(s), %d ok, %d failed" % (result["command"], c["total"], c["ok"], c["failed"]))
+
+
+def make_result(cmd, dry, root, m, files, status, error=""):
+    ok = sum(1 for f in files if f["ok"])
+    r = {"schema": SCHEMA, "tool": {"name": TOOL, "version": version_obj(VERSION)}, "command": cmd, "dry_run": dry,
+         "ok": status == EXIT_OK, "exit": status, "root": root,
+         "install_dir": m["install_dir"] if m else "", "revision": m["revision"] if m else "",
+         "files": files, "counts": {"total": len(files), "ok": ok, "failed": len(files) - ok}}
+    if error:
+        r["error"] = error
+    return r
+
+
+# ---- fetching ---------------------------------------------------------------------------
+def limit_size(nbytes):
+    def apply():
+        resource.setrlimit(resource.RLIMIT_FSIZE, (nbytes, nbytes))
+    return apply
+
+
+def run_fetcher(args, url, dest, cap):
+    """Run the fetcher for one file; returns 0, FETCH_NOT_FOUND or 1."""
+    if args.fetcher:
+        cmd = [args.fetcher, url, dest]
+    else:
+        cmd = ["fetch", "-q", "-T", str(FETCH_TIMEOUT_SECONDS), "-o", dest, url]
+    try:
+        p = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                           timeout=FETCH_TIMEOUT_SECONDS * 2, preexec_fn=limit_size(cap))
+    except (OSError, subprocess.SubprocessError):
+        return 1
+    if p.returncode == 0:
+        return 0
+    if p.returncode == -signal.SIGXFSZ:
+        return 0  # cut off at the cap: the size check below names it oversize
+    if args.fetcher:
+        return FETCH_NOT_FOUND if p.returncode == FETCH_NOT_FOUND else 1
+    # fetch(1) exits 1 for every failure; an HTTP 404 is told by the status text it prints
+    return FETCH_NOT_FOUND if HTTP_NOT_FOUND in p.stderr else 1
+
+
+def get_source(args, f, dest):
+    """Put the file's bytes in dest. Returns a reason (R_NONE when it worked)."""
+    cap = f["size"] + FETCH_SLACK_BYTES
+    if args.src_from:
+        src = os.path.join(args.src_from, f["name"])
+        if not os.path.isfile(src):
+            return R_SOURCE_MISSING
+        try:
+            with open(src, "rb") as i, open(dest, "wb") as o:
+                o.write(i.read(cap))
+        except OSError:
+            return R_FETCH_FAILED
+        return R_NONE
+    st = run_fetcher(args, f["url"], dest, cap)
+    if st == FETCH_NOT_FOUND:
+        return R_SOURCE_MISSING
+    if st != 0:
+        return R_FETCH_FAILED
+    return R_NONE
+
+
+def judge(dest, f):
+    """The reason a downloaded file is refused, or R_NONE."""
+    try:
+        n = os.path.getsize(dest)
+    except OSError:
+        return R_FETCH_FAILED
+    if n < f["size"]:
+        return R_TRUNCATED
+    if n > f["size"]:
+        return R_OVERSIZE
+    if sha256_of(dest) != f["sha256"]:
+        return R_BAD_SHA
+    return R_NONE
+
+
+def state_of(path, f):
+    """absent, good or bad for an installed file."""
+    if not os.path.isfile(path):
+        return "absent", R_MISSING
+    if os.path.getsize(path) != f["size"]:
+        return "bad", R_BAD_SHA
+    if sha256_of(path) != f["sha256"]:
+        return "bad", R_BAD_SHA
+    return "good", R_NONE
+
+
+def install_one(args, destdir, setname, f):
+    final = os.path.join(destdir, f["name"])
+    state, _ = state_of(final, f)
+    if state == "good":
+        return entry(setname, f, ACT_PRESENT)
+    if args.dry_run:
+        return entry(setname, f, ACT_WOULD_REPLACE if state == "bad" else ACT_WOULD_PLACE)
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=TEMP_PREFIX, dir=destdir)
+    except OSError:
+        return entry(setname, f, ACT_FAILED, R_WRITE_FAILED)
+    os.close(fd)
+    try:
+        why = get_source(args, f, tmp)
+        if why == R_NONE:
+            why = judge(tmp, f)
+        if why != R_NONE:
+            if why == R_SOURCE_MISSING and f["optional"]:
+                return entry(setname, f, ACT_SKIPPED, R_OPTIONAL_ABSENT)
+            return entry(setname, f, ACT_FAILED, why)
+        try:
+            os.chmod(tmp, FILE_MODE)
+            with open(tmp, "rb") as t:
+                os.fsync(t.fileno())
+            os.rename(tmp, final)
+        except OSError:
+            return entry(setname, f, ACT_FAILED, R_WRITE_FAILED)
+        return entry(setname, f, ACT_REPLACED if state == "bad" else ACT_PLACED)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+# ---- commands ---------------------------------------------------------------------------
+def worst(files):
+    st = EXIT_OK
+    for e in files:
+        if not e["ok"]:
+            s = EXIT_OF_REASON.get(e["reason"], EXIT_FAILED)
+            st = EXIT_FAILED if EXIT_FAILED in (st, s) else s
+    return st
+
+
+def cmd_fetch(args, m, sets, out):
+    destdir = os.path.join(args.root, m["install_dir"])
+    if args.src_from and not os.path.isdir(args.src_from):
+        raise Fail(EXIT_UNAVAILABLE, R_FETCH_FAILED, "--from %s is not a directory" % args.src_from)
+    lock = None
+    files = []
+    if not args.dry_run:
+        try:
+            os.makedirs(destdir, DIR_MODE, exist_ok=True)
+            lock = open(os.path.join(destdir, LOCK_NAME), "a")
+        except OSError as e:
+            raise Fail(EXIT_FAILED, R_WRITE_FAILED, "cannot prepare %s: %s" % (destdir, e.strerror))
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise Fail(EXIT_LOCKED, "", "another gpufw run holds the lock on %s" % destdir)
+    try:
+        for s in sets:
+            for f in s["files"]:
+                e = install_one(args, destdir, s["name"], f)
+                files.append(e)
+                out.file(e)
+    finally:
+        if lock:
+            lock.close()
+    return files
+
+
+def installed_entry(destdir, setname, f):
+    """The entry for one file as installed: present, bad, missing, or an optional one that is absent."""
+    state, why = state_of(os.path.join(destdir, f["name"]), f)
+    if state == "good":
+        return entry(setname, f, ACT_PRESENT)
+    if state == "bad":
+        return entry(setname, f, ACT_BAD, why)
+    if f["optional"]:
+        return entry(setname, f, ACT_SKIPPED, R_OPTIONAL_ABSENT)
+    return entry(setname, f, ACT_MISSING, why)
+
+
+def cmd_verify(args, m, sets, out):
+    destdir = os.path.join(args.root, m["install_dir"])
+    files = []
+    for s in sets:
+        for f in s["files"]:
+            e = installed_entry(destdir, s["name"], f)
+            files.append(e)
+            if args.command == "verify":
+                out.file(e)
+    return files
+
+
+def cmd_list(args, m, sets, out):
+    destdir = os.path.join(args.root, m["install_dir"])
+    files = []
+    if out.mode == "text":
+        print("%-8s %-36s %9s %-12s %s" % ("SET", "FILE", "SIZE", "SHA256", "STATE"))
+    for s in sets:
+        for f in s["files"]:
+            e = installed_entry(destdir, s["name"], f)
+            files.append(e)
+            if out.mode == "text":
+                print("%-8s %-36s %9d %-12s %s%s" % (s["name"], f["name"], f["size"], f["sha256"][:12], e["action"], " (optional)" if f["optional"] else ""))
+            elif out.mode == "jsonl":
+                out.file(e)
+    return files
+
+
+def say_installed(files, command):
+    """The people's summary of list and status: how many files are in place, and what to do next."""
+    have = sum(1 for e in files if e["action"] == ACT_PRESENT)
+    need = [e for e in files if e["action"] in (ACT_MISSING, ACT_BAD)]
+    print("%d of %d files installed" % (have, len(files)))
+    if command == "status":
+        for e in need:
+            print("%s: %s" % (e["name"], "corrupt (hash differs)" if e["action"] == ACT_BAD else "not installed"))
+        print("next: run 'doas gpufw fetch' to place the missing files" if need else "nothing to do: every required file matches its pin")
+
+
+# ---- convert: this repo's line manifest becomes a gpufw manifest -----------------------
+def convert(path, version):
+    try:
+        with open(path) as f:
+            lines = f.read().splitlines()
+    except OSError as e:
+        raise Fail(EXIT_UNAVAILABLE, R_FETCH_FAILED, "cannot read %s: %s" % (path, e.strerror))
+    revision, template, files, chips, cur = "", "", {}, [], None
+    for ln in lines:
+        w = ln.split()
+        if not w or w[0].startswith("#"):
+            continue
+        if w[0] == "revision" and len(w) == 2:
+            revision = w[1]
+        elif w[0] == "fwsource" and len(w) >= 3 and w[1] == "url":
+            template = w[2]
+        elif w[0] == "chip":
+            cur = {"name": " ".join(w[1:]), "title": "", "ids": [], "set": ""}
+            chips.append(cur)
+        elif w[0] == "name" and cur is not None:
+            cur["title"] = " ".join(w[1:])
+        elif w[0] == "id" and cur is not None and len(w) == 2:
+            cur["ids"].append(w[1].lower())
+        elif w[0] == "fwset" and cur is not None and len(w) == 2:
+            cur["set"] = w[1]
+        elif w[0] in ("file", "optional") and len(w) == 5:
+            if not w[3].isdigit():
+                raise bad_manifest("%s: the size of %s is not a number: %s" % (path, w[2], w[3]))
+            files.setdefault(w[1], []).append({"name": w[2], "size": int(w[3]), "sha256": w[4], "optional": w[0] == "optional"})
+    if not revision or "@COMMIT@" not in template or "@NAME@" not in template or not files:
+        raise bad_manifest("%s lacks a revision, an fwsource url with @COMMIT@ and @NAME@, or file lines" % path)
+    sets = []
+    for setname in sorted(files):
+        fl = []
+        for f in files[setname]:
+            f = dict(f)
+            f["url"] = template.replace("@COMMIT@", revision).replace("@NAME@", f["name"])
+            fl.append(f)
+        sets.append({"name": setname, "files": fl})
+    devices = [{"id": i, "name": c["title"], "set": c["set"]} for c in chips if c["set"] for i in c["ids"]]
+    m = {"schema": SCHEMA, "vendor": "amd", "package": "strix-amdgpu", "version": version_obj(version), "revision": revision,
+         "install_dir": "amdgpu", "sets": sets, "devices": devices}
+    validate_manifest(m)
+    return m
+
+
+# ---- main ---------------------------------------------------------------------------------
+USAGE = """usage: gpufw [options] COMMAND [FILE]
+
+Fetch, verify and install GPU firmware named by a sha256-pinned manifest. Firmware is
+never in the package: each file is fetched, checked against its pinned size and sha256,
+and only then moved into place with one rename.
+
+commands:
+  fetch      place the files of the selected sets that are missing or do not match
+  verify     check the installed files against the manifest; status 1 when one is bad or missing
+  status     same as verify, in words for people
+  list       the manifest: one line per file with whether it is installed
+  convert F  read the line manifest F (firmware/devices.manifest) and print a gpufw manifest
+
+options:
+  --manifest FILE   the manifest (default %(manifest)s)
+  --root DIR        the firmware root; files go in DIR/<install_dir> (default %(root)s)
+  --set NAME        work on one set
+  --id VENDOR:DEV   work on the set of this PCI id, such as 1002:150e
+  --from DIR        take the files from DIR instead of fetching them
+  --fetcher CMD     fetch with CMD URL DEST (exit 0 done, 2 not found, else failed)
+  -n, --dry-run     change nothing; say what would be placed
+  --json            one JSON object (schema/gpufw-result-1.schema.json)
+  --jsonl           one JSON line per file, then a summary (schema/gpufw-event-1.schema.json)
+  --manifest-version V  with convert: the version of the manifest written, such as 2026.12.1
+  --version         print the tool version
+  -h, --help        this text
+
+exit status: 0 done, 1 a file or the manifest failed its check, 2 wrong use,
+3 the firmware or manifest could not be had, 4 another run holds the lock.
+""" % {"manifest": DEFAULT_MANIFEST, "root": DEFAULT_ROOT}
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Fail(EXIT_USAGE, "", message + " (see gpufw --help)")
+
+
+def parse(argv):
+    p = Parser(add_help=False, prog=TOOL)
+    p.add_argument("command", nargs="?")
+    p.add_argument("file", nargs="?")
+    p.add_argument("--manifest", default=os.environ.get("GPUFW_MANIFEST", DEFAULT_MANIFEST))
+    p.add_argument("--root", default=DEFAULT_ROOT)
+    p.add_argument("--set")
+    p.add_argument("--id")
+    p.add_argument("--from", dest="src_from")
+    p.add_argument("--fetcher")
+    p.add_argument("-n", "--dry-run", action="store_true")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--jsonl", action="store_true")
+    p.add_argument("--manifest-version")
+    p.add_argument("--version", action="store_true")
+    p.add_argument("-h", "--help", action="store_true")
+    return p.parse_args(argv)
+
+
+def delegated():
+    """True when this run is root acting for someone else (doas, sudo): the caller must not steer it."""
+    return os.geteuid() == 0 and any(v in os.environ for v in DELEGATION_VARS)
+
+
+def check_delegated(args):
+    """A delegated root run uses the installed manifest and the default root, fetches with fetch(1)
+    and reads no directory of the caller: the options that would point it elsewhere are refused."""
+    if not delegated():
+        return
+    for name, given in (("--fetcher", args.fetcher), ("--manifest", args.manifest != DEFAULT_MANIFEST),
+                        ("--root", args.root != DEFAULT_ROOT), ("--from", args.src_from)):
+        if given:
+            raise Fail(EXIT_USAGE, "", "%s is refused when gpufw runs as root for another user; "
+                       "run it as that user with a root of its own, or as root directly" % name)
+
+
+def main(argv):
+    try:
+        args = parse(argv)
+    except Fail as e:
+        sys.stderr.write("%s: %s\n" % (TOOL, e.message))
+        return e.status
+    if args.help:
+        sys.stdout.write(USAGE)
+        return EXIT_OK
+    if args.version:
+        print("%s %s" % (TOOL, VERSION))
+        return EXIT_OK
+    mode = "json" if args.json else "jsonl" if args.jsonl else "text"
+    out = Output(mode)
+    result_cmd = args.command or ""
+    m = None
+    files = []
+    try:
+        if args.json and args.jsonl:
+            raise Fail(EXIT_USAGE, "", "give --json or --jsonl, not both")
+        if args.command not in COMMANDS:
+            raise Fail(EXIT_USAGE, "", "a command is needed: %s (see --help)" % " ".join(COMMANDS))
+        if args.manifest_version and args.command != "convert":
+            raise Fail(EXIT_USAGE, "", "--manifest-version only goes with convert")
+        check_delegated(args)
+        if args.command == "convert":
+            if not args.file:
+                raise Fail(EXIT_USAGE, "", "convert needs the line manifest to read")
+            ver = args.manifest_version or VERSION
+            print(json.dumps(convert(args.file, ver), indent=1))
+            return EXIT_OK
+        m = load_manifest(args.manifest)
+        sets = select(m, args)
+        if args.command == "fetch":
+            files = cmd_fetch(args, m, sets, out)
+        elif args.command == "list":
+            files = cmd_list(args, m, sets, out)
+        else:
+            files = cmd_verify(args, m, sets, out)
+        st = worst(files) if args.command != "list" else EXIT_OK
+        out.done(make_result(result_cmd, args.dry_run, args.root, m, files, st))
+        return st
+    except Fail as e:
+        sys.stderr.write("%s: %s%s\n" % (TOOL, "%s: " % e.reason if e.reason else "", e.message))
+        if mode != "text" and args.command in COMMANDS and args.command != "convert":
+            out.done(make_result(result_cmd, args.dry_run, args.root, m, files, e.status, e.message))
+        return e.status
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

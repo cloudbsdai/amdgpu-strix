@@ -1,0 +1,221 @@
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 15, 2026
+.Dt GPUFW 8
+.Os
+.Sh NAME
+.Nm gpufw
+.Nd fetch, verify and install GPU firmware from a sha256-pinned manifest
+.Sh SYNOPSIS
+.Nm
+.Op Fl n
+.Op Fl -json | Fl -jsonl
+.Op Fl -manifest Ar file
+.Op Fl -root Ar dir
+.Op Fl -set Ar name | Fl -id Ar vendor:device
+.Op Fl -from Ar dir
+.Op Fl -fetcher Ar command
+.Cm fetch | verify | status | list
+.Nm
+.Op Fl -manifest-version Ar V
+.Cm convert Ar linemanifest
+.Nm
+.Fl -version
+.Sh DESCRIPTION
+The
+.Nm
+tool places the firmware files a GPU needs.
+It never carries firmware.
+Each file is named by a manifest, with the address it is fetched from and the
+size and sha256 it must have.
+A file is downloaded to a hidden temporary name in the destination directory,
+checked against its pinned size and hash, and moved into place with one rename,
+so a reader sees either the old file or the checked new one and a refused file
+leaves nothing behind.
+Files are placed read-only in
+.Pa root/install_dir ,
+by default
+.Pa /boot/firmware/amdgpu ,
+where
+.Xr firmware 9
+looks for them.
+.Pp
+One manifest shape serves every vendor: the provider is the manifest, which
+the vendor package ships.
+The shape is
+.Pa schema/gpufw-manifest-1.schema.json ;
+every version in it is a string with integer major, minor and patch.
+.Pp
+The commands are:
+.Bl -tag -width Ds
+.It Cm fetch
+Place the files of the selected sets that are missing or do not match.
+A file that is already installed and matches is left alone, so a second run
+changes nothing and needs no network.
+.It Cm verify
+Check the installed files against the manifest.
+Status 1 when one is corrupt or a required one is missing.
+.It Cm status
+The same check, worded for people: how many files are in place, which are
+missing or corrupt, and what to run next.
+.It Cm list
+Print the manifest: one line per file with its size, the start of its hash and
+whether it is installed.
+.It Cm convert Ar file
+Read the line manifest of the strix-amdgpu package (firmware/devices.manifest)
+and print a manifest of this schema, with each address filled from the pinned
+revision.
+Hashes are copied, never typed.
+.El
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl -manifest Ar file
+The manifest to use.
+The default is
+.Pa /usr/local/share/gpufw/manifest.json ,
+or the environment variable
+.Ev GPUFW_MANIFEST .
+.It Fl -root Ar dir
+The firmware root, default
+.Pa /boot/firmware .
+.It Fl -set Ar name
+Work on one set of files.
+.It Fl -id Ar vendor:device
+Work on the set of this PCI identifier in lower case hex, such as
+.Li 1002:150e .
+The identifier is resolved from the live device list by the caller, never from a
+bus address.
+Without
+.Fl -set
+or
+.Fl -id
+every set is selected.
+.It Fl -from Ar dir
+Take the files from
+.Ar dir
+instead of fetching them.
+.It Fl -fetcher Ar command
+Fetch with
+.Ar command url dest
+instead of
+.Xr fetch 1 .
+It exits 0 when the file is in
+.Ar dest ,
+2 when the source has no such file and anything else when the transfer failed.
+.It Fl n
+Change nothing.
+.Cm fetch
+says what it would place.
+.It Fl -json
+Print one JSON object, described by
+.Pa schema/gpufw-result-1.schema.json .
+.It Fl -jsonl
+Print one JSON line per file as it finishes, then one summary line, described by
+.Pa schema/gpufw-event-1.schema.json .
+.It Fl -manifest-version Ar V
+With
+.Cm convert ,
+the version of the manifest written, such as 2026.12.1.
+.It Fl -version
+Print the version of the tool and do nothing else.
+.El
+.Pp
+When
+.Nm
+runs as root for another user
+(through doas or sudo),
+the options that would let the caller steer a root run,
+.Fl -fetcher ,
+.Fl -manifest ,
+.Fl -root ,
+.Fl -from
+and the variable
+.Ev GPUFW_MANIFEST ,
+are refused with status 2.
+.Sh OUTPUT
+Each file gets one action:
+.Li placed ,
+.Li replaced ,
+.Li present ,
+.Li would-place ,
+.Li would-replace ,
+.Li skipped-optional ,
+.Li missing ,
+.Li bad
+or
+.Li failed .
+A failure carries one named reason:
+.Bl -tag -width Ds
+.It Li bad-sha256
+The file has its size but not its hash.
+It is not installed.
+.It Li truncated
+The download is shorter than the pinned size.
+.It Li oversize
+The download is longer than the pinned size.
+.It Li fetch-failed
+The transfer failed, for example with no network.
+.It Li source-missing
+The source has no such file.
+An optional file the source lacks is
+.Li skipped-optional
+instead.
+.It Li write-failed
+The checked file could not be put in place.
+.It Li missing
+With
+.Cm verify
+or
+.Cm status :
+a required file is not installed.
+.It Li optional-absent
+An optional file is not installed, or the source does not have it.
+It is not an error.
+.It Li no-manifest
+The manifest cannot be read.
+Use
+.Fl -manifest
+.Ar file ,
+set
+.Ev GPUFW_MANIFEST ,
+or reinstall the package.
+.It Li bad-manifest
+The manifest is not valid: not JSON, a different schema, a file name that is
+not plain, an address that is not https or file, a hash that is not 64 hex
+digits, a repeated name or a set that does not exist.
+Nothing is touched.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /usr/local/share/gpufw/manifest.json
+The default manifest.
+.It Pa /boot/firmware/amdgpu
+The default destination for the amdgpu package.
+.El
+.Sh EXIT STATUS
+.Bl -tag -width Ds
+.It 0
+The command did what it was asked.
+.It 1
+A file does not match its pin, a write failed or the manifest is not valid.
+.It 2
+An option or word the command does not take.
+.It 3
+The firmware or the manifest could not be had: no network, no such file at the
+source, no such manifest.
+.It 4
+Another run holds the lock of the directory.
+.El
+.Sh EXAMPLES
+Say what the Strix set needs, without fetching anything:
+.Dl gpufw --id 1002:150e -n fetch
+.Pp
+Place it and check it:
+.Dl doas gpufw --id 1002:150e fetch
+.Dl gpufw --id 1002:150e verify --json
+.Pp
+One line per file as it finishes:
+.Dl doas gpufw --id 1002:150e --jsonl fetch
+.Sh SEE ALSO
+.Xr fetch 1 ,
+.Xr firmware 9
