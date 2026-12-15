@@ -1,0 +1,2 @@
+kern.ostype: FreeBSD
+sys.class.drm.card0-HDMI-A-1.status: connected

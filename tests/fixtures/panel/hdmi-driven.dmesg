@@ -1,0 +1,10 @@
+[drm] Display Core v3.2.301 initialized on DCN 3.2.1
+[drm] DP-HDMI FRL PCON supported
+[drm] Initialized amdgpu 3.61.0 for drmn0 on minor 0
+VT: Replacing driver "efifb" with new "drmfb".
+[drm] pre_validate_dsc:1629 MST_DSC dsc precompute is not needed
+start FB_INFO:
+height=1080 width=1920 depth=32
+pbase=0x0 vbase=0xffff0005f6857000
+name=drmn0 id=amdgpudrmfb flags=0x0 stride=7680
+end FB_INFO
