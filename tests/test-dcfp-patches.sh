@@ -42,6 +42,7 @@ patch_case() {
 }
 
 patch_case patch-dcn35-dml-init-fp.diff dml_init_instance dml-init-site.txt
+patch_case patch-dcn351-dml-init-fp.diff dml_init_instance dml-init-site.txt
 patch_case patch-dcn32-patch-dpm-table-fp.diff dcn32_patch_dpm_table dcn32-dpm-site.txt
 [ $fail -eq 0 ] && echo "dcfp patch tests passed" || echo "dcfp patch tests failed"
 exit $fail
