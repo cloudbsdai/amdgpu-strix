@@ -8,3 +8,7 @@ patch-amdgpu-psp.diff 0 all
 patch-dcn32-patch-dpm-table-fp.diff 0 aarch64
 patch-dcn321-dml-init-fp.diff 0 aarch64
 b3-dc-fp-aarch64.diff 1 aarch64
+# DC_FP guards for dcn35 and dcn351 apply to every architecture: the unguarded
+# dml_init_instance() call runs FP code on amd64 too, and nested regions are
+# counted by the LinuxKPI kernel_fpu_begin.
+patch-dcn35-dml-init-fp.diff 0 all
