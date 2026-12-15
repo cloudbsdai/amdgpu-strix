@@ -5,5 +5,11 @@
 [ -z "${FAKE_DMESG_FAIL:-}" ] || { echo "dmesg: cannot read kernel message buffer" >&2; exit 1; }
 f=${FAKE_DMESG:-}
 if [ -n "${FAKE_DMESG_BEFORE:-}" ] && [ -z "${FAKE_LOADED:-}" ] && ! grep -q '^kldload ' "${FAKE_LOG:-/dev/null}" 2>/dev/null; then f=$FAKE_DMESG_BEFORE; fi
+# FAKE_DMESG_LATE (a file) is served from the call after the first FAKE_DMESG_LATE_AFTER ones: a message
+# (a modeset) that is printed while the check waits; only calls that serve FAKE_DMESG (after the load) count
+if [ -n "${FAKE_DMESG_LATE:-}" ] && [ "$f" = "${FAKE_DMESG:-}" ]; then
+	_c=$(cat "${FAKE_LOG:-/dev/null}.dm" 2>/dev/null || echo 0); _c=$((_c + 1)); echo "$_c" > "${FAKE_LOG:-/dev/null}.dm"
+	[ "$_c" -le "${FAKE_DMESG_LATE_AFTER:-0}" ] || f=$FAKE_DMESG_LATE
+fi
 [ -r "$f" ] && cat "$f"
 exit 0

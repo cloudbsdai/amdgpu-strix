@@ -4,19 +4,32 @@
 # backlight device, using the patterns in panel.markers (kind and extended regex per line):
 #   attach-ok / attach-fail   the driver registered, or said it could not
 #   dc-ok / dc-fail           the display core initialised, or said it could not
-#   console                   the console moved onto the amdgpu frame buffer (reported only)
-#   connector                 a connector reports "connected" in the sysctl tree
-# and the backlight device nodes (backlight(8)): at least one node must exist and report a
-# brightness above zero.
+#   console                   the console moved onto a frame buffer (reported only)
+#   modeset                   amdgpu's own frame buffer is up with a mode (names amdgpu; another
+#                             driver's console takeover is not evidence for amdgpu's connector)
+#   connector-line            one connector's status in the sysctl tree, as two groups: the name and the status
+#   internal                  the name of a built-in panel connector (eDP, LVDS)
+# and the backlight device nodes (backlight(8)).
+# A connected built-in panel (an eDP or LVDS connector) is lit when a backlight node reports a
+# brightness above zero. Connected external connectors have no backlight (a discrete card's HDMI or
+# DisplayPort, or an external display on a laptop whose eDP is off or closed): each is judged by
+# whether a mode was set, lit when it is driven and dark when it is not. "No display" needs the
+# sysctl tree to list connectors and every one of them to be external and disconnected. No
+# connector listed at all, or a built-in connector that is not connected (a panel the driver did
+# not detect looks the same as a closed lid), keeps the old rule: dark, so the boot guard stops the
+# next boot from loading into a dark screen. The kernel messages name no connector for a mode set,
+# so with several connected external connectors the one modeset is shared and reported as such.
 # State, printed on the first line:
-#   lit      attach and display core ok, a connector connected, and the backlight on
-#   dark     something is missing or failed; the lines after it say what
-#   unknown  the evidence could not be read (dmesg or sysctl empty or failing, backlight
-#            unreadable); never reported as dark. The lines after it say what could not be read
+#   lit        attach and display core ok, a connector connected, and the panel on
+#   nodisplay  external connectors only and none connected: the driver is fine, there is nothing to light
+#   dark       something is missing or failed; the lines after it say what
+#   unknown    the evidence could not be read (dmesg or sysctl empty or failing, backlight
+#              unreadable); never reported as dark. The lines after it say what could not be read
 # Unknown is reported when a source cannot be read and no other evidence already shows the panel
-# dark (a failure the driver reported, or a missing connector that was read). A connector or
-# backlight that appears late is waited for, up to panel_connector_wait
-# seconds (tunables.table). The matched lines are kept in the state directory.
+# dark (a failure the driver reported, or a missing connector that was read). A connector, a modeset
+# or a backlight that appears late is waited for, up to panel_connector_wait seconds
+# (tunables.table). The matched lines and one "connector NAME STATUS [driven|not-driven]" line per
+# connector are kept in the state directory (panel.evidence).
 # SPDX-License-Identifier: BSD-2-Clause
 
 PANEL_MARKERS=$SHARE/panel.markers
@@ -38,7 +51,7 @@ pm_dmesg() {
 	tail -n +"$((_ln + 1))" "$1" > "$1.scoped" && mv -f "$1.scoped" "$1"
 }
 PM_W=20 PM_CW=30
-pm_wait() { # PM_W: seconds to wait for the driver to attach; PM_CW: for a connector and the backlight
+pm_wait() { # PM_W: seconds to wait for the driver to attach; PM_CW: for a connector, a modeset and the backlight
 	rt_table_ok || die 1 "the tunables table is broken: $TUNE_WHY" "reinstall the package"
 	rt_get panel_wait; PM_W=$RT_V
 	rt_get panel_connector_wait; PM_CW=$RT_V
@@ -60,6 +73,26 @@ pm_backlight() {
 	[ -n "$_any" ] || { echo none; return 0; }
 	[ -z "${_zero:-}" ] || { echo "zero $_zero"; return 0; }
 	echo "unreadable ${_bad##*/}"
+}
+# pm_connectors SYSCTL-FILE: "NAME STATUS" for every connector the sysctl tree lists; the one
+# connector-line marker is the grammar, with the name as its first group and the status as its second
+pm_connectors() {
+	_cre=$(pm_re connector-line)
+	[ -n "$_cre" ] || return 0
+	sed -n -E "s/.*${_cre}/\\1 \\2/p" "$1" 2>/dev/null
+}
+# pm_internal LINES: the names in "NAME STATUS" LINES that are built-in panel connectors
+pm_internal() {
+	_ire=$(pm_re internal)
+	[ -n "$_ire" ] || return 0
+	printf '%s\n' "$1" | awk 'NF { print $1 }' | grep -E -- "$_ire"
+	return 0
+}
+# pm_report CONNECTORS DRIVEN: one "connector NAME STATUS" line per connector; for a connected one
+# also driven, driven-shared (one modeset for several connectors) or not-driven when DRIVEN is
+# given as yes, shared or no (an external-only machine)
+pm_report() {
+	printf '%s\n' "$1" | awk -v d="${2:-}" 'NF { if (d != "" && $2 == "connected") print "connector " $1 " " $2 " " (d == "no" ? "not-driven" : d == "shared" ? "driven-shared" : "driven"); else print "connector " $1 " " $2 }'
 }
 
 panel_state() {
@@ -83,18 +116,45 @@ panel_state() {
 		printf 'unknown\nthe kernel message buffer (dmesg) could not be read or is empty, so nothing can be said about the panel.\n'
 		return 0
 	fi
-	# phase 2: a connector and the backlight can come up after the display core; wait for them
-	_i=0; _cn=; _bl=none; _sunk=
+	# phase 2: a connector, the modeset and the backlight can come up after the display core; wait for them
+	_i=0; _cl=; _cn=; _bl=none; _sunk=; _mode=nodisplay; _ms=$(pm_scan modeset "$_t/dmesg")
 	while :; do
-		if sysctl -a > "$_t/sysctl" 2>/dev/null && [ -s "$_t/sysctl" ]; then _sunk=; _cn=$(pm_scan connector "$_t/sysctl"); else _sunk=1; _cn=; fi
+		if sysctl -a > "$_t/sysctl" 2>/dev/null && [ -s "$_t/sysctl" ]; then _sunk=; _cl=$(pm_connectors "$_t/sysctl"); else _sunk=1; _cl=; fi
+		_cn=$(printf '%s\n' "$_cl" | awk '$2 == "connected"')
 		_bl=$(pm_backlight)
+		# internal: a built-in connector is connected, or nothing is connected and either no connector is
+		# listed or a built-in one is (the old rule: dark); external: only other connectors are connected;
+		# nodisplay: connectors are listed, all external and all disconnected
+		if [ -n "$(pm_internal "$_cn")" ]; then _mode=internal
+		elif [ -n "$_cn" ]; then _mode=external
+		elif [ -n "$_sunk" ] && [ "$_bl" = none ]; then _mode=nodisplay   # an unreadable tree and no backlight: reported unknown below
+		elif [ -z "$_cl" ] || [ -n "$(pm_internal "$_cl")" ]; then _mode=internal
+		else _mode=nodisplay; fi
+		if pm_dmesg "$_t/dmesg.n" && [ -s "$_t/dmesg.n" ]; then
+			mv -f "$_t/dmesg.n" "$_t/dmesg"
+			_ao=$(pm_scan attach-ok "$_t/dmesg"); _af=$(pm_scan attach-fail "$_t/dmesg")
+			_do=$(pm_scan dc-ok "$_t/dmesg"); _df=$(pm_scan dc-fail "$_t/dmesg")
+			_ms=$(pm_scan modeset "$_t/dmesg")
+		fi
 		if [ -n "$_af" ] || [ -n "$_df" ] || [ -z "$_ao" ] || [ -z "$_do" ]; then _cw=0; break; fi   # already failed: nothing to wait for
-		[ -z "$_sunk" ] && [ -n "$_cn" ] && case $_bl in ok*|unreadable*) break ;; esac
+		if [ -z "$_sunk" ] && [ -n "$_cn" ]; then
+			case $_mode in
+			internal) case $_bl in ok*|unreadable*) break ;; esac ;;
+			external) [ -z "$_ms" ] || break ;;
+			esac
+		fi
 		[ "$_i" -ge "$_cw" ] && break
 		_i=$((_i + 1)); sleep 1
 	done
 	_co=$(pm_scan console "$_t/dmesg")
-	{ printf '%s\n' "$_ao" "$_af" "$_do" "$_df" "$_co" "$_cn"; printf 'backlight %s\n' "$_bl"; } | grep -v '^$' > "$STATE/panel.evidence" 2>/dev/null
+	_drv=
+	if [ "$_mode" = external ]; then
+		if [ -z "$_ms" ]; then _drv=no
+		elif [ "$(printf '%s\n' "$_cn" | grep -c .)" -gt 1 ]; then _drv=shared
+		else _drv=yes; fi
+	fi
+	_rep=$(pm_report "$_cl" "$_drv")
+	{ printf '%s\n' "$_ao" "$_af" "$_do" "$_df" "$_co" "$_ms" "$_rep"; printf 'backlight %s\n' "$_bl"; } | grep -v '^$' > "$STATE/panel.evidence" 2>/dev/null
 	rm -rf "${_t:?}"
 	_st=lit
 	_why=
@@ -105,18 +165,29 @@ panel_state() {
 	if [ -n "$_sunk" ]; then
 		[ "$_st" = dark ] || _st=unknown
 		_why="$_why the sysctl tree could not be read or is empty, so no connector could be checked;"
-	elif [ -z "$_cn" ]; then
-		_st=dark; _why="$_why no connector reports connected (waited ${_cw}s for one);"
+	elif [ "$_mode" = internal ]; then
+		[ -n "$_cn" ] || { _st=dark; _why="$_why no connector reports connected (waited ${_cw}s for one);"; }
+	elif [ "$_mode" = external ]; then
+		if [ "$_drv" = no ]; then
+			_st=dark
+			_why="$_why$(printf '%s\n' "$_cn" | awk -v w="$_cw" '{ printf " %s is connected but nothing is driven on it (no picture was sent to it; no mode was set in %ss);", $1, w }')"
+		fi
+	elif [ "$_st" = lit ]; then
+		_st=nodisplay
+		_cs=$(printf '%s' "$_rep" | sed 's/^connector //' | paste -sd, - | sed 's/,/, /g')
+		_why="$_why no display is connected (waited ${_cw}s for one); connectors: ${_cs:-none listed};"
 	fi
-	case $_bl in
-	none) _st=dark; _why="$_why no backlight device exists (waited ${_cw}s);" ;;
-	zero*) _st=dark; _why="$_why the backlight ${_bl#zero } reads brightness 0;" ;;
-	unreadable*) [ "$_st" = dark ] || _st=unknown; _why="$_why the backlight ${_bl#unreadable } cannot be read;" ;;
-	esac
+	if [ "$_mode" = internal ]; then
+		case $_bl in
+		none) _st=dark; _why="$_why no backlight device exists (waited ${_cw}s);" ;;
+		zero*) _st=dark; _why="$_why the backlight ${_bl#zero } reads brightness 0;" ;;
+		unreadable*) [ "$_st" = dark ] || _st=unknown; _why="$_why the backlight ${_bl#unreadable } cannot be read;" ;;
+		esac
+	fi
 	printf '%s\n' "$_st"
 	if [ "$_st" = lit ]; then
-		printf 'connector: %s\n' "$(printf '%s' "$_cn" | sed -n 1p)"
-		printf 'backlight: %s brightness %s\n' "$(printf '%s' "$_bl" | cut -d' ' -f2)" "$(printf '%s' "$_bl" | cut -d' ' -f3)"
+		printf '%s\n' "$_cn" | awk -v d="$_drv" 'NF { print "connector: " $1 " " $2 (d == "yes" ? " driven" : d == "shared" ? " driven (one mode set for several connectors; the kernel messages name none)" : "") }'
+		[ "$_mode" != internal ] || printf 'backlight: %s brightness %s\n' "$(printf '%s' "$_bl" | cut -d' ' -f2)" "$(printf '%s' "$_bl" | cut -d' ' -f3)"
 		[ -z "$_co" ] || printf 'console: %s\n' "$(printf '%s' "$_co" | sed -n 1p)"
 	else
 		printf '%s\n' "${_why# }"

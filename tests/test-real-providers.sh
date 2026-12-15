@@ -93,9 +93,10 @@ SC_GOOD=$T/sysctl.good; printf 'kern.ostype: FreeBSD\nsys.device.drmn0.card0-eDP
 
 HARN="STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$T/kernel-newk.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console STRIX_SRC=$T/src STRIX_TOOLBIN=$T/tb FAKE_LOG=$T/fake.log FAKE_DMESG=$DM_GOOD FAKE_DMESG_BEFORE=$T/empty FAKE_SYSCTL=$SC_GOOD STRIX_PANEL_WAIT=1 STRIX_PANEL_CONNECTOR_WAIT=1 STRIX_BACKLIGHT_DIR=$T/bl"
 XENV=
-newroot() { N=$((N + 1)); ROOT=$T/r$N; mkdir -p "$ROOT"; XENV=; : > "$T/console"; : > "$T/fake.log"; rm -f "$T/fake.log.sc"; }
+newroot() { N=$((N + 1)); ROOT=$T/r$N; mkdir -p "$ROOT"; XENV=; : > "$T/console"; : > "$T/fake.log"; rm -f "$T/fake.log.sc" "$T/fake.log.dm"; }
 run() { OUT=$(env $HARN $XENV PATH="$T/fb:$PATH" STRIX_ROOT=$ROOT timeout 120 "$TOOL" "$@" 2>&1); RC=$?; }
 S=var/db/strix-amdgpu
+GF=$S/boot-guard
 B=boot/modules
 
 echo "== 1. kmod.build: the build, positive"
@@ -469,7 +470,7 @@ t "unreadable dmesg plus no connector stays unknown (0)" rc 0
 echo "== 7c. panel: external connectors are judged by connector status and modeset, not a backlight"
 # Boot C is the base: an RX 7600 (discrete), HDMI-A-1 connected, a framebuffer modeset, no backlight device.
 # hdmi-driven.dmesg and hdmi-connected.sysctl are that boot's lines; every variant is made from them here.
-PX=$SRC/tests/fixtures/panel; GF0=$S/boot-guard
+PX=$SRC/tests/fixtures/panel
 sysctl_of() { { echo "kern.ostype: FreeBSD"; for _c in "$@"; do echo "sys.class.drm.card0-${_c%=*}.status: ${_c#*=}"; done; } ; }
 sysctl_of HDMI-A-1=connected DP-1=disconnected > "$T/sc.hdmi-dp-off"
 sysctl_of HDMI-A-1=disconnected DP-1=connected > "$T/sc.dp-on"
@@ -481,7 +482,12 @@ sysctl_of eDP-1=disconnected HDMI-A-1=disconnected > "$T/sc.edp-off-none"
 sysctl_of eDP-1=connected HDMI-A-1=connected > "$T/sc.edp-on-hdmi-on"
 grep -v -E 'Replacing driver|FB_INFO|^height=|^pbase=|^name=drmn0 id=amdgpudrmfb' "$PX/hdmi-driven.dmesg" > "$T/dm.notdriven"
 { cat "$PX/hdmi-driven.dmesg"; echo "drmn0: amdgpu_device_ip_init failed"; } > "$T/dm.fail7c"
+grep -v -E 'FB_INFO|^height=|^pbase=|^name=drmn0 id=amdgpudrmfb' "$PX/hdmi-driven.dmesg" > "$T/dm.vtonly"   # another driver's console takeover, no amdgpu frame buffer
+rm -rf "${T:?}/nobl"; mkdir "$T/nobl"   # no backlight node, whatever an earlier section left
 EXT="STRIX_BACKLIGHT_DIR=$T/nobl"
+t "the modeset-free dmesg keeps the attach lines" grep -q "Initialized amdgpu" "$T/dm.notdriven"
+t "the modeset-free dmesg has no modeset line" sh -c "! grep -E 'Replacing driver|FB_INFO|amdgpudrmfb' '$T/dm.notdriven'"
+t "the generated HDMI-connected sysctl is the boot C record" same "$(sysctl_of HDMI-A-1=connected)" "$(cat "$PX/hdmi-connected.sysctl")"
 # the boot C record: connected and driven, no backlight
 inst; XENV="$EXT FAKE_DMESG=$PX/hdmi-driven.dmesg FAKE_SYSCTL=$PX/hdmi-connected.sysctl"; run load
 t "boot C: external only, connected and driven: lit (0)" rc 0
@@ -490,7 +496,7 @@ t "boot C: no backlight complaint" hasnt "no backlight device"
 t "boot C: the connector is named with its status" has "connector: HDMI-A-1 connected driven"
 t "boot C: the evidence names the connector" grep -q "^connector HDMI-A-1 connected driven$" "$ROOT/$S/panel.evidence"
 t "boot C: the evidence keeps the modeset line" grep -q 'Replacing driver "efifb" with new "drmfb"' "$ROOT/$S/panel.evidence"
-t "boot C: no boot guard is left" absent "$ROOT/$GF0"
+t "boot C: no boot guard is left" absent "$ROOT/$GF"
 # every connector the sysctl tree lists is reported with its own status
 inst; XENV="$EXT FAKE_DMESG=$PX/hdmi-driven.dmesg FAKE_SYSCTL=$T/sc.hdmi-dp-off"; run load
 t "HDMI connected, DP not: lit (0)" rc 0
@@ -503,7 +509,9 @@ t "a DisplayPort connector alone: the HDMI one is disconnected" grep -q "^connec
 # the kernel messages name no connector for a mode set: every connected external connector shares it (documented)
 inst; XENV="$EXT FAKE_DMESG=$PX/hdmi-driven.dmesg FAKE_SYSCTL=$T/sc.two-on"; run load
 t "two connected external connectors, a modeset: lit (0)" rc 0
-t "two connected: both are listed in the output" sh -c "printf '%s\n' \"\$OUT\" | grep -F 'connector: HDMI-A-1 connected driven' >/dev/null && printf '%s\n' \"\$OUT\" | grep -F 'connector: DP-1 connected driven' >/dev/null"
+t "two connected: the first is listed, with the shared modeset said" has "connector: HDMI-A-1 connected driven (one mode set for several connectors; the kernel messages name none)"
+t "two connected: the second is listed the same way" has "connector: DP-1 connected driven (one mode set for several connectors; the kernel messages name none)"
+t "two connected: the evidence says driven-shared, not driven" grep -q "^connector DP-1 connected driven-shared$" "$ROOT/$S/panel.evidence"
 inst; XENV="$EXT FAKE_DMESG=$T/dm.notdriven FAKE_SYSCTL=$T/sc.two-on"; run load
 t "two connected external connectors, no modeset: dark (1)" rc 1
 t "two connected, no modeset: the first is named" has "HDMI-A-1 is connected but nothing is driven on it"
@@ -516,17 +524,37 @@ t "no display: says no display is connected" has "no display is connected"
 t "no display: never claims the panel is lit" hasnt "panel is lit"
 t "no display: not the dark message" hasnt "did not light"
 t "no display: the connectors are listed with their status" grep -q "^connector DP-1 disconnected$" "$ROOT/$S/panel.evidence"
-t "no display: no boot guard is left" absent "$ROOT/$GF0"
+t "no display: no boot guard is left" absent "$ROOT/$GF"
 inst; XENV="$EXT FAKE_DMESG=$PX/hdmi-driven.dmesg FAKE_SYSCTL=$SC_NOCONN"; run load
-t "external only, no connector listed at all: no display (0)" rc 0
-t "no connector listed: says no display is connected" has "no display is connected"
+t "no connector listed at all: dark, as before (1)" rc 1
+t "no connector listed: says no connector reports connected" has "no connector reports connected"
+t "no connector listed: a boot guard is recorded" grep -q '^state=dark$' "$ROOT/$GF"
+t "no connector listed: never no display" hasnt "no display is connected"
 # connected but not driven: dark
 inst; XENV="$EXT FAKE_DMESG=$T/dm.notdriven FAKE_SYSCTL=$PX/hdmi-connected.sysctl"; run load
 t "connected but not driven: dark (1)" rc 1
 t "connected but not driven: names the connector and says nothing is driven" has "HDMI-A-1 is connected but nothing is driven on it"
+t "connected but not driven: says no picture was sent and how long it waited" has "no picture was sent to it; no mode was set in 1s"
+t "connected but not driven: the console has the way back" grep -q "strix-amdgpu uninstall && shutdown -r now" "$T/console"
 t "connected but not driven: not claimed lit" hasnt "panel is lit"
 t "connected but not driven: the evidence says not driven" grep -q "^connector HDMI-A-1 connected not-driven$" "$ROOT/$S/panel.evidence"
-t "connected but not driven: the guard says dark" grep -q '^state=dark$' "$ROOT/$GF0"
+t "connected but not driven: the guard says dark" grep -q '^state=dark$' "$ROOT/$GF"
+# only amdgpu's own frame buffer counts: another driver's console takeover is not amdgpu driving the connector
+inst; XENV="$EXT FAKE_DMESG=$T/dm.vtonly FAKE_SYSCTL=$PX/hdmi-connected.sysctl"; run load
+t "a console takeover with no amdgpu frame buffer: dark (1)" rc 1
+t "a console takeover with no amdgpu frame buffer: nothing is driven" has "HDMI-A-1 is connected but nothing is driven on it"
+t "a console takeover with no amdgpu frame buffer: never lit" hasnt "panel is lit"
+# a modeset printed while the check waits is waited for
+inst; XENV="$EXT FAKE_DMESG=$T/dm.notdriven FAKE_DMESG_LATE=$PX/hdmi-driven.dmesg FAKE_DMESG_LATE_AFTER=2 STRIX_PANEL_CONNECTOR_WAIT=5 FAKE_SYSCTL=$PX/hdmi-connected.sysctl"; run load
+t "a modeset that arrives while waiting: lit (0)" rc 0
+t "a modeset that arrives while waiting: reported driven" has "connector: HDMI-A-1 connected driven"
+inst; XENV="$EXT FAKE_DMESG=$T/dm.notdriven FAKE_DMESG_LATE=$PX/hdmi-driven.dmesg FAKE_DMESG_LATE_AFTER=2 STRIX_PANEL_CONNECTOR_WAIT=0 FAKE_SYSCTL=$PX/hdmi-connected.sysctl"; run load
+t "no wait (0 s): a modeset that arrives later is too late: dark (1)" rc 1
+# listed external connectors, all disconnected: no display, whatever backlight another device has
+inst; XENV="FAKE_DMESG=$PX/hdmi-driven.dmesg FAKE_SYSCTL=$T/sc.none-on"; run load
+t "external connectors all disconnected, an unrelated backlight node: no display (0)" rc 0
+t "external connectors all disconnected, an unrelated backlight node: says no display is connected" has "no display is connected"
+t "external connectors all disconnected, an unrelated backlight node: no boot guard" absent "$ROOT/$GF"
 # a driver failure is dark with or without a display, and never lit
 inst; XENV="$EXT FAKE_DMESG=$T/dm.fail7c FAKE_SYSCTL=$T/sc.none-on"; run load
 t "no display but the driver failed: dark (1)" rc 1
@@ -549,6 +577,15 @@ t "internal eDP panel at brightness 0: dark (1)" rc 1
 t "internal eDP panel at brightness 0: says so" has "reads brightness 0"
 inst; XENV="$EXT FAKE_DMESG=$PX/hdmi-driven.dmesg FAKE_SYSCTL=$T/sc.edp-on-hdmi-on"; run load
 t "eDP and HDMI both connected: the backlight is still judged (dark without one) (1)" rc 1
+t "eDP and HDMI both connected: says the backlight is missing" has "no backlight device exists"
+t "eDP and HDMI both connected: never lit" hasnt "panel is lit"
+# LVDS is a built-in panel too
+sysctl_of LVDS-1=connected HDMI-A-1=disconnected > "$T/sc.lvds-on"
+inst; XENV="$EXT FAKE_DMESG=$PX/hdmi-driven.dmesg FAKE_SYSCTL=$T/sc.lvds-on"; run load
+t "internal LVDS panel without a backlight: dark (1)" rc 1
+t "internal LVDS panel without a backlight: says so" has "no backlight device exists"
+inst; XENV="FAKE_DMESG=$PX/hdmi-driven.dmesg FAKE_SYSCTL=$T/sc.lvds-on"; run load
+t "internal LVDS panel with a backlight: lit (0)" rc 0
 # a closed lid: the eDP is listed but disconnected, the external display decides
 inst; XENV="FAKE_DMESG=$PX/hdmi-driven.dmesg FAKE_SYSCTL=$T/sc.edp-off-hdmi-on"; run load
 t "eDP disconnected, HDMI connected and driven: lit (0)" rc 0
@@ -556,21 +593,25 @@ t "eDP disconnected, HDMI driven: the HDMI connector is driven" has "connector: 
 t "eDP disconnected, HDMI driven: no backlight line" hasnt "backlight:"
 inst; XENV="$EXT FAKE_DMESG=$PX/hdmi-driven.dmesg FAKE_SYSCTL=$T/sc.edp-off-hdmi-on"; run load
 t "eDP disconnected, HDMI driven, no backlight device at all: lit (0)" rc 0
-t "eDP disconnected, HDMI driven, no backlight device: no boot guard" absent "$ROOT/$GF0"
+t "eDP disconnected, HDMI driven, no backlight device: no boot guard" absent "$ROOT/$GF"
 inst; XENV="FAKE_DMESG=$T/dm.notdriven FAKE_SYSCTL=$T/sc.edp-off-hdmi-on"; run load
 t "eDP disconnected, HDMI connected but not driven: dark (1)" rc 1
 inst; XENV="FAKE_DMESG=$PX/hdmi-driven.dmesg FAKE_SYSCTL=$T/sc.edp-off-none"; run load
-t "eDP listed but disconnected and nothing else connected (lid closed): no display (0)" rc 0
-t "lid closed: says no display is connected" has "no display is connected"
-t "lid closed: no boot guard" absent "$ROOT/$GF0"
+t "eDP listed but disconnected, nothing else connected: dark (1), as a panel the driver did not detect looks the same as a closed lid" rc 1
+t "eDP disconnected, nothing else: says no connector reports connected" has "no connector reports connected"
+t "eDP disconnected, nothing else: a boot guard is recorded" grep -q '^state=dark$' "$ROOT/$GF"
+t "eDP disconnected, nothing else: never no display" hasnt "no display is connected"
 # the unreadable cases stay unknown for an external-only machine too
+inst; XENV="$EXT FAKE_DMESG_FAIL=1 FAKE_SYSCTL=$PX/hdmi-connected.sysctl"; run load
+t "external only, dmesg unreadable: unknown (0)" rc 0
+t "external only, dmesg unreadable: says unknown" has "could not be confirmed"
+t "external only, dmesg unreadable: never lit" hasnt "panel is lit"
 inst; XENV="$EXT FAKE_DMESG=$PX/hdmi-driven.dmesg FAKE_SYSCTL_FAIL=1"; run load
 t "external only, sysctl unreadable: unknown (0)" rc 0
 t "external only, sysctl unreadable: says unknown" has "could not be confirmed"
 t "external only, sysctl unreadable: not the no-display message" hasnt "no display is connected"
 
 echo "== 8. the boot guard: a dark panel or a failed load is not retried at the next boot"
-GF=$S/boot-guard
 inst; XENV="FAKE_SYSCTL=$SC_NOCONN"; run load
 t "a dark panel: load fails (1)" rc 1
 t "a dark panel: the guard is recorded in the state directory" exists "$ROOT/$GF"
