@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gpufw-manifest-1",
+  "version": "1.0",
+  "title": "gpufw firmware manifest, schema 1",
+  "description": "Names the firmware files of one GPU vendor package, where each is fetched from and the sha256 it must have. It never contains firmware. Shared by every gpufw provider (amdgpu, xe): a provider changes the values, never the shape.",
+  "type": "object",
+  "required": ["schema", "vendor", "package", "version", "revision", "install_dir", "sets", "devices"],
+  "properties": {
+    "schema": {"const": 1},
+    "vendor": {"type": "string", "description": "short vendor name, lower case: amd, intel"},
+    "package": {"type": "string", "description": "the package that owns the manifest"},
+    "version": {"$ref": "#/$defs/version"},
+    "revision": {"type": "string", "description": "the upstream revision the hashes were taken at (a 40 character commit id when the source is a git tree)"},
+    "install_dir": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$", "description": "one directory name under the firmware root (default /boot/firmware)"},
+    "sets": {"type": "array", "items": {"$ref": "#/$defs/set"}},
+    "devices": {"type": "array", "items": {"$ref": "#/$defs/device"}}
+  },
+  "$defs": {
+    "version": {
+      "type": "object",
+      "required": ["string", "major", "minor", "patch"],
+      "properties": {
+        "string": {"type": "string"},
+        "major": {"type": "integer", "minimum": 0},
+        "minor": {"type": "integer", "minimum": 0},
+        "patch": {"type": "integer", "minimum": 0}
+      }
+    },
+    "set": {
+      "type": "object",
+      "required": ["name", "files"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$"},
+        "description": {"type": "string"},
+        "files": {"type": "array", "items": {"$ref": "#/$defs/file"}}
+      }
+    },
+    "file": {
+      "type": "object",
+      "required": ["name", "url", "size", "sha256", "optional"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$", "not": {"pattern": "[.][.]"}, "description": "a plain file name; no slash, no .."},
+        "url": {"type": "string", "pattern": "^(https|file)://", "description": "where the file is fetched from, at the pinned revision"},
+        "size": {"type": "integer", "minimum": 1, "description": "exact size in bytes; also the download cap"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "optional": {"type": "boolean", "description": "an optional file the source does not have is skipped, not an error"},
+        "role": {"type": "string", "description": "what the file is for (guc, huc, dmc, psp, gc ...); free text for the provider"}
+      }
+    },
+    "device": {
+      "type": "object",
+      "required": ["id", "set"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[0-9a-f]{4}:[0-9a-f]{4}$", "description": "PCI vendor:device, lower case hex; resolved at run time from the live device list, never a bus address"},
+        "name": {"type": "string"},
+        "set": {"type": "string"}
+      }
+    }
+  }
+}
