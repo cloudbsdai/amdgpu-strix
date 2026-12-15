@@ -37,9 +37,8 @@ or
 The depth is followed along every path of the function, so a call that is
 guarded on one path and not on another is reported, and a region closed on an
 early return does not hide the code after it.
-Code that calls floating-point code outside a region becomes floating-point
-code itself, so a violation is reported at the topmost call that leaves an
-object built without floating-point code.
+A violation is reported at the lowest call that leaves an object built
+without floating-point code; the callers above it are not listed.
 .Pp
 Give object files, or directories that hold
 .Pa *.o
