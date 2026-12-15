@@ -191,6 +191,10 @@ refuses and says to run
 again.
 .Sh MODULE BUILD
 The modules are amdgpu.ko and what it needs (drm.ko, ttm.ko, dmabuf.ko).
+.Cm load
+loads them in dependency order: dmabuf, drm, ttm, amdgpu.
+The kernel finds a required module only among those already loaded, so ttm
+comes after drm, which provides what it requires.
 A published prebuilt archive that names this architecture, this
 .Ic uname -K
 and this ident is used when its sha256 matches; a mismatch is refused, never

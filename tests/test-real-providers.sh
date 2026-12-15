@@ -348,14 +348,14 @@ t "the plan shows the module hashes" has "$(sha "$ROOT/$B/amdgpu.ko")"
 t "the plan shows the device" has "1002:150e"
 t "the plan shows the loader tunables" has "amdgpu_dcdebugmask=0xc10"
 LOADS=$(grep '^kldload' "$T/fake.log" | sed 's|.*/||' | tr '\n' ' ')
-t "modules load dependencies first" same "$LOADS" "dmabuf.ko ttm.ko drm.ko amdgpu.ko "
+t "modules load dependencies first" same "$LOADS" "dmabuf.ko drm.ko ttm.ko amdgpu.ko "
 t "the panel is reported lit" has "panel is lit"
 inst; XENV="FAKE_LOADED=amdgpu"; run load
 t "an already loaded driver is not loaded again" notinlog "kldload"
 inst; run --dry-run load
 t "load --dry-run succeeds without root" rc 0
 t "load --dry-run prints the plan" has "load plan"
-t "load --dry-run says what it would do" has "would kldload dmabuf ttm drm amdgpu"
+t "load --dry-run says what it would do" has "would kldload dmabuf drm ttm amdgpu"
 t "load --dry-run loads nothing" notinlog "kldload"
 inst; XENV="STRIX_TEST_NOCHECK=1"; printf 'X' | dd of="$ROOT/boot/firmware/amdgpu/gc_11_5_0_pfp.bin" bs=1 seek=3 conv=notrunc 2>/dev/null; run load
 t "provider refuses (3) when the firmware does not verify" rc 3
@@ -376,12 +376,14 @@ inst; XENV="STRIX_TEST_NOCHECK=1 STRIX_PCI_FILE=$FX/pci-navi33.txt"; run load
 t "a different GPU than the one installed for: refused (3)" rc 3
 inst; XENV="FAKE_KLDLOAD_FAIL=amdgpu"; run load
 t "a failing kldload: load fails (1)" rc 1
-t "a failing kldload: the loaded dependencies are unloaded in reverse order" same "$(grep '^kldunload' "$T/fake.log" | tr '\n' ' ')" "kldunload drm kldunload ttm kldunload dmabuf "
+t "a failing kldload: the loaded dependencies are unloaded in reverse order" same "$(grep '^kldunload' "$T/fake.log" | tr '\n' ' ')" "kldunload ttm kldunload drm kldunload dmabuf "
 t "a failing kldload: the console says the module did not load" grep -q "module did not load" "$T/console"
 t "a failing kldload: no panel check ran" hasnt "panel is lit"
 inst; XENV="FAKE_KLDLOAD_FAIL=drm"; run load
-t "a dependency that fails to load: only what was loaded is unloaded" same "$(grep '^kldunload' "$T/fake.log" | tr '\n' ' ')" "kldunload ttm kldunload dmabuf "
+t "a dependency that fails to load: only what was loaded is unloaded" same "$(grep '^kldunload' "$T/fake.log" | tr '\n' ' ')" "kldunload dmabuf "
 t "a dependency that fails to load: amdgpu is never tried" notinlog "amdgpu.ko"
+inst; XENV="FAKE_KLDLOAD_FAIL=ttm"; run load
+t "ttm failing after drm: drm and dmabuf are unloaded, newest first" same "$(grep '^kldunload' "$T/fake.log" | tr '\n' ' ')" "kldunload drm kldunload dmabuf "
 
 echo "== 5. panel.dmesg: the panel decision from dmesg and sysctl"
 inst
