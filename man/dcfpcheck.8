@@ -1,0 +1,105 @@
+.Dd December 15, 2026
+.Dt DCFPCHECK 8
+.Os
+.Sh NAME
+.Nm dcfpcheck
+.Nd check floating-point entry in built amdgpu objects
+.Sh SYNOPSIS
+.Nm
+.Op Fl -json
+.Op Fl -all
+.Op Fl -arch Ar amd64 | arm64
+.Op Fl -audited Ar file
+.Ar object-or-directory ...
+.Sh DESCRIPTION
+The display mode library of the amdgpu driver is floating-point code.
+The kernel is built without floating-point registers, so every entry into
+that code must sit between
+.Fn DC_FP_START
+and
+.Fn DC_FP_END ,
+which save and restore the kernel FPU state.
+.Nm
+reads the disassembly of the built objects with
+.Xr llvm-objdump 1 ,
+finds every function that executes floating-point or SIMD instructions
+(x87, MMX, SSE and AVX registers on amd64; the vector and scalar floating-point
+registers on arm64), and checks that each call into such code from an object
+without floating-point code is made inside a region.
+A region opens at a call to
+.Fn dc_fpu_begin
+or
+.Fn kernel_fpu_begin
+and closes at a call to
+.Fn dc_fpu_end
+or
+.Fn kernel_fpu_end .
+The depth is followed along every path of the function, so a call that is
+guarded on one path and not on another is reported, and a region closed on an
+early return does not hide the code after it.
+Code that calls floating-point code outside a region becomes floating-point
+code itself, so a violation is reported at the topmost call that leaves an
+object built without floating-point code.
+.Pp
+Give object files, or directories that hold
+.Pa *.o
+files; all objects must be for one architecture, so that callers and callees
+are all known.
+Calls through function pointers cannot be followed: a floating-point function
+whose address is taken is listed as
+.Sy indirect
+and a floating-point function nothing calls as
+.Sy root
+(shown with
+.Fl -all ) .
+.Pp
+The table has one row per violation: the architecture, the object file and
+function that make the call, the callee that holds floating-point code, the
+offset of the call in the object, and its kind
+.Pq Sy call No or Sy tail No for a jump that leaves the function .
+Fix a violation by wrapping the call in
+.Fn DC_FP_START
+and
+.Fn DC_FP_END .
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl -json
+Print one JSON document that follows
+.Pa docs/schemas/dcfpcheck.schema.json :
+schema number, tool version (string, major, minor, patch), architecture,
+the regions' call names, the violations and the floating-point functions.
+.It Fl -all
+Also list every floating-point function with its status.
+.It Fl -arch Ar arch
+Use only the objects of that architecture.
+.It Fl -audited Ar file
+Read function names, one per line followed by the reason, whose entry a person
+verified is inside a region held by every caller (a function reached through a
+function pointer from floating-point code).
+A violation found in such a function is listed under
+.Dq audited
+in the JSON and not counted.
+Lines that start with
+.Ql #
+are comments.
+.El
+.Sh EXIT STATUS
+.Bl -tag -width Ds
+.It 0
+No unguarded entry was found.
+.It 1
+A usage or tool error: an unreadable object, a missing
+.Xr llvm-objdump 1 ,
+or mixed architectures.
+.It 2
+At least one unguarded entry was found.
+.El
+.Sh EXAMPLES
+Check an amd64 build, then the arm64 build:
+.Bd -literal -offset indent
+dcfpcheck obj-amd64/amd/amdgpu
+dcfpcheck --json obj-arm64/amd/amdgpu
+.Ed
+.Sh SEE ALSO
+.Xr llvm-objdump 1

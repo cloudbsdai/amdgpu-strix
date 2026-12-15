@@ -16,6 +16,7 @@ Run them from the repository root as `sh tools/<name>`; the tests are in
 | `arch.sh` | print the architecture to build and test for (`amd64` or `arm64`): the one definition behind `make arch`, `make build` and `make test` |
 | `kmod-symbols.sh` | check that a kernel module's undefined symbols all resolve; diff two modules |
 | `strix-objects.sh` | check that a build holds the objects the Strix Point IP blocks need |
+| `dcfpcheck` | check that floating-point and SIMD code in built objects is entered only inside DC_FP_START/DC_FP_END (`--json`; amd64 and arm64; see `man dcfpcheck`) |
 | `summarize-build-log.sh` | reduce a build log to its exit status, modules and diagnostics |
 | `strix-delta-scan.sh` | rank the scoped amdgpu files that differ between two source trees |
 | `fetch-scope-commits.sh` | list upstream commit subjects touching the scope in a date window |
@@ -253,3 +254,13 @@ tree, missing `gh`, API failure leaving the old output untouched, unresolved
 or missing objects) is driven and its documented status checked. Scratch
 space is a `mktemp -d` directory, so `TMPDIR` decides where it goes.
 `tests/test-provider.sh` builds a scratch copy of the shared `gpuprobe` package (path in `GPUPROBE_DIR`, default the sibling `intel-xe` checkout), adds the AMD provider with the one import line, and checks claim, classify and the refusals (missing or malformed manifest, double registration); it says "skipped" when the shared package is absent.
+
+## dcfpcheck
+
+    python3 tools/dcfpcheck [--json] [--all] [--arch amd64|arm64] [--audited FILE] OBJECT-OR-DIR...    # or: make dcfpcheck OBJDIR=dir
+
+Reads the disassembly (`llvm-objdump`) of the built amdgpu objects of one architecture, finds every function that executes
+floating-point or SIMD instructions, and reports each call into such code made outside a DC_FP_START/DC_FP_END region by an object
+built without floating-point code. Region depth is followed along every path of a function. Exit status: 0 clean, 1 usage or tool
+error, 2 violations. Run it on every base bump, on the amd64 and the arm64 build. Calls through function pointers cannot be
+followed; those functions are listed as `indirect` with `--all`. `--audited FILE` names functions (one per line, then the reason) whose callers were checked by hand to hold a region; `tools/dcfp-audited.list` is the list kept for the amdgpu tree. The tests are `tests/test-dcfpcheck.sh`.

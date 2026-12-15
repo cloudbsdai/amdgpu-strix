@@ -1,0 +1,60 @@
+#!/bin/sh
+# test-dcfpcheck.sh - dcfpcheck on fixture objects with known floating-point
+# entry inside and outside a DC_FP_START/DC_FP_END region, for amd64 and arm64.
+# usage: test-dcfpcheck.sh   (needs clang, llvm-objdump, python3; scratch under TMPDIR)
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+root=$here/..
+tool=${DCFPCHECK:-$root/tools/dcfpcheck}
+: "${TMPDIR:=$root/tmp}"
+mkdir -p "$TMPDIR" || exit 1
+d=$(mktemp -d "$TMPDIR/dcfptest.XXXXXX") || exit 1
+trap 'rm -rf "$d"' EXIT
+fail=0
+ok() { echo "ok   $1"; }
+bad() { echo "FAIL $1"; fail=1; }
+expect() { # name want-status cmd...
+	n=$1; w=$2; shift 2
+	"$@" >/dev/null 2>&1; r=$?
+	if [ "$r" -eq "$w" ]; then ok "$n"; else bad "$n (got $r, want $w)"; fi
+}
+cflags="-O2 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -c"
+for a in amd64:x86_64:"-mno-sse -mno-mmx -msoft-float" arm64:aarch64:"-mgeneral-regs-only"; do
+	arch=${a%%:*}; rest=${a#*:}; tgt=${rest%%:*}; nofp=${rest#*:}
+	o=$d/$arch; mkdir -p "$o"
+	clang --target=$tgt-unknown-freebsd16.0 $cflags -o "$o/fp.o" "$here/fixtures/dcfp/fp.c" || { bad "$arch compile fp.c"; continue; }
+	clang --target=$tgt-unknown-freebsd16.0 $cflags $nofp -o "$o/caller.o" "$here/fixtures/dcfp/caller.c" || { bad "$arch compile caller.c"; continue; }
+	"$tool" "$o" > "$d/$arch.txt" 2>&1; r=$?
+	if [ "$r" -eq 2 ]; then ok "$arch fixtures exit 2"; else bad "$arch fixtures exit (got $r, want 2)"; fi
+	for f in unguarded tail_unguarded one_path_unguarded switch_unguarded bit_branch_unguarded; do
+		if grep -q " $f " "$d/$arch.txt"; then ok "$arch reports $f"; else bad "$arch misses $f"; fi
+	done
+	for f in guarded early_return bit_test_guarded switch_guarded bit_branch_late_guard; do
+		if grep -q "^[a-z0-9]* *caller.o *$f " "$d/$arch.txt"; then bad "$arch wrongly reports $f"; else ok "$arch accepts $f"; fi
+	done
+	"$tool" --json "$o" > "$d/$arch.json" 2>/dev/null
+	expect "$arch json matches the schema" 0 python3 -I "$here/py/validate.py" "$root/docs/schemas/dcfpcheck.schema.json" "$d/$arch.json"
+	n=$(python3 -I -c 'import json,sys; print(len({v["function"] for v in json.load(open(sys.argv[1]))["violations"]}))' "$d/$arch.json")
+	if [ "$n" = 5 ]; then ok "$arch json lists 5 violating functions"; else bad "$arch json violating functions $n, want 5"; fi
+	printf '# audited entries\nunguarded checked by hand\n' > "$d/audit1.txt"
+	printf 'unguarded x\ntail_unguarded x\none_path_unguarded x\nswitch_unguarded x\nbit_branch_unguarded x\n' > "$d/audit3.txt"
+	expect "$arch partial audit still exits 2" 2 "$tool" --audited "$d/audit1.txt" "$o"
+	expect "$arch full audit exits 0" 0 "$tool" --audited "$d/audit3.txt" "$o"
+	expect "$arch missing audit file" 1 "$tool" --audited "$d/none.txt" "$o"
+	expect "$arch only the guarded object passes" 0 "$tool" "$o/fp.o"
+	rm -f "$o/caller.o"
+	clang --target=$tgt-unknown-freebsd16.0 $cflags $nofp -o "$o/caller.o" -DONLY_GUARDED -x c - <<'SRC'
+void dc_fpu_begin(const char *n, int l); void dc_fpu_end(const char *n, int l);
+int dc_scale_int(int v);
+int guarded_only(int v) { int r; dc_fpu_begin(__func__, __LINE__); r = dc_scale_int(v); dc_fpu_end(__func__, __LINE__); return r; }
+SRC
+	expect "$arch guarded-only caller exits 0" 0 "$tool" "$o"
+done
+expect "no arguments" 1 "$tool"
+expect "missing object" 1 "$tool" "$d/absent.o"
+: > "$d/empty.o"
+expect "not an object" 1 "$tool" "$d/empty.o"
+expect "bad option" 1 "$tool" --nope "$d"
+expect "bad arch value" 1 "$tool" --arch mips "$d"
+[ $fail -eq 0 ] && echo "dcfpcheck tests passed" || echo "dcfpcheck tests failed"
+exit $fail

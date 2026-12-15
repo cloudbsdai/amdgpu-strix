@@ -1,0 +1,5 @@
+# Functions that dcfpcheck reports but whose entry was checked by hand.
+# Format: function name, then the reason. Re-check on every base bump.
+dcn32_populate_dml_pipes_from_context  reached only through res_pool->funcs->populate_dml_pipes from dcn32_fpu.c (a floating-point object, region held by its callers; dc_assert_fp_enabled checks it)
+dcn32_set_det_allocations  called only from dcn32_populate_dml_pipes_from_context (audited above)
+dcn32_determine_det_override  called only from dcn32_set_det_allocations (audited above)
