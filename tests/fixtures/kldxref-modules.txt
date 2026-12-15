@@ -1,0 +1,35 @@
+amdgpu.ko
+  module amdgpu
+  depends on kernel.1600030 (1600030,1699999)
+  pnp info for bus pci format U32:vendor;U32:device; 311 entries of 32 bytes
+  depends on drmn.2 (2,2)
+  depends on ttm.1 (1,1)
+  depends on linuxkpi.1 (1,1)
+  depends on linuxkpi_video.1 (1,1)
+  depends on dmabuf.1 (1,1)
+  depends on firmware.1 (1,1)
+  depends on lindebugfs.1 (1,1)
+dmabuf.ko
+  interface dmabuf.1
+  depends on linuxkpi.1 (1,1)
+drm.ko
+  module drmn
+  depends on kernel.1600030 (1600030,1699999)
+  interface drmn.2
+  depends on kernel.1600030 (1600030,1699999)
+  depends on kernel.1600030 (1600030,1699999)
+  depends on iicbus.1 (1,1)
+  depends on iic.1 (1,1)
+  depends on iicbb.1 (1,1)
+  depends on pci.1 (1,1)
+  depends on mem.1 (1,1)
+  depends on linuxkpi.1 (1,1)
+  depends on linuxkpi_video.1 (1,1)
+  depends on dmabuf.1 (1,1)
+  depends on lindebugfs.1 (1,1)
+ttm.ko
+  interface ttm.1
+  depends on drmn.2 (2,2)
+  depends on linuxkpi.1 (1,1)
+  depends on dmabuf.1 (1,1)
+  depends on lindebugfs.1 (1,1)
