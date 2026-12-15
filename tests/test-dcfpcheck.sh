@@ -29,6 +29,7 @@ for a in amd64:x86_64:"-mno-sse -mno-mmx -msoft-float" arm64:aarch64:"-mgeneral-
 	for f in unguarded tail_unguarded one_path_unguarded switch_unguarded bit_branch_unguarded; do
 		if grep -q " $f " "$d/$arch.txt"; then ok "$arch reports $f"; else bad "$arch misses $f"; fi
 	done
+	if grep -q " outer_of_unguarded " "$d/$arch.txt"; then bad "$arch reports the caller of a reported function"; else ok "$arch reports only the lowest crossing"; fi
 	for f in guarded early_return bit_test_guarded switch_guarded bit_branch_late_guard; do
 		if grep -q "^[a-z0-9]* *caller.o *$f " "$d/$arch.txt"; then bad "$arch wrongly reports $f"; else ok "$arch accepts $f"; fi
 	done

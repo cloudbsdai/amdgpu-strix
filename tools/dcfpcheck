@@ -62,21 +62,26 @@ def callee_funcs(index, caller, name):
 
 def requires_region(objs, index):
     """Functions that run FP code outside a region of their own, directly or
-    through a call made outside a region."""
+    through a call made outside a region.  The chain runs only through objects
+    built with floating-point code: a caller in any other object is where the
+    violation is reported, so it does not become floating-point code itself."""
     req = {id(f) for o in objs for f in o.funcs if f.fp_out}
     changed = True
     while changed:
         changed = False
         for o in objs:
+            if not o.has_fp:
+                continue
             for f in o.funcs:
-                if id(f) in req:
-                    continue
-                for name, _addr, depth, _kind in f.edges:
-                    if depth == 0 and any(id(g) in req for g in callee_funcs(index, f, name)):
-                        req.add(id(f))
-                        changed = True
-                        break
+                if id(f) not in req and enters_requiring(f, index, req):
+                    req.add(id(f))
+                    changed = True
     return req
+
+
+def enters_requiring(f, index, req):
+    return any(depth == 0 and any(id(g) in req for g in callee_funcs(index, f, name))
+               for name, _addr, depth, _kind in f.edges)
 
 
 def read_audited(path):

@@ -18,7 +18,7 @@ int guarded(int v)
 	return r;
 }
 
-int unguarded(int v)
+__attribute__((noinline)) int unguarded(int v)
 {
 	return dc_scale_int(v) + 1;
 }
@@ -117,4 +117,9 @@ int bit_branch_unguarded(int v)
 	if (__builtin_expect(v & 8, 0))
 		return dc_scale_int(v) + 1;
 	return 0;
+}
+
+int outer_of_unguarded(int v)
+{
+	return unguarded(v) * 2;
 }
