@@ -11,6 +11,7 @@ GPUFW_MANIFEST=$TREE/share/gpufw/manifest.json
 GPUFW_ROOT=$(dirname "$FWDIR")
 GPUFW=$BIN/gpufw
 GPUFW_FETCHER=
+GPUFW_TRUSTED=   # set only by strix-amdgpu itself around a call it has built every option of; never taken from the environment
 # exit statuses of gpufw (gpufw(8)) and what this tool exits with for each
 GW_EXIT_FILES=1 GW_EXIT_WRONG_USE=2 GW_EXIT_UNAVAILABLE=3 GW_EXIT_LOCKED=4
 EXIT_REFUSED=3 EXIT_INTEGRITY=4 EXIT_NETWORK=5 EXIT_LOCK=6 EXIT_ERROR=1
@@ -41,7 +42,11 @@ gpufw_run() {
 	[ -z "$GPUFW_FETCHER" ] || set -- --fetcher "$GPUFW_FETCHER" "$@"
 	[ "$GPUFW_MANIFEST" = "$GPUFW_DEFAULT_MANIFEST" ] || set -- --manifest "$GPUFW_MANIFEST" "$@"
 	[ "$GPUFW_ROOT" = "$GPUFW_DEFAULT_ROOT" ] || set -- --root "$GPUFW_ROOT" "$@"
-	"$GPUFW" "$@"
+	if [ -n "${GPUFW_TRUSTED:-}" ]; then   # strix-amdgpu itself chose every option of this run (a private staging root)
+		env -u DOAS_USER -u SUDO_USER "$GPUFW" "$@"
+	else
+		"$GPUFW" "$@"
+	fi
 }
 
 # gpufw_call ID COMMAND [ARGS]: run gpufw for the device ID with the output kept. Sets GW_RC, GW_REASON

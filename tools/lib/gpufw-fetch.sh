@@ -16,5 +16,9 @@ _url=$1
 if [ -n "${STRIX_FW_SRC_TEMPLATE:-}" ]; then
 	_url=$(printf '%s\n' "$STRIX_FW_SRC_TEMPLATE" | sed "s|@NAME@|${1##*/}|g")
 fi
-fetch_url "$_url" "$2" "$FETCH_MAX_BYTES" && exit 0
+fetch_url "$_url" "$2" "$FETCH_MAX_BYTES"
+_rc=$?
+[ $_rc -eq 0 ] && exit 0
+# a transfer the size limit stopped ends this run the same way, so gpufw names the file oversize
+[ $_rc -gt 128 ] && kill -s XFSZ $$
 exit 1
