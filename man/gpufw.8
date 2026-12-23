@@ -72,7 +72,11 @@ The options are:
 .It Fl -manifest Ar file
 The manifest to use.
 The default is
-.Pa /usr/local/share/gpufw/manifest.json ,
+.Pa share/gpufw/manifest.json
+under the prefix the tool is installed in
+.Pq Pa /usr/local/share/gpufw/manifest.json
+for
+.Pa /usr/local/sbin/gpufw ,
 or the environment variable
 .Ev GPUFW_MANIFEST .
 .It Fl -root Ar dir
@@ -116,6 +120,15 @@ Print one JSON line per file as it finishes, then one summary line, described by
 With
 .Cm convert ,
 the version of the manifest written, such as 2026.12.1.
+.It Fl -vendor Ar name , Fl -package Ar name , Fl -install-dir Ar dir
+With
+.Cm convert ,
+the vendor, the package and the install directory the manifest names.
+The defaults are
+.Li amd ,
+.Li strix-amdgpu
+and
+.Li amdgpu .
 .It Fl -version
 Print the version of the tool and do nothing else.
 .El
@@ -152,7 +165,7 @@ It is not installed.
 .It Li truncated
 The download is shorter than the pinned size.
 .It Li oversize
-The download is longer than the pinned size.
+The download is longer than the pinned size, or was stopped at the size limit.
 .It Li fetch-failed
 The transfer failed, for example with no network.
 .It Li source-missing

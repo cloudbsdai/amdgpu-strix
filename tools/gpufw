@@ -60,16 +60,23 @@ EXIT_OF_REASON = {R_BAD_SHA: EXIT_FAILED, R_TRUNCATED: EXIT_FAILED, R_OVERSIZE: 
 # the fetcher protocol: FETCHER URL DEST exits 0 (file in DEST), FETCH_NOT_FOUND (the
 # source has no such file) or anything else (the transfer failed)
 FETCH_NOT_FOUND = 2
+FETCH_CUT_OFF = 3   # (internal) the transfer was stopped by the size limit
+CONVERT_VENDOR = "amd"           # what convert writes unless told otherwise
+CONVERT_PACKAGE = "strix-amdgpu"
+CONVERT_INSTALL_DIR = "amdgpu"
 FETCH_PROGRAM_ABSOLUTE = "/usr/bin/fetch"
 MANIFEST_VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 HTTP_NOT_FOUND = b"Not Found"  # what fetch(1) prints for a 404
 FETCH_TIMEOUT_SECONDS = 60
 FETCH_SLACK_BYTES = 4096        # headroom above the pinned size before the size limit cuts a transfer off
 DEFAULT_ROOT = "/boot/firmware"
-DEFAULT_MANIFEST = "/usr/local/share/gpufw/manifest.json"
+MANIFEST_RELATIVE = os.path.join("share", "gpufw", "manifest.json")
+# the manifest of the package this tool belongs to: <prefix>/share/gpufw/manifest.json, where the tool is <prefix>/sbin/gpufw
+DEFAULT_MANIFEST = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), MANIFEST_RELATIVE)
 DELEGATION_VARS = ("DOAS_USER", "SUDO_USER")
 LOCK_NAME = ".gpufw.lock"
 TEMP_PREFIX = ".gpufw."
+TEMP_FILE = "file"
 FILE_MODE = 0o444
 DIR_MODE = 0o755
 HASH_BLOCK = 1 << 20
@@ -274,7 +281,7 @@ def run_fetcher(args, url, dest, cap):
     if p.returncode == 0:
         return 0
     if p.returncode == -signal.SIGXFSZ:
-        return 0  # cut off at the cap: the size check below names it oversize
+        return FETCH_CUT_OFF  # the size limit stopped it: longer than the pin allows
     if args.fetcher:
         return FETCH_NOT_FOUND if p.returncode == FETCH_NOT_FOUND else 1
     # fetch(1) exits 1 for every failure; an HTTP 404 is told by the status text it prints
@@ -295,6 +302,8 @@ def get_source(args, f, dest):
             return R_FETCH_FAILED
         return R_NONE
     st = run_fetcher(args, f["url"], dest, cap)
+    if st == FETCH_CUT_OFF:
+        return R_OVERSIZE
     if st == FETCH_NOT_FOUND:
         return R_SOURCE_MISSING
     if st != 0:
@@ -318,7 +327,14 @@ def judge(dest, f):
 
 
 def state_of(path, f):
-    """absent, good or bad for an installed file."""
+    """absent, good or bad for an installed file. Only a file that is not there is absent: one that
+    cannot be looked at (a directory without search permission) cannot match its pin."""
+    try:
+        os.stat(path)
+    except FileNotFoundError:
+        return "absent", R_MISSING
+    except OSError:
+        return "bad", R_BAD_SHA
     if not os.path.isfile(path):
         return "absent", R_MISSING
     try:
@@ -339,10 +355,10 @@ def install_one(args, destdir, setname, f):
     if args.dry_run:
         return entry(setname, f, ACT_WOULD_REPLACE if state == "bad" else ACT_WOULD_PLACE)
     try:
-        fd, tmp = tempfile.mkstemp(prefix=TEMP_PREFIX, dir=destdir)
+        work = tempfile.mkdtemp(prefix=TEMP_PREFIX, dir=destdir)   # the fetcher makes its own file in here
     except OSError:
         return entry(setname, f, ACT_FAILED, R_WRITE_FAILED)
-    os.close(fd)
+    tmp = os.path.join(work, TEMP_FILE)
     try:
         why = get_source(args, f, tmp)
         if why == R_NONE:
@@ -360,8 +376,7 @@ def install_one(args, destdir, setname, f):
             return entry(setname, f, ACT_FAILED, R_WRITE_FAILED)
         return entry(setname, f, ACT_REPLACED if state == "bad" else ACT_PLACED)
     finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+        shutil.rmtree(work, ignore_errors=True)
 
 
 # ---- commands ---------------------------------------------------------------------------
@@ -454,7 +469,7 @@ def say_installed(files, command):
 
 
 # ---- convert: this repo's line manifest becomes a gpufw manifest -----------------------
-def convert(path, version):
+def convert(path, version, vendor, package, install_dir):
     try:
         with open(path) as f:
             lines = f.read().splitlines()
@@ -493,8 +508,8 @@ def convert(path, version):
             fl.append(f)
         sets.append({"name": setname, "files": fl})
     devices = [{"id": i, "name": c["title"], "set": c["set"]} for c in chips if c["set"] for i in c["ids"]]
-    m = {"schema": SCHEMA, "vendor": "amd", "package": "strix-amdgpu", "version": version_obj(version), "revision": revision,
-         "install_dir": "amdgpu", "sets": sets, "devices": devices}
+    m = {"schema": SCHEMA, "vendor": vendor, "package": package, "version": version_obj(version), "revision": revision,
+         "install_dir": install_dir, "sets": sets, "devices": devices}
     validate_manifest(m)
     return m
 
@@ -524,12 +539,13 @@ options:
   --json            one JSON object (schema/gpufw-result-1.schema.json)
   --jsonl           one JSON line per file, then a summary (schema/gpufw-event-1.schema.json)
   --manifest-version V  with convert: the version of the manifest written, such as 2026.12.1
+  --vendor V, --package P, --install-dir D  with convert: what the manifest says (default %(cv)s, %(cp)s, %(cd)s)
   --version         print the tool version
   -h, --help        this text
 
 exit status: 0 done, 1 a file or the manifest failed its check, 2 wrong use,
 3 the firmware or manifest could not be had, 4 another run holds the lock.
-""" % {"manifest": DEFAULT_MANIFEST, "root": DEFAULT_ROOT}
+""" % {"manifest": DEFAULT_MANIFEST, "root": DEFAULT_ROOT, "cv": CONVERT_VENDOR, "cp": CONVERT_PACKAGE, "cd": CONVERT_INSTALL_DIR}
 
 
 class Parser(argparse.ArgumentParser):
@@ -551,6 +567,9 @@ def parse(argv):
     p.add_argument("--json", action="store_true")
     p.add_argument("--jsonl", action="store_true")
     p.add_argument("--manifest-version")
+    p.add_argument("--vendor", default=CONVERT_VENDOR)
+    p.add_argument("--package", default=CONVERT_PACKAGE)
+    p.add_argument("--install-dir", default=CONVERT_INSTALL_DIR)
     p.add_argument("--version", action="store_true")
     p.add_argument("-h", "--help", action="store_true")
     return p.parse_intermixed_args(argv)
@@ -604,7 +623,10 @@ def main(argv):
             if not args.file:
                 raise Fail(EXIT_USAGE, "", "convert needs the line manifest to read")
             ver = args.manifest_version or VERSION
-            print(json.dumps(convert(args.file, ver), indent=1))
+            for opt, val in (("--vendor", args.vendor), ("--package", args.package), ("--install-dir", args.install_dir)):
+                if not val:
+                    raise Fail(EXIT_USAGE, "", "%s needs a value" % opt)
+            print(json.dumps(convert(args.file, ver, args.vendor, args.package, args.install_dir), indent=1))
             return EXIT_OK
         m = load_manifest(args.manifest)
         sets = select(m, args)
