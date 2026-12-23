@@ -5,11 +5,12 @@
 # @NAME@ for the file name) replaces the address in the manifest.
 # SPDX-License-Identifier: BSD-2-Clause
 set -u
+EXIT_TRANSFER_FAILED=1   # gpufw(8): any status but 0 and 2 is a failed transfer
 PROG=strix-amdgpu
-LIBEXEC=$(cd "$(dirname "$0")" && pwd) || exit 1
+LIBEXEC=$(cd "$(dirname "$0")" && pwd) || exit $EXIT_TRANSFER_FAILED
 SHARE=$(dirname "$(dirname "$LIBEXEC")")/share/strix-amdgpu
 FETCH_MAX_BYTES=2147483648   # gpufw's own size limit applies first
-[ $# -eq 2 ] || { echo "usage: gpufw-fetch.sh URL DEST" >&2; exit 1; }
+[ $# -eq 2 ] || { echo "usage: gpufw-fetch.sh URL DEST" >&2; exit $EXIT_TRANSFER_FAILED; }
 . "$LIBEXEC/lib.sh"
 load_provider fetch fetch
 _url=$1
@@ -23,4 +24,4 @@ _rc=$?
 # any other failure, a signal included, is a failed transfer. The status a shell reports for SIGXFSZ is asked of a shell.
 _size_limit_status=$(sh -c 'kill -s XFSZ $$' >/dev/null 2>&1; echo $?)
 [ $_rc -eq "$_size_limit_status" ] && kill -s XFSZ $$
-exit 1
+exit $EXIT_TRANSFER_FAILED

@@ -15,7 +15,6 @@ GPUFW_FETCHER=
 GPUFW_TRUSTED=   # set only by strix-amdgpu itself around a call it has built every option of; never taken from the environment
 # exit statuses of gpufw (gpufw(8)) and what this tool exits with for each
 GW_EXIT_FILES=1 GW_EXIT_WRONG_USE=2 GW_EXIT_UNAVAILABLE=3 GW_EXIT_LOCKED=4
-EXIT_USAGE=2 EXIT_REFUSED=3 EXIT_INTEGRITY=4 EXIT_NETWORK=5 EXIT_LOCK=6 EXIT_ERROR=1
 GW_RC=0 GW_REASON= GW_WORD= GW_BAD=
 
 # The test harness (and only it) may name another gpufw, so a test can read the order of calls.
@@ -29,6 +28,7 @@ fi
 # template and so is served from the release directory); then the fetcher shim rewrites them.
 gpufw_source() {
 	STRIX_FW_SRC_TEMPLATE=; GPUFW_FETCHER=
+	fw_src_check
 	_tpl=${STRIX_FW_URL:-}
 	[ -n "$_tpl" ] || [ -n "$(man_fwsource url)" ] || _tpl="$URL/firmware/@NAME@"
 	_tpl=$(printf '%s\n' "$_tpl" | sed "s|@COMMIT@|$(sed_escape "$(man_fwsource commit)")|g")
@@ -39,8 +39,10 @@ gpufw_source() {
 # gpufw_run ARGS...: gpufw with the root, manifest and source this run uses. Options that are
 # the installed defaults are not passed, so a delegated root run (doas) is not refused for them.
 gpufw_run() {
-	[ -z "$FROMDIR" ] || set -- --from "$(cd "$FROMDIR" && pwd)" "$@"
-	[ -z "$GPUFW_FETCHER" ] || set -- --fetcher "$GPUFW_FETCHER" "$@"
+	case " $* " in *" fetch "*)   # only a fetch takes a source; verify never needs one, and root's gpufw refuses it for another user
+		[ -z "$FROMDIR" ] || set -- --from "$(cd "$FROMDIR" && pwd)" "$@"
+		[ -z "$GPUFW_FETCHER" ] || set -- --fetcher "$GPUFW_FETCHER" "$@" ;;
+	esac
 	[ "$GPUFW_MANIFEST" = "$GPUFW_DEFAULT_MANIFEST" ] || set -- --manifest "$GPUFW_MANIFEST" "$@"
 	[ "$GPUFW_ROOT" = "$GPUFW_DEFAULT_ROOT" ] || set -- --root "$GPUFW_ROOT" "$@"
 	# gpufw refuses --root, --manifest, --fetcher and --from when it runs as root for another user (DOAS_USER or
@@ -98,11 +100,20 @@ fw_record_fetched() {
 	fw_record
 }
 
-# fw_attach: the order, fixed, for the boot hook and the devd hook alike. The device's set is verified (every
-# file re-hashed); a missing or wrong file triggers one fetch, only when the network is up (a good set touches no
-# network); the set is verified again; only then does the caller go on to load. Anything else refuses.
-fw_attach() {
-	_fid=${HOOK_ID:-$HW_VENDOR:$HW_DEVICE}
+# gpufw_fetch_call ID: the fetch of one set. A directory given with --from-dir (vetted by the option parser: a plain
+# path that is a directory) or a STRIX_FW_URL mirror (vetted by fw_src_check) is this tool's own choice for the call,
+# so it runs as the staging call does (see gpufw_run); every file is still hashed against the manifest before it is
+# used, and gpufw itself keeps refusing these options from a caller. Otherwise the call is the ordinary one.
+gpufw_fetch_call() {
+	if [ -n "$FROMDIR" ] || [ -n "${STRIX_FW_URL:-}" ]; then GPUFW_TRUSTED=1; fi
+	_fc=0; gpufw_call "$1" fetch --jsonl || _fc=$?
+	GPUFW_TRUSTED=
+	return $_fc
+}
+
+# fw_attach_set ID: verify the set of one device, repair it if a file is wrong and the network is up, verify again.
+fw_attach_set() {
+	_fid=$1
 	gpufw_call "$_fid" verify --jsonl && return 0
 	{ [ "$GW_RC" -eq "$GW_EXIT_FILES" ] && [ -n "$GW_BAD" ]; } || fw_refuse   # not a file problem (no set): fetching cannot help
 	if [ -z "$FETCHFLAG" ] || [ -n "$DRYRUN" ]; then
@@ -114,8 +125,17 @@ fw_attach() {
 		feedback "firmware is missing or changed [$GW_BAD] and the network is not up, so it was not fetched. amdgpu was not loaded." "run again when the network is up, or: strix-amdgpu firmware --from-dir DIR"
 		die $EXIT_NETWORK "no network (no-network); firmware not fetched; amdgpu was not loaded" "strix-amdgpu firmware --from-dir DIR"
 	fi
-	_frc=0; gpufw_call "$_fid" fetch --jsonl || _frc=$?
+	_frc=0; gpufw_fetch_call "$_fid" || _frc=$?
 	fw_record_fetched   # also after a fetch that failed for one file: what it placed is still ours to remove
 	[ "$_frc" -eq 0 ] || { GW_RC=$_frc; fw_refuse; }
 	gpufw_call "$_fid" verify --jsonl || fw_refuse
+}
+
+# fw_attach: the order, fixed, for the boot hook and the devd hook alike: the set of the device the event names (or,
+# at boot, of the installed card), and, when that is another card, the installed card's set too, because the load that
+# follows depends on it. A good set touches no network.
+fw_attach() {
+	_hw=$HW_VENDOR:$HW_DEVICE
+	fw_attach_set "${HOOK_ID:-$_hw}"
+	[ -z "${HOOK_ID:-}" ] || [ -z "$HW_VENDOR" ] || [ -z "$HW_DEVICE" ] || [ "$HOOK_ID" = "$_hw" ] || fw_attach_set "$_hw"
 }

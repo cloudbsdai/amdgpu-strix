@@ -438,6 +438,15 @@ A value made only of slashes
 means the real system, not a scratch root.
 .It Ev STRIX_FWDIR
 Firmware directory.
+It must end in
+.Pa /amdgpu :
+gpufw places each set in the directory its manifest names (here
+.Pa amdgpu )
+under a root, so any other name is refused (exit 2) before anything is read
+or written.
+Under
+.Ev STRIX_ROOT
+it must also be inside that root.
 .It Ev TMPDIR
 Work directory for downloads.
 Its path may use only A-Z, a-z, 0-9 and ._/+-; anything else is refused (exit 2)

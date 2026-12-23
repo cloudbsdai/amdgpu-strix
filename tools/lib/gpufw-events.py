@@ -1,6 +1,7 @@
 # gpufw-events.py: read the lines of gpufw --jsonl on standard input and print one line per file event:
 # NAME, ACTION, REASON (- when none) and ok or fail, separated by tabs. The shell never reads the JSON itself.
 # SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 REVYTECH, Inc.
 import json
 import sys
 

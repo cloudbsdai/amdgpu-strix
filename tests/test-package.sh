@@ -550,6 +550,9 @@ OUT=$(env $BASEENV STRIX_UID=1001 STRIX_ROOT=$ROOT "$TOOL" --dry-run firmware 2>
 t "firmware --dry-run needs no root" rc 0
 newroot; XENV="STRIX_FWDIR=$T/elsewhere-fw"; run install
 t "STRIX_FWDIR outside STRIX_ROOT refused (2)" rc 2
+newroot; XENV="STRIX_FWDIR=$ROOT/../outside-fw/amdgpu"; run install
+t "STRIX_FWDIR climbing out of STRIX_ROOT with .. refused (2)" rc 2
+t "nothing was created outside STRIX_ROOT" absent "$ROOT/../outside-fw"
 newroot; mkdir -p "$ROOT/var/db/strix-amdgpu/lock"; run install
 t "lock with no pid is recovered after a short grace" rc 0
 man_vars=$(grep -o 'STRIX_[A-Z_]*' "$SRC"/tools/strix-amdgpu "$SRC"/tools/lib/lib.sh "$SRC"/tools/providers/*.sh "$SRC"/install.sh | sed 's/.*://' | sort -u | grep -v 'STRIX_PROVIDER_\|STRIX_MOCK\|STRIX_SLOW\|STRIX_KLD_LOG\|STRIX_TEST_NOCHECK')

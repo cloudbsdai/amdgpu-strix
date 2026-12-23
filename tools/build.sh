@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 REVYTECH, Inc.
 # build.sh VERSION BUILDDIR URL [KERNELS]
 # Assembles BUILDDIR/stage (the package tree) and BUILDDIR/server (what the
 # installer downloads: install.sh and the package). With MOCK=1 (the tests) the server

@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 REVYTECH, Inc.
 import contextlib
+import errno
 import fcntl
 import importlib.machinery
 import importlib.util
@@ -110,6 +111,39 @@ with tempfile.TemporaryDirectory() as t:
     check("a lock released within the wait lets the fetch go on", rc, G.EXIT_OK)
     release.join()
     holder.close()
+
+    # a lock the filesystem cannot give is not contention: it fails at once, named write-failed
+    real_flock = fcntl.flock
+
+    def no_locks(fd, op):
+        raise OSError(errno.ENOLCK, os.strerror(errno.ENOLCK))
+    fcntl.flock = no_locks
+    started = time.monotonic()
+    rc, out, err = run(base + ["--root", os.path.join(t, "r9"), "--fetcher", good, "fetch"])
+    fcntl.flock = real_flock
+    check("a locking error is reported at once, not after the wait", time.monotonic() - started < LOCK_WAIT_SECONDS, True)
+    check("a locking error is write-failed, not locked", ("locked" in err, "write-failed" in err or "cannot lock" in err), (False, True))
+
+    # the directory replaced by a symbolic link while the run waited for the lock is refused after the wait
+    root7 = os.path.join(t, "r10")
+    dest7 = os.path.join(root7, "amdgpu")
+    elsewhere = os.path.join(t, "elsewhere")
+    os.makedirs(dest7)
+    os.makedirs(elsewhere)
+    holder7 = open(os.path.join(dest7, G.LOCK_NAME), "a")
+    fcntl.flock(holder7, fcntl.LOCK_EX)
+
+    def swap():
+        os.rename(dest7, dest7 + ".old")
+        os.symlink(elsewhere, dest7)
+        fcntl.flock(holder7, fcntl.LOCK_UN)
+    swapper = threading.Timer(LOCK_RELEASE_SECONDS, swap)
+    swapper.start()
+    rc, out, err = run(base + ["--root", root7, "--fetcher", good, "fetch"])
+    swapper.join()
+    holder7.close()
+    check("a directory swapped for a link during the lock wait is refused", (rc, "symbolic link" in err), (G.EXIT_FAILED, True))
+    check("nothing was written through the link", os.listdir(elsewhere), [])
 
     # fetch(1) is the absolute one, never the first on PATH, whoever runs it
     stub = os.path.join(t, "bin")

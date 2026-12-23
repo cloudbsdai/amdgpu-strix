@@ -125,7 +125,10 @@ instead of fetching them.
 Fetch with
 .Ar command url dest
 instead of
-.Xr fetch 1 .
+.Xr fetch 1
+(always
+.Pa /usr/bin/fetch ,
+never the one first on the caller's PATH).
 It exits 0 when the file is in
 .Ar dest ,
 2 when the source has no such file and anything else when the transfer failed.
@@ -208,6 +211,17 @@ The download is shorter than the pinned size.
 The download is longer than the pinned size, or was stopped at the size limit.
 .It Li fetch-failed
 The transfer failed, for example with no network.
+The first failed transfer stops the fetch: a network that fails once fails
+for every file, and boot waits for this command, so the files not yet
+fetched are not tried and are reported with this reason too, after a note on
+standard error.
+The same happens when the whole fetch has run for 300 seconds: the file in
+progress finishes, no further file is started, and the rest are reported
+.Li fetch-failed
+with a note naming the time limit.
+A file the source does not have
+.Pq Li source-missing
+does not stop the fetch.
 .It Li source-missing
 The source has no such file.
 An optional file the source lacks is
@@ -277,7 +291,11 @@ An option or word the command does not take.
 The firmware or the manifest could not be had: no network, no such file at the
 source, no such manifest.
 .It 4
-Another run holds the lock of the directory.
+Another run holds the lock of the directory (reason
+.Li locked ) .
+A fetch waits up to 60 seconds for the lock, because the rc script and a device
+event can start it together and the first run usually finishes the work; after
+that it stops with the message that another gpufw run holds the lock.
 .El
 .Sh EXAMPLES
 Say what the Strix set needs, without fetching anything:

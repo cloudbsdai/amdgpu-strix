@@ -116,8 +116,8 @@ a refused file leaves nothing behind and a second run changes nothing.
     gpufw fetch --jsonl                  # one line per file, then a summary
 
 Every failure has a named reason (`bad-sha256`, `truncated`, `oversize`, `fetch-failed`,
-`source-missing`, `write-failed`, `bad-manifest`, `no-manifest`, `no-set`, `symlink`, `bad-config`, `fetch-disabled`; `verify` also says `missing` and `optional-absent`); the exit status is 0 done, 1 a file or the manifest
-failed its check, 2 wrong use, 3 the firmware could not be had, 4 another run holds the lock.
+`source-missing`, `write-failed`, `bad-manifest`, `no-manifest`, `no-set`, `symlink`, `bad-config`, `fetch-disabled`, `locked`; `verify` also says `missing` and `optional-absent`); the exit status is 0 done, 1 a file or the manifest
+failed its check, 2 wrong use, 3 the firmware could not be had, 4 another run holds the lock (a second run waits up to 60 seconds for it, then says so). A fetch stops at the first network failure, and no new file is started after 300 seconds in all (the transfer in progress finishes).
 `--from DIR` installs from a directory when there is no network. The manifest shape is in
 `schema/gpufw-manifest-1.schema.json` and is the same for every GPU vendor; `gpufw` itself names no vendor: each provider ships its own `share/gpufw/manifests/<provider>.json` (this package is the `amdgpu` provider) and `--id` finds the manifest that lists a device. See `man gpufw`.
 

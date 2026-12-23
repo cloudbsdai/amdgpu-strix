@@ -19,6 +19,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 TOOL = "gpufw"
 VERSION = "2026.12.1"
@@ -55,6 +56,7 @@ R_NO_MANIFEST = "no-manifest"
 R_BAD_CONFIG = "bad-config"
 R_FETCH_DISABLED = "fetch-disabled"
 R_NO_SET = "no-set"
+R_LOCKED = "locked"
 R_SYMLINK = "symlink"
 EXIT_OF_REASON = {R_BAD_SHA: EXIT_FAILED, R_TRUNCATED: EXIT_FAILED, R_OVERSIZE: EXIT_FAILED,
                   R_WRITE_FAILED: EXIT_FAILED, R_MISSING: EXIT_FAILED, R_SYMLINK: EXIT_FAILED,
@@ -68,6 +70,12 @@ FETCH_CUT_OFF = 3   # (internal) the transfer was stopped by the size limit
 FETCH_PROGRAM_ABSOLUTE = "/usr/bin/fetch"
 MANIFEST_VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 HTTP_NOT_FOUND = b"Not Found"  # what fetch(1) prints for a 404
+# One fetch is bounded as a whole, so a boot that waits for it cannot wait long: the first transfer that fails stops it
+# (a network that fails once fails for every file), and after FETCH_TOTAL_SECONDS no further file is started.
+FETCH_TOTAL_SECONDS = 300
+# Another run (the rc script and a devd event can start together) holds the lock of the directory: wait this long for it.
+LOCK_WAIT_SECONDS = 60
+LOCK_POLL_SECONDS = 0.25
 FETCH_TIMEOUT_FACTOR = 2        # a run of the fetcher may take this many times the transfer timeout
 DEFAULT_ROOT = "/boot/firmware"
 # One manifest per provider (the package of one vendor's firmware): <prefix>/share/gpufw/manifests/<provider>.json,
@@ -404,8 +412,8 @@ def limit_size(nbytes):
 
 
 def fetch_program():
-    """fetch(1): found on PATH, except in a delegated root run where the caller's PATH is not trusted."""
-    return FETCH_PROGRAM_ABSOLUTE if delegated() else "fetch"
+    """fetch(1), always the absolute one: the caller's PATH is not trusted, root or not, delegated or not."""
+    return FETCH_PROGRAM_ABSOLUTE
 
 
 def run_fetcher(args, url, dest, cap):
@@ -496,13 +504,15 @@ def refuse_linked_dir(destdir):
         raise Fail(EXIT_FAILED, R_SYMLINK, "%s is a symbolic link; refusing to read or write firmware through it" % destdir)
 
 
-def install_one(args, destdir, setname, f):
+def install_one(args, destdir, setname, f, may_fetch=True):
     final = os.path.join(destdir, f["name"])
     state, _ = state_of(final, f)
     if state == "good":
         return entry(setname, f, ACT_PRESENT)
     if args.dry_run:
         return entry(setname, f, ACT_WOULD_REPLACE if state == "bad" else ACT_WOULD_PLACE)
+    if not may_fetch:
+        return entry(setname, f, ACT_FAILED, R_FETCH_FAILED)   # an earlier transfer failed or the time limit passed: not tried
     if args.cfg[KNOB_FETCH] == FETCH_NEVER and not args.src_from:
         return entry(setname, f, ACT_FAILED, R_FETCH_DISABLED)   # fetching is off (gpufw.conf); --from DIR still places files
     try:
@@ -540,6 +550,21 @@ def worst(files):
     return st
 
 
+def take_lock(lock, destdir):
+    """The directory's lock, waited for up to LOCK_WAIT_SECONDS: another run (boot and devd at once) usually finishes first."""
+    deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                raise Fail(EXIT_LOCKED, R_LOCKED, "another gpufw run holds the lock on %s (waited %d seconds)" % (destdir, LOCK_WAIT_SECONDS))
+            time.sleep(LOCK_POLL_SECONDS)
+        except OSError as e:
+            raise Fail(EXIT_FAILED, R_WRITE_FAILED, "cannot lock %s: %s" % (destdir, e.strerror))
+
+
 def cmd_fetch(args, m, sets, out):
     destdir = os.path.join(args.root, m["install_dir"])
     refuse_linked_dir(destdir)
@@ -554,15 +579,25 @@ def cmd_fetch(args, m, sets, out):
         except OSError as e:
             raise Fail(EXIT_FAILED, R_WRITE_FAILED, "cannot prepare %s: %s" % (destdir, e.strerror))
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            raise Fail(EXIT_LOCKED, "", "another gpufw run holds the lock on %s" % destdir)
+            take_lock(lock, destdir)
+            refuse_linked_dir(destdir)   # the directory may have been swapped while the lock was waited for
+        except Fail:
+            lock.close()
+            raise
+    started = time.monotonic()
+    stopped = ""
     try:
         for s in sets:
             for f in s["files"]:
-                e = install_one(args, destdir, s["name"], f)
+                if not stopped and time.monotonic() - started >= FETCH_TOTAL_SECONDS:
+                    stopped = "the time limit of %d seconds for the whole fetch passed" % FETCH_TOTAL_SECONDS
+                e = install_one(args, destdir, s["name"], f, may_fetch=not stopped)
+                if not stopped and e["reason"] == R_FETCH_FAILED and e["action"] == ACT_FAILED and not args.dry_run:
+                    stopped = "a transfer failed"
                 files.append(e)
                 out.file(e)
+        if stopped:
+            sys.stderr.write("%s: fetch stopped, %s; the files not yet fetched were not tried\n" % (TOOL, stopped))
     finally:
         if lock:
             lock.close()
