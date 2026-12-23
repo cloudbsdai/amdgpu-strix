@@ -35,6 +35,7 @@ DEST=$R$PREFIX
 STATE=$R/var/db/strix-amdgpu
 FWDIR=${STRIX_FWDIR:-$R/boot/firmware/amdgpu}
 check_safe STRIX_FWDIR "$FWDIR"
+case $FWDIR in */amdgpu) ;; *) die 2 "STRIX_FWDIR must name a directory called amdgpu (gpufw places a set in the manifest's install_dir under its root)" "unset STRIX_FWDIR" ;; esac
 if [ -n "$R" ]; then case $FWDIR in "$R"/*) ;; *) die 2 "STRIX_FWDIR must be inside STRIX_ROOT" "unset STRIX_FWDIR" ;; esac; fi
 RCCONF=$R/etc/rc.conf.d/strix_amdgpu
 LOADERCONF=$R/boot/loader.conf.d/strix-amdgpu.conf

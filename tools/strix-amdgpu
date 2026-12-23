@@ -15,6 +15,7 @@ LIBEXEC=$TREE/libexec/strix-amdgpu
 SHARE=$TREE/share/strix-amdgpu
 [ -d "$LIBEXEC" ] || { echo "strix-amdgpu: run the installed copy or build/stage/usr/local/sbin/strix-amdgpu (make build)" >&2; exit 2; }
 . "$LIBEXEC/lib.sh"
+. "$LIBEXEC/gpufw.sh"
 
 usage() {
 	cat <<'USAGE'
@@ -33,7 +34,7 @@ usage: strix-amdgpu [--json] [--dry-run] [--test-device] [--url URL] [--from-dir
 USAGE
 }
 
-AUTO= HOOKARGS= TESTFLAG= JSON= DRYRUN= FILESONLY= FROMDIR= FETCHFLAG= WAIT=0 OUTDIR= TUNES=
+AUTO= HOOK= HOOK_ID= HOOKARGS= TESTFLAG= JSON= DRYRUN= FILESONLY= FROMDIR= FETCHFLAG= WAIT=0 OUTDIR= TUNES=
 CMD=
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -491,7 +492,9 @@ cmd_load() {
 	fi
 	_mk=$(st_get kmod_path)
 	[ -f "$_mk" ] && [ "$(sha_of "$_mk")" = "$(st_get kmod_sha256)" ] || { feedback "the installed module is missing or changed." "strix-amdgpu install"; die 4 "module differs from install" "strix-amdgpu install"; }
-	if ! fw_check_dir "$FWDIR"; then
+	if [ -n "$HOOK" ]; then
+		fw_attach
+	elif ! fw_check_dir "$FWDIR"; then
 		if [ -n "$FETCHFLAG" ] && [ -z "$DRYRUN" ]; then
 			mkwork; fw_fetch_missing; TXN=1; fw_place; fw_record; TXN=0
 			fw_check_dir "$FWDIR" || { feedback "firmware in $FWDIR still differs from the manifest:$FW_DESC" "strix-amdgpu firmware"; die 4 "firmware in $FWDIR differs from the manifest:$FW_DESC" "strix-amdgpu firmware"; }
@@ -574,12 +577,23 @@ cmd_build() {
 	[ ! -f "$_dest/build.json" ] || note "record: $_dest/build.json"
 }
 
+hook_word() { # hook_word NAME: the word after NAME in the devd arguments
+	_hwn=$1; set -- $HOOKARGS
+	while [ $# -gt 1 ]; do
+		if [ "$1" = "$_hwn" ]; then printf '%s\n' "$2"; return 0; fi
+		shift
+	done
+	return 1
+}
 cmd_hook() { # devd: strix-amdgpu hook vendor 0x1002 device 0x150e class 0x030000
 	for _a in $HOOKARGS; do printf '%s\n' "$_a" | grep -Eq '^(vendor|device|class|0x[0-9a-fA-F]{1,8})$' || exit 2; done
 	case " $HOOKARGS " in
 	*" vendor 0x1002 "*) ;;
 	*) note "not an AMD device; ignoring"; return 0 ;;
 	esac
+	_dev=$(hook_word device)
+	printf '%s\n' "$_dev" | grep -Eq '^0x[0-9a-fA-F]{1,4}$' || exit 2
+	HOOK_ID=$(printf '1002:%04x' $((_dev)))
 	HOOK=1; AUTO=1; FETCHFLAG=1; [ "$WAIT" -gt 0 ] || WAIT=60
 	cmd_load
 }

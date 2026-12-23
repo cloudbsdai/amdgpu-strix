@@ -52,6 +52,7 @@ R_MISSING = "missing"
 R_OPTIONAL_ABSENT = "optional-absent"
 R_BAD_MANIFEST = "bad-manifest"
 R_NO_MANIFEST = "no-manifest"
+R_NO_SET = "no-set"
 EXIT_OF_REASON = {R_BAD_SHA: EXIT_FAILED, R_TRUNCATED: EXIT_FAILED, R_OVERSIZE: EXIT_FAILED,
                   R_WRITE_FAILED: EXIT_FAILED, R_MISSING: EXIT_FAILED,
                   R_FETCH_FAILED: EXIT_UNAVAILABLE, R_SOURCE_MISSING: EXIT_UNAVAILABLE}
@@ -197,7 +198,7 @@ def select(m, args):
         for d in m["devices"]:
             if d["id"] == args.id:
                 return [by_name[d["set"]]]
-        raise Fail(EXIT_USAGE, "", "no set for device %s (the manifest knows: %s)" % (args.id, " ".join(d["id"] for d in m["devices"])))
+        raise Fail(EXIT_USAGE, R_NO_SET, "no firmware set for device %s (gpufw list shows the sets and files it knows)" % args.id)
     return list(m["sets"])
 
 
