@@ -156,6 +156,29 @@ the options that would let the caller steer a root run,
 and the variable
 .Ev GPUFW_MANIFEST ,
 are refused with status 2.
+.Pp
+The attach-time trigger of the strix-amdgpu package calls
+.Nm
+as follows.
+At boot,
+.Cm verify
+re-hashes every file of the card's set;
+when a file is missing or wrong, and only then, and only if the network is up,
+one
+.Cm fetch
+runs for the files the manifest names;
+.Cm verify
+runs again.
+When devd reports a card, the fetch comes first (a set that is already good
+fetches nothing) and then
+.Cm verify
+runs.
+In both, only a clean verify lets the driver load.
+The card is named by
+.Fl -id
+with its vendor and device, never by a bus address.
+A device with no set in the manifest is refused with the reason
+.Li no-set .
 .Sh OUTPUT
 Each file gets one action:
 .Li placed ,

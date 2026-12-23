@@ -108,9 +108,16 @@ only the checks and the load plan are done; nothing is loaded and root is not
 needed.
 With
 .Fl -fetch
-missing firmware is fetched first.
-This is what the rc script and the devd rule run, with
-.Fl -auto :
+a missing or wrong firmware file is fetched with gpufw first, as
+.Cm attach
+does.
+The rc script runs
+.Cm attach
+and the devd rule runs
+.Cm hook ,
+both as a boot-time load, with
+.Fl -auto
+(the hook sets it itself):
 a boot-time load that finds the boot guard does not load amdgpu (see
 .Sx BOOT GUARD ) .
 A plain
@@ -126,10 +133,27 @@ The separate
 .Nm testboot
 kit uses this to try the package in a throwaway boot environment
 and to return to a safe one by itself; it is not part of this package.
+.It Cm attach Oo Fl -auto Oc Oo Fl -wait Ar seconds Oc
+The boot hook the rc script runs.
+The firmware set of the card is verified with
+.Nm gpufw
+(every file is re-hashed); if a file is missing or wrong, and only if the
+network is up, one fetch of the files the manifest names runs; the set is
+verified again; only a clean verify lets the driver load.
+Any failure leaves amdgpu unloaded, says why on the console and in the system
+log, and exits non-zero (5 no network or a failed fetch, 4 a file or a link,
+3 no firmware set for the card or not root).
+A second run finds the driver loaded and does nothing.
 .It Cm hook Ar vendor V device D class C
 Run by devd for an AMD display device without a driver.
 Arguments are checked strictly; anything that is not an AMD display device is
 ignored.
+The vendor and device are taken from the event, never a bus address:
+.Li gpufw --id VENDOR:DEVICE fetch --jsonl
+runs for that device, the set is verified, and then the driver loads.
+A device whose ID has no firmware set is refused once, with the reason
+.Li no-set
+and status 3, and nothing is loaded.
 Waits for the lock like
 .Cm load Fl -fetch .
 .It Cm version
