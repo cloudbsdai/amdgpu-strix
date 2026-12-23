@@ -37,7 +37,7 @@ nfiles() { find "$1" -type f ! -path '*/var/db/strix-amdgpu/*' | wc -l | tr -d '
 
 VER=$(cat "$STAGE/share/strix-amdgpu/VERSION"); VMAJ=$(echo $VER | cut -d. -f1 | sed "s/^0*//"); VMIN=$(echo $VER | cut -d. -f2 | sed "s/^0*//"); VPAT=$(echo $VER | cut -d. -f3 | sed "s/^0*//")
 PKGTAR=strix-amdgpu-$VER.tar
-BASEENV="STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_KMOD=mock STRIX_PROVIDER_KLD=dryrun STRIX_PROVIDER_PANEL=mock STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$KFX/kernel-match.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console STRIX_KLD_LOG=$T/kld.log"
+BASEENV="STRIX_PROVIDER_NET=fake STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_KMOD=mock STRIX_PROVIDER_KLD=dryrun STRIX_PROVIDER_PANEL=mock STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$KFX/kernel-match.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console STRIX_KLD_LOG=$T/kld.log"
 XENV=
 newroot() { N=$((N + 1)); ROOT=$T/r$N; mkdir -p "$ROOT"; XENV=; : > "$T/console"; rm -f "${T:?}/kld.log"; }
 run() { OUT=$(env $BASEENV $XENV STRIX_ROOT=$ROOT "$TOOL" "$@" 2>&1); RC=$?; }

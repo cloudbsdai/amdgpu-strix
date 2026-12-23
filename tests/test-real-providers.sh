@@ -91,7 +91,7 @@ mkdir -p "$T/bl" "$T/nobl"; : > "$T/bl/backlight0"
 SC_GOOD=$T/sysctl.good; printf 'kern.ostype: FreeBSD\nsys.device.drmn0.card0-eDP-1.status: connected\n' > "$SC_GOOD"
 : > "$T/empty"
 
-HARN="STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$T/kernel-newk.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console STRIX_SRC=$T/src STRIX_TOOLBIN=$T/tb FAKE_LOG=$T/fake.log FAKE_DMESG=$DM_GOOD FAKE_DMESG_BEFORE=$T/empty FAKE_SYSCTL=$SC_GOOD STRIX_PANEL_WAIT=1 STRIX_PANEL_CONNECTOR_WAIT=1 STRIX_BACKLIGHT_DIR=$T/bl"
+HARN="STRIX_PROVIDER_NET=fake STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$T/kernel-newk.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console STRIX_SRC=$T/src STRIX_TOOLBIN=$T/tb FAKE_LOG=$T/fake.log FAKE_DMESG=$DM_GOOD FAKE_DMESG_BEFORE=$T/empty FAKE_SYSCTL=$SC_GOOD STRIX_PANEL_WAIT=1 STRIX_PANEL_CONNECTOR_WAIT=1 STRIX_BACKLIGHT_DIR=$T/bl"
 XENV=
 newroot() { N=$((N + 1)); ROOT=$T/r$N; mkdir -p "$ROOT"; XENV=; : > "$T/console"; : > "$T/fake.log"; rm -f "$T/fake.log.sc" "$T/fake.log.dm"; }
 run() { OUT=$(env $HARN $XENV PATH="$T/fb:$PATH" STRIX_ROOT=$ROOT timeout 120 "$TOOL" "$@" 2>&1); RC=$?; }
@@ -663,7 +663,7 @@ t "load --dry-run writes no guard" absent "$ROOT/$GF"
 inst; XENV="FAKE_SYSCTL=$SC_NOCONN"; run load; XENV=; run uninstall
 t "uninstall removes the guard" absent "$ROOT/$GF"
 t "uninstall leaves no state directory" absent "$ROOT/$S"
-t "the rc script boot load is a guarded one" grep -q 'load --auto' "$SRC/rc.d/strix_amdgpu"
+t "the rc script boot load is a guarded one" grep -q 'attach --auto' "$SRC/rc.d/strix_amdgpu"
 t "the man page documents the boot guard" grep -q 'BOOT GUARD' "$SRC/man/strix-amdgpu.8"
 t "the README documents the boot guard" grep -q 'boot guard' "$SRC/README.md"
 

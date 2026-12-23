@@ -161,7 +161,7 @@ sha_of() { # sha_of FILE
 size_of() { wc -c < "$1" | tr -d ' '; }
 
 # ---- providers -------------------------------------------------------
-# Each kind (pci kernel id fetch kmod kld panel) has implementations in
+# Each kind (pci kernel id fetch kmod kld panel net) has implementations in
 # providers/<kind>.<name>.sh. The installed tool always uses the real ones. A test
 # provider (a fixture or mock, kept under tests/) can be chosen only by the test
 # harness: STRIX_TEST_HARNESS=1, and either a scratch STRIX_ROOT or a real (not root) user
@@ -173,7 +173,7 @@ load_provider() { # load_provider KIND DEFAULT
 	eval "_e=\${STRIX_PROVIDER_$_K:-}"
 	if { [ -n "$_e" ] || [ -n "${STRIX_PROVIDER_PATH:-}" ]; } && ! test_harness; then
 		_what=
-		for _x in PATH PCI KERNEL ID FETCH KMOD KLD PANEL; do
+		for _x in PATH PCI KERNEL ID FETCH KMOD KLD PANEL NET; do
 			eval "_v=\${STRIX_PROVIDER_$_x:-}"
 			[ -z "$_v" ] || _what="$_what${_what:+ }STRIX_PROVIDER_$_x"
 		done
@@ -460,6 +460,7 @@ feedback() { # feedback MESSAGE NEXT
 # a real provider redefines them when it is loaded.
 kmod_src_local() { return 1; }
 kmod_need_src() { return 0; }
+kld_loaded() { return 1; }   # the real kld provider asks the kernel; one that loads nothing has loaded nothing
 
 # The test harness (and only it) may turn off the tool's own pre-load checks so a test can reach
 # the load provider's own refusals, which stand on their own.

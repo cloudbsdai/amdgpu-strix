@@ -53,8 +53,9 @@ R_OPTIONAL_ABSENT = "optional-absent"
 R_BAD_MANIFEST = "bad-manifest"
 R_NO_MANIFEST = "no-manifest"
 R_NO_SET = "no-set"
+R_SYMLINK = "symlink"
 EXIT_OF_REASON = {R_BAD_SHA: EXIT_FAILED, R_TRUNCATED: EXIT_FAILED, R_OVERSIZE: EXIT_FAILED,
-                  R_WRITE_FAILED: EXIT_FAILED, R_MISSING: EXIT_FAILED,
+                  R_WRITE_FAILED: EXIT_FAILED, R_MISSING: EXIT_FAILED, R_SYMLINK: EXIT_FAILED,
                   R_FETCH_FAILED: EXIT_UNAVAILABLE, R_SOURCE_MISSING: EXIT_UNAVAILABLE}
 
 # the fetcher protocol: FETCHER URL DEST exits 0 (file in DEST), FETCH_NOT_FOUND (the
@@ -71,8 +72,11 @@ FETCH_TIMEOUT_SECONDS = 60
 FETCH_SLACK_BYTES = 4096        # headroom above the pinned size before the size limit cuts a transfer off
 DEFAULT_ROOT = "/boot/firmware"
 MANIFEST_RELATIVE = os.path.join("share", "gpufw", "manifest.json")
-# the manifest of the package this tool belongs to: <prefix>/share/gpufw/manifest.json, where the tool is <prefix>/sbin/gpufw
-DEFAULT_MANIFEST = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), MANIFEST_RELATIVE)
+FALLBACK_MANIFEST = "/usr/local/share/gpufw/manifest.json"
+# the manifest of the package this tool belongs to: <prefix>/share/gpufw/manifest.json for <prefix>/sbin/gpufw
+# (the path as it was run, not its link target); the fixed path when there is none there, as in a checkout
+_BESIDE_MANIFEST = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), MANIFEST_RELATIVE)
+DEFAULT_MANIFEST = _BESIDE_MANIFEST if os.path.exists(_BESIDE_MANIFEST) else FALLBACK_MANIFEST
 DELEGATION_VARS = ("DOAS_USER", "SUDO_USER")
 LOCK_NAME = ".gpufw.lock"
 TEMP_PREFIX = ".gpufw."
@@ -329,9 +333,11 @@ def judge(dest, f):
 def state_of(path, f):
     """absent, good or bad for an installed file. Only a file that is not there is absent: one that
     cannot be looked at (a directory without search permission) cannot match its pin."""
+    if os.path.islink(path):
+        return "bad", R_BAD_SHA   # a link is never a good file (it could lead anywhere): it is not the pinned file
     try:
         os.stat(path)
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return "absent", R_MISSING
     except OSError:
         return "bad", R_BAD_SHA
@@ -345,6 +351,12 @@ def state_of(path, f):
     except OSError:
         return "bad", R_BAD_SHA  # cannot be read: it cannot match its pin
     return "good", R_NONE
+
+
+def refuse_linked_dir(destdir):
+    """The firmware directory is read and written as itself, never through a link."""
+    if os.path.islink(destdir):
+        raise Fail(EXIT_FAILED, R_SYMLINK, "%s is a symbolic link; refusing to read or write firmware through it" % destdir)
 
 
 def install_one(args, destdir, setname, f):
@@ -391,6 +403,7 @@ def worst(files):
 
 def cmd_fetch(args, m, sets, out):
     destdir = os.path.join(args.root, m["install_dir"])
+    refuse_linked_dir(destdir)
     if args.src_from and not os.path.isdir(args.src_from):
         raise Fail(EXIT_UNAVAILABLE, R_FETCH_FAILED, "--from %s is not a directory" % args.src_from)
     lock = None
@@ -431,6 +444,7 @@ def installed_entry(destdir, setname, f):
 
 def cmd_verify(args, m, sets, out):
     destdir = os.path.join(args.root, m["install_dir"])
+    refuse_linked_dir(destdir)
     files = []
     for s in sets:
         for f in s["files"]:

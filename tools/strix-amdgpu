@@ -30,6 +30,7 @@ usage: strix-amdgpu [--json] [--dry-run] [--test-device] [--url URL] [--from-dir
   load [--fetch] [--wait N] [--auto]   verify, then load the driver and check the panel; --auto (used by rc and
                            devd) skips the load when the previous boot left a dark panel or a failed load
   hook vendor V device D class C   devd entry: load for an AMD display device
+  attach [--auto] [--wait N]   boot hook: gpufw verify, one gpufw fetch if a file is wrong and the network is up, verify again, then load
   version
 USAGE
 }
@@ -64,6 +65,7 @@ load_provider fetch fetch
 load_provider kmod build
 load_provider kld real
 load_provider panel dmesg
+load_provider net route
 
 [ -z "$OUTDIR" ] || check_safe --out "$OUTDIR"
 [ -n "$FROMDIR" ] && { check_safe --from-dir "$FROMDIR"; [ -d "$FROMDIR" ] || die 2 "--from-dir $FROMDIR is not a directory" "give the directory that holds the .bin files"; }
@@ -380,6 +382,7 @@ cmd_uninstall() {
 		if [ -n "$DRYRUN" ]; then note "dry run: would remove $_f"; else rm -f "$_f"; fi
 	done < "$WORK/files.old"
 	[ -n "$DRYRUN" ] && return 0
+	[ -L "$FWDIR" ] || rm -f "$FWDIR/.gpufw.lock"   # gpufw leaves its lock file beside the firmware
 	sort -r "$WORK/dirs.old" 2>/dev/null | while read _d; do rmdir "$_d" 2>/dev/null; done
 	lock_drop
 	rm -f "$STATE/last_error" "$STATE/boot-guard" "$STATE/boot-guard.new" "$STATE/panel.evidence"; rmdir "$STATE" 2>/dev/null
@@ -484,6 +487,7 @@ cmd_load() {
 	[ -f "$STATE/state" ] && [ "$(st_get mode)" = full ] || { feedback "the display driver is not set up." "run the installer again: strix-amdgpu install"; die 3 "not installed" "strix-amdgpu install"; }
 	[ "$HW_CHIP" = "$(st_get chip)" ] || { feedback "the GPU is not the one the driver was installed for ($(st_get chip))." "strix-amdgpu install"; die 3 "device differs from install" "strix-amdgpu install"; }
 	if guard_skip; then return 0; fi
+	if [ -z "$DRYRUN" ] && kld_loaded amdgpu; then note "amdgpu is already loaded"; return 0; fi
 	kernel_key
 	if ! skip_checks; then
 	if [ "$(st_get kernel_k)" != "$K_K" ] || [ "$(st_get kernel_ident)" != "$K_IDENT" ] || [ "$(st_get kernel_arch)" != "$K_ARCH" ]; then
@@ -492,17 +496,7 @@ cmd_load() {
 	fi
 	_mk=$(st_get kmod_path)
 	[ -f "$_mk" ] && [ "$(sha_of "$_mk")" = "$(st_get kmod_sha256)" ] || { feedback "the installed module is missing or changed." "strix-amdgpu install"; die 4 "module differs from install" "strix-amdgpu install"; }
-	if [ -n "$HOOK" ]; then
-		fw_attach
-	elif ! fw_check_dir "$FWDIR"; then
-		if [ -n "$FETCHFLAG" ] && [ -z "$DRYRUN" ]; then
-			mkwork; fw_fetch_missing; TXN=1; fw_place; fw_record; TXN=0
-			fw_check_dir "$FWDIR" || { feedback "firmware in $FWDIR still differs from the manifest:$FW_DESC" "strix-amdgpu firmware"; die 4 "firmware in $FWDIR differs from the manifest:$FW_DESC" "strix-amdgpu firmware"; }
-		else
-			feedback "firmware in $FWDIR is missing or changed:$FW_DESC. amdgpu was not loaded." "strix-amdgpu firmware   (offline: strix-amdgpu firmware --from-dir DIR)"
-			die 4 "firmware in $FWDIR is missing or changed:$FW_DESC" "strix-amdgpu firmware"
-		fi
-	fi
+	fw_attach
 	fi
 	[ -n "$DRYRUN" ] || kld_check   # a refusal here must not leave a "loading" guard behind
 	if [ -z "$DRYRUN" ] && ! guard_set loading "amdgpu was being loaded"; then
@@ -525,6 +519,11 @@ cmd_load() {
 	   feedback "the driver loaded but the panel did not light: ${_pw:-no reason given}" "the next boot will not load amdgpu; to remove the driver: strix-amdgpu uninstall && shutdown -r now   (details: dmesg | grep -i amdgpu)"
 	   die 1 "driver loaded but the panel stays dark: ${_pw:-no reason given}" "strix-amdgpu uninstall && shutdown -r now" ;;
 	esac
+}
+
+cmd_attach() { # boot: verify the device's firmware (fetching what is wrong, if the network is up), then load
+	FETCHFLAG=1
+	cmd_load
 }
 
 cmd_tunables() {
@@ -607,6 +606,7 @@ tunables) cmd_tunables ;;
 check) cmd_check ;;
 status) cmd_status ;;
 load) cmd_load ;;
+attach) cmd_attach ;;
 hook) cmd_hook ;;
 version) if [ -n "$JSON" ]; then printf '{"schema":1,"version":%s}\n' "$(jver)"; else echo "$VERSION"; fi ;;
 *) usage >&2; exit 2 ;;

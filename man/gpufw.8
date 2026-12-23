@@ -160,7 +160,8 @@ or
 A failure carries one named reason:
 .Bl -tag -width Ds
 .It Li bad-sha256
-The file has not the pinned size or hash, or an installed file cannot be read.
+The file has not the pinned size or hash, or an installed file cannot be read
+or is a link.
 It is not installed.
 .It Li truncated
 The download is shorter than the pinned size.
@@ -184,6 +185,19 @@ a required file is not installed.
 .It Li optional-absent
 An optional file is not installed, or the source does not have it.
 It is not an error.
+.It Li no-set
+With
+.Fl -id :
+the manifest has no firmware set for that device.
+Nothing is fetched or checked; status 2.
+.It Li symlink
+The firmware directory is a link.
+It is not read or written through; status 1.
+An installed file that is a link is
+.Li bad-sha256 :
+a link is never the pinned file, and
+.Cm fetch
+replaces it with the checked file.
 .It Li no-manifest
 The manifest cannot be read.
 Use

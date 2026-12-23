@@ -4,7 +4,7 @@
 # BEFORE: LOGIN
 # KEYWORD: nojail
 #
-# amdgpu is never in kld_list: this script fetches missing firmware, re-hashes
+# amdgpu is never in kld_list: this script verifies the firmware with gpufw (one fetch if a file is wrong), re-hashes
 # every manifest file, and only then loads the driver.
 
 . /etc/rc.subr
@@ -16,7 +16,7 @@ stop_cmd=":"
 
 strix_amdgpu_start()
 {
-	/usr/local/sbin/strix-amdgpu load --auto --fetch --wait 60
+	/usr/local/sbin/strix-amdgpu attach --auto --wait 60
 }
 
 load_rc_config $name

@@ -76,10 +76,27 @@ fw_refuse() {
 	die $_c "firmware refused ($GW_WORD); amdgpu was not loaded" "strix-amdgpu firmware"
 }
 
-# fw_attach (the devd hook): the device was just told to us by devd, so its set is fetched first
-# (a set that is already good fetches nothing), then verified, and only then does the caller go on
-# to load. gpufw says why when it refuses; the one refusal line comes from fw_refuse.
+# fw_attach: the order, fixed. The device's set is verified (every file re-hashed); a missing or
+# wrong file triggers one fetch, only when the network is up; the set is verified again; only
+# then does the caller go on to load. The devd hook has just been told a device appeared, so it
+# fetches first (a set that is already good fetches nothing). Anything else refuses.
 fw_attach() {
-	gpufw_call "$HOOK_ID" fetch --jsonl || fw_refuse
-	gpufw_call "$HOOK_ID" verify --jsonl || fw_refuse
+	_fid=${HOOK_ID:-$HW_VENDOR:$HW_DEVICE}
+	if [ -n "$HOOK" ]; then
+		gpufw_call "$_fid" fetch --jsonl || fw_refuse
+		gpufw_call "$_fid" verify --jsonl || fw_refuse
+	elif ! gpufw_call "$_fid" verify --jsonl; then
+		{ [ "$GW_RC" -eq "$GW_EXIT_FILES" ] && [ -n "$GW_BAD" ]; } || fw_refuse   # not a file problem (no set, a link): fetching cannot help
+		if [ -z "$FETCHFLAG" ] || [ -n "$DRYRUN" ]; then
+			fw_check_dir "$FWDIR" || :
+			feedback "firmware in $FWDIR is missing or changed:${FW_DESC:- $GW_BAD}. amdgpu was not loaded." "strix-amdgpu firmware   (offline: strix-amdgpu firmware --from-dir DIR)"
+			die $EXIT_INTEGRITY "firmware in $FWDIR is missing or changed:${FW_DESC:- $GW_BAD}" "strix-amdgpu firmware"
+		fi
+		if ! net_up; then
+			feedback "firmware is missing or changed [$GW_BAD] and the network is not up, so it was not fetched. amdgpu was not loaded." "run again when the network is up, or: strix-amdgpu firmware --from-dir DIR"
+			die $EXIT_NETWORK "no network (no-network); firmware not fetched; amdgpu was not loaded" "strix-amdgpu firmware --from-dir DIR"
+		fi
+		gpufw_call "$_fid" fetch --jsonl || fw_refuse
+		gpufw_call "$_fid" verify --jsonl || fw_refuse
+	fi
 }

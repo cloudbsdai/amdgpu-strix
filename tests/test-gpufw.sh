@@ -403,7 +403,7 @@ newroot; gp "$W/r" fetch --set strix >/dev/null 2>&1
 D=$W/r/amdgpu
 rm -f "$D/gc_a.bin"; ln -s "$D/gc_b.bin" "$D/gc_a.bin"
 gp "$W/r" verify --set strix --json >"$W/v.json" 2>/dev/null; rc=$?
-if [ $rc -eq 1 ] && [ "$(reason "$W/v.json" gc_a.bin)" = "bad symlink" ]; then ok verify-symlinked-file-named; else bad "verify-symlinked-file-named $rc $(reason "$W/v.json" gc_a.bin)"; fi
+if [ $rc -eq 1 ] && [ "$(reason "$W/v.json" gc_a.bin)" = "bad bad-sha256" ]; then ok verify-symlinked-file-named; else bad "verify-symlinked-file-named $rc $(reason "$W/v.json" gc_a.bin)"; fi
 $PY "$here/py/validate.py" "$root/schema/gpufw-result-1.schema.json" "$W/v.json" >/dev/null 2>&1 && ok verify-symlink-json-valid-schema || bad verify-symlink-json-valid-schema
 gp "$W/r" fetch --set strix >/dev/null 2>&1; rc=$?
 if [ $rc -eq 0 ] && [ ! -L "$D/gc_a.bin" ] && [ "$(sha "$D/gc_a.bin")" = "$(sha "$FIX/src/gc_a.bin")" ]; then ok fetch-replaces-symlinked-file; else bad "fetch-replaces-symlinked-file $rc"; fi
