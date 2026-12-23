@@ -51,6 +51,14 @@ int guarded_only(int v) { int r; dc_fpu_begin(__func__, __LINE__); r = dc_scale_
 SRC
 	expect "$arch guarded-only caller exits 0" 0 "$tool" "$o"
 done
+# a static function whose address is taken with a PC-relative lea, in the own section (the relocation
+# addend is -4 from the target): it is reached indirectly, not a root
+for a in amd64:x86_64 arm64:aarch64; do
+	arch=${a%%:*}; tgt=${a#*:}; o=$d/taken-$arch; mkdir -p "$o"
+	clang --target=$tgt-unknown-freebsd16.0 -O2 -fPIE -ffunction-sections -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -c -o "$o/taken.o" "$here/fixtures/dcfp/taken.c" || { bad "$arch compile taken.c"; continue; }
+	"$tool" --all "$o" > "$d/taken-$arch.txt" 2>&1
+	if grep -Eq " fpfn +indirect " "$d/taken-$arch.txt"; then ok "$arch a lea-taken static function is indirect"; else bad "$arch a lea-taken static function is not indirect: $(grep ' fpfn ' "$d/taken-$arch.txt")"; fi
+done
 expect "no arguments" 1 "$tool"
 expect "missing object" 1 "$tool" "$d/absent.o"
 : > "$d/empty.o"
