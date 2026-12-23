@@ -85,10 +85,13 @@ def enters_requiring(f, index, req):
 
 
 
+AUDIT_FIELDS = 3   # OBJECT:FUNCTION:CALLEE
+AUDIT_MIN_WORDS = 2   # the entry and at least one word of reason
+
+
 def read_audited(path):
-    """Functions a person verified are entered inside a region by their callers (function-pointer
-    entries): one OBJECT:FUNCTION per line, then the reason. OBJECT is the file name of the object that defines
-    the function; a bare function name and * for any object are refused, so a waiver names where it applies."""
+    """Calls a person verified are made inside a region held by every caller of the function (function-pointer
+    entries): one OBJECT:FUNCTION:CALLEE per line, then the reason (see dcfpcheck(8))."""
     entries = set()
     try:
         with open(path, encoding="utf-8") as fh:
@@ -96,17 +99,31 @@ def read_audited(path):
                 words = line.split()
                 if not words or words[0].startswith("#"):
                     continue
-                obj, sep, func = words[0].partition(":")
-                if not sep or not obj or not func or "*" in obj:
-                    die("%s:%d: %r must be OBJECT:FUNCTION, naming the object that defines the function (no *)" % (path, n, words[0]))
-                entries.add((obj, func))
+                parts = words[0].split(":")
+                if len(parts) != AUDIT_FIELDS or not all(parts) or any("*" in part for part in parts):
+                    die("%s:%d: %r must be OBJECT:FUNCTION:CALLEE, naming the object, the function and the callee (no *)" % (path, n, words[0]))
+                if len(words) < AUDIT_MIN_WORDS:
+                    die("%s:%d: %r has no reason: write OBJECT:FUNCTION:CALLEE followed by why the call is safe" % (path, n, words[0]))
+                entries.add(tuple(parts))
     except OSError as e:
         die("%s: %s" % (path, e))
     return entries
 
 
+def audit_key(violation):
+    return (violation["object"], violation["function"], violation["callee"])
+
+
 def is_audited(audited, violation):
-    return (violation["object"], violation["function"]) in audited
+    return audit_key(violation) in audited
+
+
+def stale_entries(audited, found, objs):
+    """Audited entries whose object was scanned and that waive nothing: the call they were written for is gone
+    (or its function moved), and an old entry could later hide a new fault."""
+    scanned = {o.name for o in objs}
+    used = {audit_key(v) for v in found}
+    return sorted(e for e in audited if e[0] in scanned and e not in used)
 
 
 def analyse(objs):
@@ -210,6 +227,8 @@ def main(argv):
     found, rows = analyse(objs)
     violations = [v for v in found if not is_audited(audited, v)]
     waived = [v for v in found if is_audited(audited, v)]
+    for obj, func, callee in stale_entries(audited, found, objs):
+        print("note: audited entry %s:%s:%s matched no violation in a scanned object: remove it if the call is gone, correct it if the call still exists, leave it if the other architecture needs it; the exit status is not affected" % (obj, func, callee), file=sys.stderr)
     violations.sort(key=lambda v: (v["object"], v["function"], v["offset"]))
     waived.sort(key=lambda v: (v["object"], v["function"], v["offset"]))
     rows.sort(key=lambda r: (r["object"], r["function"]))

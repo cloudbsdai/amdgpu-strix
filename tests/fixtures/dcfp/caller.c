@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
 /* Integer-only caller: built without FP, as dcn35_resource.c is. */
 void dc_fpu_begin(const char *name, int line);
 void dc_fpu_end(const char *name, int line);

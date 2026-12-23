@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
 /* fpimm: a static floating-point function whose address is used by an instruction with a trailing
    32-bit immediate, so the relocation addend is -8, not -4. fpctl2: the control, never referenced. */
 __attribute__((used, noinline)) static int fpctl2(int v) { return (int)(v * 2.5f); }

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
 /* Floating-point code: built with the FP flags, as display_mode_lib.c is. */
 int dc_scale_int(int v)
 {

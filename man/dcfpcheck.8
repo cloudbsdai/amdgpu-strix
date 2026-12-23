@@ -73,21 +73,32 @@ Also list every floating-point function with its status.
 .It Fl -arch Ar arch
 Use only the objects of that architecture.
 .It Fl -audited Ar file
-Read the functions, one
-.Ar object : Ns Ar function
-per line followed by the reason, whose entry a person verified is inside a
-region held by every caller (a function reached through a function pointer from
-floating-point code).
+Read a list of calls that a person verified are made inside a region.
+It is for a function reached through a function pointer from floating-point
+code, where every caller holds the region.
+One call per line:
+.Ar object : Ns Ar function : Ns Ar callee ,
+then the reason.
 .Ar object
-is the file name of the object that defines the function;
-a bare function name and
+is the file name of the object that defines the function and
+.Ar callee
+the floating-point function it calls.
+An entry waives every call from that function to that callee in that object,
+and no call to another callee, so a new violating call to a different function
+is still reported.
+A bare name, a missing callee, a missing reason and
 .Ql *
 are refused.
-A violation found in such a function is listed in the table with the word
+A violation waived this way is listed in the table with the word
 .Dq audited
 in its first column and in the JSON under
 .Dq audited ,
 and is not counted as a violation.
+An entry whose object was scanned and that waived nothing is named on standard
+error as a note: remove the entry if the call is gone, correct it if the call
+still exists (a misspelt name, or a function that moved to another object).
+An entry is about the source of the call, so the same file serves the amd64 and
+arm64 scans and a note on one architecture only is expected.
 Lines that start with
 .Ql #
 are comments.

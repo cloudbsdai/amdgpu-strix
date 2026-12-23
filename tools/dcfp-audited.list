@@ -1,7 +1,11 @@
-# Functions that dcfpcheck reports but whose entry was checked by hand.
-# Format: OBJECT:FUNCTION, then the reason. OBJECT is the file name of the object that defines the function (read
-# from the built amdgpu objects, amd64 and arm64 alike); a * is refused. Re-check on every base bump.
-dcn32_resource.o:dcn32_populate_dml_pipes_from_context  reached only through res_pool->funcs->populate_dml_pipes from dcn32_fpu.c (a floating-point object, region held by its callers; dc_assert_fp_enabled checks it)
-dcn32_resource_helpers.o:dcn32_set_det_allocations  called only from dcn32_populate_dml_pipes_from_context (audited above)
-dcn32_resource_helpers.o:dcn32_determine_det_override  called only from dcn32_set_det_allocations (audited above)
-dml2_top_optimization.o:dml2_top_optimization_test_function_mcache  referenced only as the test_function member in dml_top.c (a floating-point object); run from the dml2 optimization loop under the dml21 wrapper region
+# Calls that dcfpcheck reports but whose function was checked by hand to be entered inside a region.
+# Format, the * refusal and the note for an entry that waived nothing: man dcfpcheck. Read from the pinned 6.12.110
+# source; re-check every entry on a base bump.
+dcn32_resource.o:dcn32_populate_dml_pipes_from_context:dcn20_populate_dml_pipes_from_context  reached only through res_pool->funcs->populate_dml_pipes from dcn32_fpu.c (a floating-point object, region held by its callers; dc_assert_fp_enabled checks it)
+dcn32_resource_helpers.o:dcn32_determine_det_override:dcn32_allow_subvp_high_refresh_rate  called only from dcn32_set_det_allocations, itself called only from dcn32_populate_dml_pipes_from_context (audited above)
+dml2_top_optimization.o:dml2_top_optimization_test_function_mcache:dml2_top_mcache_validate_admissability  referenced only as the test_function member in dml_top.c (a floating-point object); run from the dml2 optimization loop under the dml21 wrapper region
+dcn20_resource.o:dcn20_fast_validate_bw:dml_get_voltage_level  its caller holds the region: called in dcn20_resource.c, reached from dcn20_fpu.c (a floating-point object)
+dcn21_resource.o:dcn21_fast_validate_bw:dml_get_voltage_level  its callers hold the region: called in dcn21_resource.c, reached from dcn20_fpu.c (a floating-point object)
+dcn30_resource.o:dcn30_internal_validate_bw:dml_get_voltage_level  every caller holds the region: the callers are in dcn30_resource.c, dcn31_resource.c and dcn314_resource.c, each under its floating-point wrapper
+dcn315_resource.o:dcn315_populate_dml_pipes_from_context:dcn_get_max_non_odm_pix_rate_100hz  entered through the populate_dml_pipes pointer from the dcn31 pool code, which holds the region
+dcn31_resource.o:dcn31x_populate_dml_pipes_from_context:dcn20_populate_dml_pipes_from_context  every caller (the dcn31, dcn314, dcn315 and dcn316 pool code) holds the region; the function also asserts it

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
 # test-dcfp-patches.sh - the DC_FP overlay patches: each patch is in the series for every
 # architecture, applies to the source lines it names, and puts the floating-point call
 # between DC_FP_START() and DC_FP_END(). The source excerpt is a fixture, not the tree.
