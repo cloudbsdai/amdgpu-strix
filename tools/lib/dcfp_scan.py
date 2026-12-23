@@ -16,6 +16,10 @@ REGION_END = ("dc_fpu_end", "kernel_fpu_end")
 
 ARCH_X86_64 = "amd64"
 ARCH_AARCH64 = "arm64"
+# x86 PC-relative relocations of a branch or a lea sit in the last 4 bytes of the instruction, so they point
+# 4 bytes before the address they mean (the addend is -4); only these exact types are adjusted
+X86_PCREL_TYPES = ("R_X86_64_PC32", "R_X86_64_PLT32")
+X86_PCREL_ADJUST = 4
 FORMAT_ARCH = (("x86-64", ARCH_X86_64), ("aarch64", ARCH_AARCH64))
 
 KIND_CALL = "call"
@@ -232,19 +236,19 @@ def attach_relocs(obj, relocs):
             if ins is not None and ins.kind in ("call", "jump", "cond"):
                 ins.sym = _resolve(obj, sym, add, rtype)
             else:
-                _mark_taken(obj, sym, add)
+                _mark_taken(obj, sym, add, rtype)
 
 
 def _resolve(obj, sym, add, rtype):
     if sym.startswith("."):
-        adj = 4 if obj.arch == ARCH_X86_64 and ("PC32" in rtype or "PLT32" in rtype) else 0
+        adj = X86_PCREL_ADJUST if obj.arch == ARCH_X86_64 and rtype in X86_PCREL_TYPES else 0
         f = _func_at(obj, sym, add + adj)
         return f.name if f else None
     return sym
 
 
-def _mark_taken(obj, sym, add):
-    name = _resolve(obj, sym, add, "")
+def _mark_taken(obj, sym, add, rtype):
+    name = _resolve(obj, sym, add, rtype)
     if name:
         for f in obj.by_name.get(name, ()):
             f.addr_taken = True

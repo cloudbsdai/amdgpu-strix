@@ -57,7 +57,8 @@ for a in amd64:x86_64 arm64:aarch64; do
 	arch=${a%%:*}; tgt=${a#*:}; o=$d/taken-$arch; mkdir -p "$o"
 	clang --target=$tgt-unknown-freebsd16.0 -O2 -fPIE -ffunction-sections -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -c -o "$o/taken.o" "$here/fixtures/dcfp/taken.c" || { bad "$arch compile taken.c"; continue; }
 	"$tool" --all "$o" > "$d/taken-$arch.txt" 2>&1
-	if grep -Eq " fpfn +indirect " "$d/taken-$arch.txt"; then ok "$arch a lea-taken static function is indirect"; else bad "$arch a lea-taken static function is not indirect: $(grep ' fpfn ' "$d/taken-$arch.txt")"; fi
+	if grep -Eq " fpfn +indirect " "$d/taken-$arch.txt"; then ok "$arch an address-taken static function is indirect"; else bad "$arch an address-taken static function is not indirect: $(cat "$d/taken-$arch.txt")"; fi
+	if grep -Eq " fpctl +root " "$d/taken-$arch.txt"; then ok "$arch a static function nobody takes the address of is a root"; else bad "$arch the control function is not a root: $(cat "$d/taken-$arch.txt")"; fi
 done
 expect "no arguments" 1 "$tool"
 expect "missing object" 1 "$tool" "$d/absent.o"
