@@ -1085,6 +1085,30 @@ t "--help prints no key path assignment" hasnt "KEY=\${"
 echo "== 6. the stubs are gone"
 t "the real providers do not say not implemented" sh -c "! grep -rq 'not implemented\|not written yet\|not available yet' $SRC/tools/providers $SRC/README.md $SRC/man"
 
+echo "== 8. a second load or attach with amdgpu already loaded (a devd event takes the same path, tests/test-gpufw-hook.sh): the panel is judged by the whole buffer, and a guard needs positive evidence"
+GUARD=boot-guard
+# the driver loaded and the panel lit (the good buffer, which holds the once-only initialised lines): lit, and no guard
+inst; XENV="FAKE_LOADED=amdgpu"; run load
+t "loaded driver, lit panel: rc 0" rc 0
+t "loaded driver, lit panel: says the panel is lit" has "panel is lit"
+t "loaded driver, lit panel: no boot guard is written" absent "$ROOT/var/db/strix-amdgpu/$GUARD"
+t "loaded driver, lit panel: nothing is loaded twice" notinlog "kldload"
+inst; XENV="FAKE_LOADED=amdgpu"; run attach
+t "attach with the driver loaded and the panel lit: rc 0" rc 0
+t "attach with the driver loaded: no boot guard" absent "$ROOT/var/db/strix-amdgpu/$GUARD"
+# the buffer has lost the once-only lines (it wrapped, or the machine ran long): nothing is known, so nothing is disabled
+inst; XENV="FAKE_LOADED=amdgpu FAKE_DMESG=$T/dm.wrapped"; echo "nothing about the gpu here" > "$T/dm.wrapped"; run load
+t "loaded driver, no evidence in the buffer: rc 0, it cannot tell" rc 0
+t "loaded driver, no evidence: says it cannot tell" has "cannot tell"
+t "loaded driver, no evidence: no boot guard is written" absent "$ROOT/var/db/strix-amdgpu/$GUARD"
+# a failure the driver printed is positive evidence: the guard is written
+inst; XENV="FAKE_LOADED=amdgpu FAKE_DMESG=$T/dm.lfail"; { cat "$DM_GOOD"; echo "drmn0: amdgpu_device_ip_init failed"; } > "$T/dm.lfail"; run load
+t "loaded driver, a failure line: dark (1)" rc 1
+t "loaded driver, a failure line: the guard says dark" grep -q "state=dark" "$ROOT/var/db/strix-amdgpu/$GUARD"
+# a guard from an earlier boot is cleared by a lit panel on a second load
+inst; printf 'state=unconfirmed\nreason=earlier\ntime=2026-12-23T00:00:00Z\n' > "$ROOT/var/db/strix-amdgpu/$GUARD"; XENV="FAKE_LOADED=amdgpu"; run load
+t "loaded driver, lit panel clears an old guard" absent "$ROOT/var/db/strix-amdgpu/$GUARD"
+
 echo
 echo "real providers: passed $PASS, failed $FAILN"
 [ "$FAILN" = 0 ]

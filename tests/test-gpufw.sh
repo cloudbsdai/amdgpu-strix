@@ -186,7 +186,7 @@ restore; newroot
 if [ $rc -eq 3 ] && [ "$(reason "$W/net.json" gc_a.bin)" = "failed fetch-failed" ]; then ok network-failure-exit-3-named; else bad "network-failure-exit-3-named $rc $(reason "$W/net.json" gc_a.bin)"; fi
 [ ! -e "$W/r/amdgpu/gc_a.bin" ] && ok network-failure-nothing-installed || bad network-failure-nothing-installed
 check network-failure-no-temp-leftovers leftovers "$W/r"
-[ "$(reason "$W/net.json" opt_c.bin)" = "failed fetch-failed" ] && ok network-failure-optional-still-fails || bad network-failure-optional-still-fails
+[ "$(reason "$W/net.json" opt_c.bin)" = "failed not-tried" ] && ok network-failure-later-files-not-tried || bad network-failure-later-files-not-tried
 newroot; gp "$W/r" fetch --set strix --fetcher "$W/no-such-fetcher" >"$W/o" 2>&1; rc=$?
 [ $rc -eq 3 ] && ok missing-fetcher-exit-3 || bad "missing-fetcher-exit-3 $rc"
 
@@ -274,6 +274,11 @@ gp "$W/r" list --set strix --json >"$W/l.json" 2>/dev/null; gp "$W/r" verify --s
 newroot
 ( FAKE_NET_DOWN=1; export FAKE_NET_DOWN; gp "$W/r" fetch --set strix >"$W/o" 2>"$W/e" )
 [ "$(grep -c 'failed: gc_a.bin (fetch-failed)' "$W/o")" = 1 ] && [ -z "$(grep -v 'fetch stopped' "$W/e")" ] && ok text-failure-printed-once || bad text-failure-printed-once
+
+# a link in a --from directory is not followed: it answers as a file that is not there, whatever it points at
+newroot; rm -rf "$W/lk"; mkdir "$W/lk"; ln -s /etc/passwd "$W/lk/gc_a.bin"
+$GPUFW --manifest "$MAN" --root "$W/r" --from "$W/lk" fetch --set strix --json >"$W/lk.out" 2>/dev/null
+[ "$(reason "$W/lk.out" gc_a.bin)" = "failed source-missing" ] && ! grep -qE '"reason": "(truncated|oversize|bad-sha256)"' "$W/lk.out" && ok from-dir-link-is-source-missing || bad "from-dir-link-is-source-missing $(tr -d "\n " < "$W/lk.out" | head -c 400)"
 
 # ---- the default fetcher tells a 404 from a failure --------------------------------------------
 LIMITS=$W/limits.out

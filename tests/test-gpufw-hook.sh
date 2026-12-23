@@ -41,6 +41,7 @@ installed() { # a fresh root with the package installed; the logs start empty
 }
 seqhas() { grep -qE -- "$1" "$T/seq.log"; }
 seqnot() { ! seqhas "$1"; }
+not() { ! "$@"; }
 loads() { [ -f "$T/kld.log" ] && wc -l < "$T/kld.log" | tr -d ' ' || echo 0; }
 # words: the sequence log reduced to what ran, in order: verify, fetch, load
 words() { awk '/^gpufw /{ for (i = 2; i <= NF; i++) if ($i == "verify" || $i == "fetch") { printf "%s ", $i; break } } /^kldload/{ printf "load " } END { print "" }' "$T/seq.log" | sed 's/ $//'; }
@@ -48,14 +49,15 @@ words() { awk '/^gpufw /{ for (i = 2; i <= NF; i++) if ($i == "verify" || $i == 
 # ---- the devd rule: a fake devd event drives the rule's own action ------------------------
 RULE=$SRC/devd/strix-amdgpu.conf
 rule_action() { sed -n 's/^[[:space:]]*action "\(.*\)";$/\1/p' "$RULE"; }
-rule_matches() { # rule_matches VENDOR CLASS: do the rule's own match lines accept this event
+rule_matches() { # rule_matches VENDOR CLASS DEVNAME: do the rule's own lines accept this event (a regex must match the whole value, as in devd)
 	_mv=$(sed -n 's/^[[:space:]]*match "vendor" "\(.*\)";$/\1/p' "$RULE"); _mc=$(sed -n 's/^[[:space:]]*match "class" "\(.*\)";$/\1/p' "$RULE")
-	printf '%s\n' "$1" | grep -Eq "^($_mv)\$" && printf '%s\n' "$2" | grep -Eq "^($_mc)\$"
+	_md=$(sed -n 's/^[[:space:]]*device-name "\(.*\)";$/\1/p' "$RULE")
+	printf '%s\n' "$1" | grep -Eq "^($_mv)\$" && printf '%s\n' "$2" | grep -Eq "^($_mc)\$" && printf '%s\n' "$3" | grep -Eq "^($_md)\$"
 }
 run_event() { # run_event EVENTFILE: what devd does: match the event, expand the rule's action, run it
-	vendor= device= class=
-	while IFS='=' read -r _k _v; do case $_k in vendor) vendor=$_v ;; device) device=$_v ;; class) class=$_v ;; esac; done < "$1"
-	if ! rule_matches "$vendor" "$class"; then OUT="devd: the rule does not match this event"; RC=0; return 0; fi
+	vendor= device= class= devname=
+	while IFS='=' read -r _k _v; do case $_k in vendor) vendor=$_v ;; device) device=$_v ;; class) class=$_v ;; device-name) devname=$_v ;; esac; done < "$1"
+	if ! rule_matches "$vendor" "$class" "$devname"; then OUT="devd: the rule does not match this event"; RC=0; return 0; fi
 	_a=$(rule_action)
 	case $_a in "" | *'
 '*) OUT="the rule has no single action line"; RC=99; return 0 ;; esac
@@ -70,7 +72,13 @@ no_pci_address() { ! grep -Eq '(pci[0-9]+:[0-9]+:[0-9]+:[0-9]+|[0-9a-f]{2,4}:[0-
 echo "== devd rule: what it matches"
 t "the rule matches vendor 0x1002" grep -q 'match "vendor" "0x1002"' "$RULE"
 t "the rule matches the display class" grep -Eq 'match "class" "0x03' "$RULE"
-t "the rule is a nomatch (a device with no driver)" grep -q '^nomatch' "$RULE"
+t "the rule is an attach rule (the kernel's event when vgapci attaches), not a nomatch" grep -q '^attach' "$RULE"
+t "the rule has no nomatch: vgapci attaches to every display device, so a nomatch never comes" not grep -q '^nomatch' "$RULE"
+t "the rule names the vgapci device" grep -q 'device-name "vgapci' "$RULE"
+t "the attach event recorded from a real host (devinfo -v) matches the rule" rule_matches "$(sed -n 's/^vendor=//p' "$FX/devd-attach-vgapci.txt")" "$(sed -n 's/^class=//p' "$FX/devd-attach-vgapci.txt")" "$(sed -n 's/^device-name=//p' "$FX/devd-attach-vgapci.txt")"
+t "a display device of another vendor does not match" not rule_matches 0x10de 0x030000 vgapci0
+t "an AMD audio function does not match" not rule_matches 0x1002 0x040300 vgapci0
+t "a device that is not vgapci does not match" not rule_matches 0x1002 0x030000 drmn0
 t "no PCI address in the rule, the tools or the rc script" no_pci_address "$RULE" "$SRC/tools/strix-amdgpu" "$SRC/tools/gpufw" "$SRC/rc.d/strix_amdgpu"
 
 echo "== devd rule: a device with a firmware set"
@@ -173,7 +181,6 @@ t "the second run does not load again" same "$(loads)" 1
 t "the second run says the driver is already loaded" has "already loaded"
 
 echo "== boot hook: amdgpu is never in kld_list; the load never runs before a clean verify"
-not() { ! "$@"; }
 boots_amdgpu() { # boots_amdgpu PATH...: some file under PATH puts amdgpu in kld_list or loads it from loader.conf
 	[ -n "$(find "$@" -type f -exec grep -lE '^[[:space:]]*(kld_list[+]?=.*amdgpu|amdgpu_load=)' {} + 2>/dev/null)" ]
 }
@@ -239,6 +246,7 @@ t "load --fetch --from-dir: the file is back" exists "$ROOT/$FW/gc_11_5_0_me.bin
 t "load --fetch --from-dir: gpufw took the directory" seqhas '^gpufw .*--from .*fetch'
 installed; boot; XENV=; rm -f "${T:?}/seq.log"; : > "$T/seq.log"
 cat > "$T/event-second.txt" <<'EVT'
+device-name=vgapci1
 vendor=0x1002
 device=0x7480
 class=0x030000
@@ -316,15 +324,53 @@ t "doas load --fetch --from-dir repairs from the directory (0)" rc 0
 t "doas load --fetch --from-dir: the file is back" exists "$ROOT/$FW/gc_11_5_0_me.bin"
 t "doas load --fetch --from-dir: no check call carries the directory" seqnot '^gpufw .*verify.*--from|^gpufw .*--from .*verify'
 rm -rf "${T:?}/mirror"; mkdir "$T/mirror"; cp "$SERVER"/firmware/*.bin "$T/mirror/"
-installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; XENV="$GPUFW_DOAS STRIX_PROVIDER_FETCH=fetch STRIX_FW_URL=file://$T/mirror/@NAME@ STRIX_URL=file://$T/nowhere"
+installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; XENV="$GPUFW_DOAS FAKE_SRC=$T/mirror STRIX_FW_URL=https://mirror.invalid/fw/@NAME@ STRIX_URL=file://$T/nowhere"
 run load --fetch --auto
 t "doas load --fetch with a STRIX_FW_URL mirror repairs from it (0)" rc 0
 t "doas load --fetch with a mirror: the file is back" exists "$ROOT/$FW/gc_11_5_0_me.bin"
 installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; cp "$SERVER"/firmware/*.bin "$T/mirror/"; printf 'tampered' > "$T/mirror/gc_11_5_0_me.bin"
-XENV="$GPUFW_DOAS STRIX_PROVIDER_FETCH=fetch STRIX_FW_URL=file://$T/mirror/@NAME@ STRIX_URL=file://$T/nowhere"; run load --fetch --auto
+XENV="$GPUFW_DOAS FAKE_SRC=$T/mirror STRIX_FW_URL=https://mirror.invalid/fw/@NAME@ STRIX_URL=file://$T/nowhere"; run load --fetch --auto
 t "doas with a mirror that serves a wrong file: refused, the file is not used" not rc 0
 t "doas with a wrong file from a mirror: nothing was placed" absent "$ROOT/$FW/gc_11_5_0_me.bin"
+# under doas a caller cannot make root read a local file or ask an address it names without a file name in it
+installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; XENV="$GPUFW_DOAS STRIX_FW_URL=file://$T/mirror/@NAME@ STRIX_URL=file://$T/nowhere"; run load --fetch --auto
+t "doas refuses a file:// mirror (2)" rc 2
+t "doas names https as the rule" has "https"
+t "doas with a file:// mirror: nothing was fetched" absent "$ROOT/$FW/gc_11_5_0_me.bin"
+installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; XENV="$GPUFW_DOAS STRIX_FW_URL=https://mirror.invalid/fw/all.bin STRIX_URL=file://$T/nowhere"; run load --fetch --auto
+t "doas refuses a mirror without @NAME@ (2)" rc 2
+t "doas names @NAME@ as the rule" has "@NAME@"
+cp "$SERVER"/firmware/*.bin "$T/mirror/"
+installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; XENV="FAKE_SRC=$T/mirror STRIX_FW_URL=file://$T/mirror/@NAME@ STRIX_PROVIDER_FETCH=fetch STRIX_URL=file://$T/nowhere"; run load --fetch --auto
+t "a user who is not delegated keeps the file:// mirror (0)" rc 0
 XENV=
+
+# ---- review hold 4 on 370ec5d: what a slow link fetched is kept, install stops on a stall and not in total ----
+echo "== a fetch cut short keeps its verified files; install and firmware stop on a stall, boot keeps the total"
+STAGING=var/db/strix-amdgpu/fw-staging/amdgpu
+newroot; XENV="FAKE_FETCH_LOG=$T/fetch.log"; : > "$T/fetch.log"; run install
+t "a clean install: rc 0" rc 0
+TOTAL=$(wc -l < "$T/fetch.log" | tr -d ' ')
+t "a clean install fetched files" sh -c "[ $TOTAL -gt 3 ]"
+newroot; XENV="FAKE_FETCH_LOG=$T/fetch.log FAKE_FETCH_FAIL_AFTER=2"; : > "$T/fetch.log"; run install
+t "a link that fails after two files: the install is refused (5)" rc 5
+t "the two good files are kept in the staging directory" same "$(ls "$ROOT/$STAGING" 2>/dev/null | wc -l | tr -d ' ')" 2
+t "the staging directory is private to the installer" sh -c "[ \"\$(stat -f %Lp '$ROOT/var/db/strix-amdgpu/fw-staging')\" = 700 ]"
+t "nothing was placed in the firmware directory" absent "$ROOT/$FW/gc_11_5_0_me.bin"
+XENV="FAKE_FETCH_LOG=$T/fetch.log"; : > "$T/fetch.log"; run install
+t "the next run finishes the install: rc 0" rc 0
+t "the next run fetched only what was missing" same "$(wc -l < "$T/fetch.log" | tr -d ' ')" "$((TOTAL - 2))"
+t "the staging directory is gone after the placement" absent "$ROOT/var/db/strix-amdgpu/fw-staging"
+newroot; XENV="FAKE_FETCH_LOG=$T/fetch.log FAKE_FETCH_FAIL_AFTER=2"; : > "$T/fetch.log"; run install
+K=$(ls "$ROOT/$STAGING" | sed -n 1p); chmod u+w "$ROOT/$STAGING/$K"; printf 'X' >> "$ROOT/$STAGING/$K"
+XENV="FAKE_FETCH_LOG=$T/fetch.log"; : > "$T/fetch.log"; run install
+t "a kept file that no longer verifies is fetched again" same "$(wc -l < "$T/fetch.log" | tr -d ' ')" "$((TOTAL - 1))"
+t "after a bad kept file the install is complete (0)" rc 0
+newroot; XENV=; run install
+t "install asks gpufw for the stall limit" grep -q -- '--fetch-limit stall' "$T/seq.log"
+installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; XENV="STRIX_NET_DOWN=1"; : > "$T/seq.log"; boot
+t "the boot attach ran a fetch" grep -q '^gpufw .* fetch' "$T/seq.log"
+t "the boot attach keeps the total limit (no stall flag)" not grep -q -- '--fetch-limit stall' "$T/seq.log"
 
 echo "== headers and named exit numbers"
 for f in tests/test-net-route.sh tests/py/gpufw_limits_unit.py tests/providers/fetch.echo.sh tests/providers/fetch.fakesrc.sh tests/providers/kld.fake.sh tests/providers/net.fake.sh tests/providers/gpufw.delegated.sh tests/py/gpufw_bigsource.py tests/py/gpufw_delegated.py tests/py/gpufw_events.py tests/py/gpufw_fixture.py tests/py/gpufw_get.py tests/py/gpufw_mutate.py tests/test-package.sh tests/test-release-blockers.sh tools/build.sh tools/providers/net.route.sh tools/lib/gpufw-events.py; do

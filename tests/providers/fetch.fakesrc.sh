@@ -8,7 +8,13 @@
 fetch_url() { # fetch_url URL DEST MAXBYTES
 	[ -z "${STRIX_NET_DOWN:-}" ] || return 1
 	case $1 in
-	*.bin) [ -f "$FAKE_SRC/${1##*/}" ] || return 1; cp "$FAKE_SRC/${1##*/}" "$2" ;;
+	*.bin)
+		# FAKE_FETCH_LOG names a file that gets one line per firmware transfer; FAKE_FETCH_FAIL_AFTER=N makes
+		# every transfer after the Nth fail, as a link that is too slow does (it counts in the log, so it needs it)
+		[ -z "${FAKE_FETCH_FAIL_AFTER:-}" ] || [ -n "${FAKE_FETCH_LOG:-}" ] || { echo "FAKE_FETCH_FAIL_AFTER needs FAKE_FETCH_LOG" >&2; return 2; }
+		[ -z "${FAKE_FETCH_LOG:-}" ] || echo "${1##*/}" >> "$FAKE_FETCH_LOG"
+		if [ -n "${FAKE_FETCH_FAIL_AFTER:-}" ] && [ "$(wc -l < "$FAKE_FETCH_LOG" | tr -d ' ')" -gt "$FAKE_FETCH_FAIL_AFTER" ]; then return 1; fi
+		[ -f "$FAKE_SRC/${1##*/}" ] || return 1; cp "$FAKE_SRC/${1##*/}" "$2" ;;
 	*) capped_fetch "$1" "$2" "$3" ;;
 	esac
 }

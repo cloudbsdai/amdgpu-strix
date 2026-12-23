@@ -1,3 +1,4 @@
+device-name=vgapci0
 vendor=0x1002
 device=0xffff
 class=0x030000

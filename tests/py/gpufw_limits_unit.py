@@ -52,6 +52,9 @@ def run(argv):
     return rc, out.getvalue(), err.getvalue()
 
 
+START_TOTAL, START_STALL, START_PROGRAM = G.FETCH_TOTAL_SECONDS, G.FETCH_STALL_SECONDS, G.FETCH_PROGRAM_ABSOLUTE
+
+
 with tempfile.TemporaryDirectory() as t:
     calls = os.path.join(t, "calls")
     base = ["--manifest", FIXTURE_MANIFEST, "--config", os.path.join(t, "none.conf"), "--set", "strix", "--json"]
@@ -63,7 +66,7 @@ with tempfile.TemporaryDirectory() as t:
     n = len(open(calls).read().split()) if os.path.exists(calls) else 0
     check("a transfer failure stops the fetch: the fetcher ran once", n, 1)
     check("a transfer failure ends with status 3 (could not be had)", rc, G.EXIT_UNAVAILABLE)
-    check("every file is reported failed, named fetch-failed", out.count('"reason": "fetch-failed"'), FAILING_FILES)
+    check("the file that failed is named fetch-failed and the rest not-tried", (out.count('"reason": "fetch-failed"'), out.count('"reason": "not-tried"')), (1, FAILING_FILES - 1))
 
     # a file the source does not have is not a transfer failure: the next one is tried
     if os.path.exists(calls):
@@ -83,9 +86,20 @@ with tempfile.TemporaryDirectory() as t:
     rc, out, err = run(base + ["--root", os.path.join(t, "r3"), "--fetcher", slow, "fetch"])
     n = len(open(calls).read().split())
     check("the total time limit stops the fetch after the file in progress", n, 1)
-    check("the files not tried are reported fetch-failed", out.count('"reason": "fetch-failed"'), FAILING_FILES - 1)
+    check("the files not tried are reported not-tried, not fetch-failed", (out.count('"reason": "not-tried"'), out.count('"reason": "fetch-failed"')), (FAILING_FILES - 1, 0))
     check("the limit is named in the message", "time limit" in err, True)
     check("the limit ends with status 3", rc, G.EXIT_UNAVAILABLE)
+
+    # the stall limit (install and firmware): the clock restarts with every file placed, so a slow link that makes
+    # progress is never cut off by the total
+    if os.path.exists(calls):
+        os.remove(calls)
+    G.FETCH_TOTAL_SECONDS = TOTAL_LIMIT_SECONDS
+    G.FETCH_STALL_SECONDS = SLOW_SECONDS * 2
+    rc, out, err = run(base + ["--fetch-limit", "stall", "--root", os.path.join(t, "r11"), "--fetcher", slow, "fetch"])
+    n = len(open(calls).read().split())
+    check("the stall limit does not cut off a link that makes progress: every file is fetched", (n, rc), (FAILING_FILES, G.EXIT_OK))
+    G.FETCH_TOTAL_SECONDS, G.FETCH_STALL_SECONDS = START_TOTAL, START_STALL
 
     # the lock: another run holds it; wait a bounded time, then say so plainly
     G.LOCK_WAIT_SECONDS = LOCK_WAIT_SECONDS
@@ -104,7 +118,7 @@ with tempfile.TemporaryDirectory() as t:
     # released in time: the fetch goes on
     release = threading.Timer(LOCK_RELEASE_SECONDS, lambda: fcntl.flock(holder, fcntl.LOCK_UN))
     release.start()
-    G.FETCH_TOTAL_SECONDS = 600
+    G.FETCH_TOTAL_SECONDS, G.FETCH_STALL_SECONDS = START_TOTAL, START_STALL
     good = os.path.join(t, "good.sh")
     script(good, 'cp "%s/${1##*/}" "$2"\n' % SOURCE_DIR)
     rc, out, err = run(base + ["--root", root4, "--fetcher", good, "fetch"])
@@ -157,6 +171,21 @@ with tempfile.TemporaryDirectory() as t:
     rc, out, err = run(base + ["--root", os.path.join(t, "r5"), "fetch"])
     check("the fetch program is the absolute one, not the one on PATH", os.path.exists(marker), False)
     check("the absolute program was run with the timeout", "-T %d" % G.TIMEOUT_DEFAULT in open(os.path.join(t, "args")).read(), True)
+    # IPv6 that never answers: after one timeout the rest of the run asks for IPv4
+    v4log = os.path.join(t, "v4log")
+    v4 = os.path.join(t, "v4.sh")
+    script(v4, 'echo "$@" >> "%s"\nfor a in "$@"; do [ "$prev" = -o ] && dest=$a; prev=$a; last=$a; done\ncase " $* " in *" -4 "*) cp "%s/${last##*/}" "$dest" ;; *) sleep 2; exit 1 ;; esac\n' % (v4log, SOURCE_DIR))
+    one = os.path.join(t, "one.conf")
+    open(one, "w").write("timeout=1\n")
+    G.FETCH_PROGRAM_ABSOLUTE = v4
+    rc, out, err = run(["--manifest", FIXTURE_MANIFEST, "--config", one, "--set", "strix", "--json", "--root", os.path.join(t, "r13"), "fetch"])
+    lines = open(v4log).read().splitlines()
+    check("after an IPv6 timeout the fetch goes on with IPv4 and succeeds", rc, G.EXIT_OK)
+    check("only the first transfer waited for IPv6", sum(1 for l in lines if " -4 " not in " %s " % l), 1)
+    check("every later transfer asked for IPv4", sum(1 for l in lines if " -4 " in " %s " % l), FAILING_FILES)
+    G.FETCH_PROGRAM_ABSOLUTE = START_PROGRAM
+    del G.IPV4_ONLY[:]
+    G.FETCH_PROGRAM_ABSOLUTE = program
     conf = os.path.join(t, "seven.conf")
     open(conf, "w").write("timeout=7\n")
     script(program, 'echo "$@" > "%s/args7"\nexit 1\n' % t)
