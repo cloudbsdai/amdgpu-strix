@@ -84,13 +84,11 @@ def enters_requiring(f, index, req):
                for name, _addr, depth, _kind in f.edges)
 
 
-ANY_OBJECT = "*"
-
 
 def read_audited(path):
     """Functions a person verified are entered inside a region by their callers (function-pointer
-    entries): one OBJECT:FUNCTION per line, then the reason. OBJECT is the object file name, or * for the
-    function of that name in any object; a bare function name is refused, so a waiver names where it applies."""
+    entries): one OBJECT:FUNCTION per line, then the reason. OBJECT is the file name of the object that defines
+    the function; a bare function name and * for any object are refused, so a waiver names where it applies."""
     entries = set()
     try:
         with open(path, encoding="utf-8") as fh:
@@ -99,8 +97,8 @@ def read_audited(path):
                 if not words or words[0].startswith("#"):
                     continue
                 obj, sep, func = words[0].partition(":")
-                if not sep or not obj or not func:
-                    die("%s:%d: %r must be OBJECT:FUNCTION (OBJECT may be %s for any object)" % (path, n, words[0], ANY_OBJECT))
+                if not sep or not obj or not func or "*" in obj:
+                    die("%s:%d: %r must be OBJECT:FUNCTION, naming the object that defines the function (no *)" % (path, n, words[0]))
                 entries.add((obj, func))
     except OSError as e:
         die("%s: %s" % (path, e))
@@ -108,8 +106,7 @@ def read_audited(path):
 
 
 def is_audited(audited, violation):
-    return ((violation["object"], violation["function"]) in audited
-            or (ANY_OBJECT, violation["function"]) in audited)
+    return (violation["object"], violation["function"]) in audited
 
 
 def analyse(objs):
