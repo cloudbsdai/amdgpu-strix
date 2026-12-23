@@ -36,6 +36,8 @@ cp "$SRC/docs/schemas/status.schema.json" "$S/share/strix-amdgpu/schemas/"
 cp "$SRC/devd/strix-amdgpu.conf" "$S/etc/devd/"
 cp "$SRC/rc.d/strix_amdgpu" "$S/etc/rc.d/"; chmod 755 "$S/etc/rc.d/strix_amdgpu"
 cp "$SRC/man/strix-amdgpu.8" "$SRC/man/gpufw.8" "$S/share/man/man8/"
+mkdir -p "$S/share/man/man5"; cp "$SRC/man/gpufw.conf.5" "$S/share/man/man5/"
+cp "$SRC/etc/gpufw.conf.sample" "$S/etc/gpufw.conf.sample"
 # gpufw: the firmware fetcher, its pinned manifest (hashes only) and the schemas of its output
 mkdir -p "$S/share/gpufw"
 cp "$SRC/tools/gpufw" "$S/sbin/"; chmod 755 "$S/sbin/gpufw"

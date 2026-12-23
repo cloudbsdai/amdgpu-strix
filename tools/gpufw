@@ -52,11 +52,14 @@ R_MISSING = "missing"
 R_OPTIONAL_ABSENT = "optional-absent"
 R_BAD_MANIFEST = "bad-manifest"
 R_NO_MANIFEST = "no-manifest"
+R_BAD_CONFIG = "bad-config"
+R_FETCH_DISABLED = "fetch-disabled"
 R_NO_SET = "no-set"
 R_SYMLINK = "symlink"
 EXIT_OF_REASON = {R_BAD_SHA: EXIT_FAILED, R_TRUNCATED: EXIT_FAILED, R_OVERSIZE: EXIT_FAILED,
                   R_WRITE_FAILED: EXIT_FAILED, R_MISSING: EXIT_FAILED, R_SYMLINK: EXIT_FAILED,
-                  R_FETCH_FAILED: EXIT_UNAVAILABLE, R_SOURCE_MISSING: EXIT_UNAVAILABLE}
+                  R_FETCH_FAILED: EXIT_UNAVAILABLE, R_SOURCE_MISSING: EXIT_UNAVAILABLE,
+                  R_FETCH_DISABLED: EXIT_UNAVAILABLE}
 
 # the fetcher protocol: FETCHER URL DEST exits 0 (file in DEST), FETCH_NOT_FOUND (the
 # source has no such file) or anything else (the transfer failed)
@@ -68,8 +71,7 @@ CONVERT_INSTALL_DIR = "amdgpu"
 FETCH_PROGRAM_ABSOLUTE = "/usr/bin/fetch"
 MANIFEST_VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 HTTP_NOT_FOUND = b"Not Found"  # what fetch(1) prints for a 404
-FETCH_TIMEOUT_SECONDS = 60
-FETCH_SLACK_BYTES = 4096        # headroom above the pinned size before the size limit cuts a transfer off
+FETCH_TIMEOUT_FACTOR = 2        # a run of the fetcher may take this many times the transfer timeout
 DEFAULT_ROOT = "/boot/firmware"
 MANIFEST_RELATIVE = os.path.join("share", "gpufw", "manifest.json")
 FALLBACK_MANIFEST = "/usr/local/share/gpufw/manifest.json"
@@ -77,7 +79,9 @@ FALLBACK_MANIFEST = "/usr/local/share/gpufw/manifest.json"
 # (the path as it was run, not its link target); the fixed path when there is none there, as in a checkout
 _BESIDE_MANIFEST = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), MANIFEST_RELATIVE)
 DEFAULT_MANIFEST = _BESIDE_MANIFEST if os.path.exists(_BESIDE_MANIFEST) else FALLBACK_MANIFEST
+DEFAULT_CONFIG = "/usr/local/etc/gpufw.conf"
 DELEGATION_VARS = ("DOAS_USER", "SUDO_USER")
+CONFIG_ENV = "GPUFW_CONFIG"
 LOCK_NAME = ".gpufw.lock"
 TEMP_PREFIX = ".gpufw."
 TEMP_FILE = "file"
@@ -88,7 +92,7 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 SET_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 ID_RE = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{4}$")
-COMMANDS = ("fetch", "verify", "status", "list", "convert")
+COMMANDS = ("fetch", "verify", "status", "list", "convert", "config")
 
 
 class Fail(Exception):
@@ -108,6 +112,98 @@ def sha256_of(path):
         for block in iter(lambda: f.read(HASH_BLOCK), b""):
             h.update(block)
     return h.hexdigest()
+
+
+# ---- the config file (gpufw.conf(5)): every knob, its accepted values and its default, in one table ----
+KNOB_TIMEOUT = "timeout"
+KNOB_SLACK = "slack"
+KNOB_FETCH = "fetch"
+KIND_RANGE = "range"
+KIND_SET = "set"
+FETCH_AUTO = "auto"
+FETCH_NEVER = "never"
+TIMEOUT_MIN, TIMEOUT_MAX, TIMEOUT_DEFAULT = 1, 600, 60                  # seconds per transfer
+SLACK_MIN, SLACK_MAX, SLACK_DEFAULT = 0, 1 << 20, 4096                  # bytes above the pinned size
+KNOBS = {  # name: (kind, accepted, default)
+    KNOB_TIMEOUT: (KIND_RANGE, (TIMEOUT_MIN, TIMEOUT_MAX), TIMEOUT_DEFAULT),
+    KNOB_SLACK: (KIND_RANGE, (SLACK_MIN, SLACK_MAX), SLACK_DEFAULT),
+    KNOB_FETCH: (KIND_SET, (FETCH_AUTO, FETCH_NEVER), FETCH_AUTO),
+}
+KNOB_ORDER = (KNOB_TIMEOUT, KNOB_SLACK, KNOB_FETCH)
+CONFIG_LINE_RE = re.compile(r'^([a-z_]+)=("([^"]*)"|[^"\s]*)$')
+NUMBER_RE = re.compile(r"^(0|[1-9][0-9]{0,8})$")
+
+
+def bad_config(path, why):
+    return Fail(EXIT_FAILED, R_BAD_CONFIG, "%s: %s" % (path, why))
+
+
+def check_knob(path, name, text):
+    """The typed value of one knob, or Fail naming the knob and what it accepts."""
+    kind, accepted, _ = KNOBS[name]
+    if kind == KIND_RANGE:
+        lo, hi = accepted
+        if not NUMBER_RE.match(text) or not lo <= int(text) <= hi:
+            raise bad_config(path, "%s is '%s'; it must be a whole number from %d to %d" % (name, text, lo, hi))
+        return int(text)
+    if text not in accepted:
+        raise bad_config(path, "%s is '%s'; it must be one of: %s" % (name, text, " ".join(accepted)))
+    return text
+
+
+def read_config(path):
+    """The one reader of gpufw.conf: every knob, from the file or its default. A file that is
+    absent means the defaults; one that cannot be read or has a bad line or value is refused."""
+    cfg = dict((k, KNOBS[k][2]) for k in KNOB_ORDER)
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return cfg
+    except OSError as e:
+        raise bad_config(path, "cannot read the config file: %s" % e.strerror)
+    try:
+        lines = raw.decode("utf-8").splitlines()
+    except UnicodeDecodeError:
+        raise bad_config(path, "the config file is not text")
+    seen = set()
+    for n, ln in enumerate(lines, 1):
+        ln = ln.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        m = CONFIG_LINE_RE.match(ln)
+        if not m:
+            raise bad_config(path, "line %d is not name=value" % n)
+        name, text = m.group(1), m.group(3) if m.group(3) is not None else m.group(2)
+        if name not in KNOBS:
+            raise bad_config(path, "line %d: no knob named %s (the knobs are: %s)" % (n, name, " ".join(KNOB_ORDER)))
+        if name in seen:
+            raise bad_config(path, "line %d: %s is set twice" % (n, name))
+        seen.add(name)
+        cfg[name] = check_knob(path, name, text)
+    return cfg
+
+
+def cmd_config(args, cfg, out):
+    """List every knob with its value, default and what it accepts."""
+    knobs = []
+    for name in KNOB_ORDER:
+        kind, accepted, default = KNOBS[name]
+        k = {"name": name, "kind": kind, "default": default, "value": cfg[name]}
+        if kind == KIND_RANGE:
+            k["min"], k["max"] = accepted
+        else:
+            k["accepted"] = list(accepted)
+        knobs.append(k)
+    if out.mode == "text":
+        print("%-8s %-10s %-10s %s" % ("KNOB", "VALUE", "DEFAULT", "ACCEPTS"))
+        for k in knobs:
+            acc = "a whole number from %d to %d" % (k["min"], k["max"]) if k["kind"] == KIND_RANGE else " ".join(k["accepted"])
+            print("%-8s %-10s %-10s %s" % (k["name"], k["value"], k["default"], acc))
+    else:
+        doc = {"schema": SCHEMA, "tool": {"name": TOOL, "version": version_obj(VERSION)}, "command": "config",
+               "config": args.config, "knobs": knobs}
+        print(json.dumps(doc, indent=1, sort_keys=True) if out.mode == "json" else json.dumps(dict(doc, event="config"), sort_keys=True))
 
 
 # ---- the manifest ---------------------------------------------------------------------
@@ -276,10 +372,10 @@ def run_fetcher(args, url, dest, cap):
     if args.fetcher:
         cmd = [args.fetcher, url, dest]
     else:
-        cmd = [fetch_program(), "-q", "-T", str(FETCH_TIMEOUT_SECONDS), "-o", dest, url]
+        cmd = [fetch_program(), "-q", "-T", str(args.cfg[KNOB_TIMEOUT]), "-o", dest, url]
     try:
         p = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                           timeout=FETCH_TIMEOUT_SECONDS * 2, preexec_fn=limit_size(cap))
+                           timeout=args.cfg[KNOB_TIMEOUT] * FETCH_TIMEOUT_FACTOR, preexec_fn=limit_size(cap))
     except (OSError, subprocess.SubprocessError):
         return 1
     if p.returncode == 0:
@@ -294,7 +390,7 @@ def run_fetcher(args, url, dest, cap):
 
 def get_source(args, f, dest):
     """Put the file's bytes in dest. Returns a reason (R_NONE when it worked)."""
-    cap = f["size"] + FETCH_SLACK_BYTES
+    cap = f["size"] + args.cfg[KNOB_SLACK]
     if args.src_from:
         src = os.path.join(args.src_from, f["name"])
         if not os.path.isfile(src):
@@ -366,6 +462,8 @@ def install_one(args, destdir, setname, f):
         return entry(setname, f, ACT_PRESENT)
     if args.dry_run:
         return entry(setname, f, ACT_WOULD_REPLACE if state == "bad" else ACT_WOULD_PLACE)
+    if args.cfg[KNOB_FETCH] == FETCH_NEVER and not args.src_from:
+        return entry(setname, f, ACT_FAILED, R_FETCH_DISABLED)   # fetching is off (gpufw.conf); --from DIR still places files
     try:
         work = tempfile.mkdtemp(prefix=TEMP_PREFIX, dir=destdir)   # the fetcher makes its own file in here
     except OSError:
@@ -541,12 +639,14 @@ commands:
   status     same as verify, in words for people
   list       the manifest: one line per file with whether it is installed
   convert F  read the line manifest F (firmware/devices.manifest) and print a gpufw manifest
+  config     the knobs of the config file: value, default and what each accepts
 
 options:
   --manifest FILE   the manifest (default %(manifest)s)
   --root DIR        the firmware root; files go in DIR/<install_dir> (default %(root)s)
   --set NAME        work on one set
   --id VENDOR:DEV   work on the set of this PCI id, such as 1002:150e
+  --config FILE     the config file (default %(config)s, or GPUFW_CONFIG); see gpufw.conf(5)
   --from DIR        take the files from DIR instead of fetching them
   --fetcher CMD     fetch with CMD URL DEST (exit 0 done, 2 not found, else failed)
   -n, --dry-run     change nothing; say what would be placed
@@ -559,7 +659,7 @@ options:
 
 exit status: 0 done, 1 a file or the manifest failed its check, 2 wrong use,
 3 the firmware or manifest could not be had, 4 another run holds the lock.
-""" % {"manifest": DEFAULT_MANIFEST, "root": DEFAULT_ROOT, "cv": CONVERT_VENDOR, "cp": CONVERT_PACKAGE, "cd": CONVERT_INSTALL_DIR}
+""" % {"manifest": DEFAULT_MANIFEST, "root": DEFAULT_ROOT, "cv": CONVERT_VENDOR, "cp": CONVERT_PACKAGE, "cd": CONVERT_INSTALL_DIR, "config": DEFAULT_CONFIG}
 
 
 class Parser(argparse.ArgumentParser):
@@ -573,6 +673,7 @@ def parse(argv):
     p.add_argument("file", nargs="?")
     p.add_argument("--manifest", default=os.environ.get("GPUFW_MANIFEST", DEFAULT_MANIFEST))
     p.add_argument("--root", default=DEFAULT_ROOT)
+    p.add_argument("--config", default=os.environ.get(CONFIG_ENV, DEFAULT_CONFIG))
     p.add_argument("--set")
     p.add_argument("--id")
     p.add_argument("--from", dest="src_from")
@@ -600,7 +701,8 @@ def check_delegated(args):
     if not delegated():
         return
     for name, given in (("--fetcher", args.fetcher), ("--manifest", args.manifest != DEFAULT_MANIFEST),
-                        ("--root", args.root != DEFAULT_ROOT), ("--from", args.src_from)):
+                        ("--root", args.root != DEFAULT_ROOT), ("--config", args.config != DEFAULT_CONFIG),
+                        ("--from", args.src_from)):
         if given:
             raise Fail(EXIT_USAGE, "", "%s is refused when gpufw runs as root for another user; "
                        "run it as that user with a root of its own, or as root directly" % name)
@@ -641,6 +743,10 @@ def main(argv):
                 if not val:
                     raise Fail(EXIT_USAGE, "", "%s needs a value" % opt)
             print(json.dumps(convert(args.file, ver, args.vendor, args.package, args.install_dir), indent=1))
+            return EXIT_OK
+        args.cfg = read_config(args.config)
+        if args.command == "config":
+            cmd_config(args, args.cfg, out)
             return EXIT_OK
         m = load_manifest(args.manifest)
         sets = select(m, args)

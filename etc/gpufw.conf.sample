@@ -1,0 +1,9 @@
+# gpufw.conf: the settings of gpufw(8); see gpufw.conf(5). Every line below is the default, so
+# the file can be copied to gpufw.conf and edited (sysrc -f gpufw.conf timeout=120), or left alone.
+#
+# timeout: seconds one transfer may take; a whole number from 1 to 600
+timeout="60"
+# slack: bytes above its pinned size a transfer may deliver before it is cut off; 0 to 1048576
+slack="4096"
+# fetch: auto fetches a missing or wrong file; never turns fetching off (files then come from --from)
+fetch="auto"

@@ -112,6 +112,7 @@ gp "$W/r" fetch --set strix --from "$FIX/src" >/dev/null 2>&1; rc=$?
 [ $rc -eq 0 ] && [ -f "$W/r/amdgpu/gc_a.bin" ] && ok fetch-never-allows-from-dir || bad "fetch-never-allows-from-dir $rc"
 gp "$W/r" verify --set strix >/dev/null 2>&1; [ $? -eq 0 ] && ok fetch-never-verify-works || bad fetch-never-verify-works
 gp "$W/r" fetch --set strix -n >/dev/null 2>&1; [ $? -eq 0 ] && ok fetch-never-dry-run-works || bad fetch-never-dry-run-works
+gp "$W/r" fetch --set strix >/dev/null 2>&1; [ $? -eq 0 ] && ok fetch-never-good-set-needs-no-fetch || bad fetch-never-good-set-needs-no-fetch
 conf fetch=auto; newroot; gp "$W/r" fetch --set strix >/dev/null 2>&1; [ $? -eq 0 ] && ok fetch-auto-fetches || bad fetch-auto-fetches
 # timeout: the transfer program is told the seconds
 mkdir -p "$W/stub"; printf '#!/bin/sh\necho "$@" >> "%s/fetch.args"\nexit 1\n' "$W" > "$W/stub/fetch"; chmod +x "$W/stub/fetch"

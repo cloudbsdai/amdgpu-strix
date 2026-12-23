@@ -14,7 +14,8 @@
 .Op Fl -set Ar name | Fl -id Ar vendor:device
 .Op Fl -from Ar dir
 .Op Fl -fetcher Ar command
-.Cm fetch | verify | status | list
+.Op Fl -config Ar file
+.Cm fetch | verify | status | list | config
 .Nm
 .Op Fl -manifest-version Ar V
 .Cm convert Ar linemanifest
@@ -60,6 +61,9 @@ missing or corrupt, and what to run next.
 .It Cm list
 Print the manifest: one line per file with its size, the start of its hash and
 whether it is installed.
+.It Cm config
+Print each setting of the configuration file with its value, its default and
+what it accepts.
 .It Cm convert Ar file
 Read the line manifest of the strix-amdgpu package (firmware/devices.manifest)
 and print a manifest of this schema, with each address filled from the pinned
@@ -94,6 +98,13 @@ Without
 or
 .Fl -id
 every set is selected.
+.It Fl -config Ar file
+The configuration file (written --config), default
+.Pa /usr/local/etc/gpufw.conf ,
+or the environment variable
+.Ev GPUFW_CONFIG .
+See the manual page
+gpufw.conf(5).
 .It Fl -from Ar dir
 Take the files from
 .Ar dir
@@ -198,6 +209,13 @@ An installed file that is a link is
 a link is never the pinned file, and
 .Cm fetch
 replaces it with the checked file.
+.It Li bad-config
+The configuration file cannot be read or has a line, a setting or a value
+that is not accepted; status 1, nothing is changed.
+.It Li fetch-disabled
+Fetching is turned off in the configuration file; status 3.
+Use
+.Fl -from .
 .It Li no-manifest
 The manifest cannot be read.
 Use

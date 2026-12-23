@@ -1,0 +1,122 @@
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 23, 2026
+.Dt GPUFW.CONF 5
+.Os
+.Sh NAME
+.Nm gpufw.conf
+.Nd configuration file of the GPU firmware fetcher
+.Sh DESCRIPTION
+The file
+.Pa /usr/local/etc/gpufw.conf
+holds the few settings of the firmware fetcher
+.Nm gpufw
+(see its manual page, gpufw 8).
+A file that does not exist means every setting has its default, so the
+package ships only the sample
+.Pa /usr/local/etc/gpufw.conf.sample .
+.Pp
+Each line is
+.Ar name Ns = Ns Ar value ,
+with the value optionally in double quotes, in the form
+.Xr rc.conf 5
+uses, so
+.Xr sysrc 8
+.Fl f
+.Pa /usr/local/etc/gpufw.conf
+edits it.
+Blank lines and lines starting with
+.Ql #
+are ignored.
+A setting may appear once.
+.Pp
+The file is read by one reader, in
+.Nm gpufw ,
+for every command, so every program that asks
+.Nm gpufw config
+sees what the tool uses.
+The environment variable
+.Ev GPUFW_CONFIG
+or the option
+.Fl -config
+names another file; a run as root for another user (doas, sudo) refuses both.
+.Pp
+Nothing in the file chooses a firmware version: the version of every file is
+pinned by the manifest, and there is no
+.Dq latest
+channel.
+Checking installed files (the verify step the boot hook runs before every
+load) and returning to the previous boot environment are fixed behaviour, not
+settings.
+.Sh SETTINGS
+.Bl -column "timeout" "Accepts" "Default" -offset indent
+.It Sy Name Ta Sy Accepts Ta Sy Default
+.It Li timeout Ta whole number from 1 to 600 Ta 60
+.It Li slack Ta whole number from 0 to 1048576 Ta 4096
+.It Li fetch Ta Li auto No or Li never Ta Li auto
+.El
+.Pp
+A value outside what a setting accepts is refused, never clamped.
+Numbers are written in plain decimal with no sign and no leading zero.
+.Bl -tag -width Ds
+.It Va timeout
+The seconds one transfer may take.
+A transfer that takes longer fails with the reason
+.Li fetch-failed
+and the file is not installed.
+A value below 1 or above 600 is refused.
+.It Va slack
+The bytes above its pinned size that a transfer may deliver before it is cut
+off.
+The file is then refused as
+.Li oversize ,
+whatever the bytes are.
+0 allows no extra byte.
+A value above 1048576 is refused.
+.It Va fetch
+.Li auto
+fetches a file that is missing or does not match its pin.
+.Li never
+turns fetching off: a file that has to be fetched is refused with the reason
+.Li fetch-disabled
+(status 3) unless the files are given with
+.Fl -from .
+A set that is already good needs no fetch and succeeds; checking and
+.Fl -dry-run
+work as before.
+Any other word is refused.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /usr/local/etc/gpufw.conf
+The configuration file.
+.It Pa /usr/local/etc/gpufw.conf.sample
+The sample, every setting at its default.
+.El
+.Sh EXAMPLES
+Allow a slow link two minutes for each file:
+.Dl sysrc -f /usr/local/etc/gpufw.conf timeout=120
+.Pp
+Show what is in force:
+.Dl gpufw config
+.Sh DIAGNOSTICS
+A file that cannot be used is refused with the reason
+.Li bad-config
+(status 1) and nothing is fetched or changed.
+The message names the file, and the line or setting:
+the file cannot be read, a line is not
+.Ar name Ns = Ns Ar value ,
+a setting is unknown, is set twice, or has a value outside what it accepts.
+.Pp
+.Nm gpufw config
+prints each setting with its value, its default and what it accepts, as text
+(the columns KNOB, VALUE, DEFAULT and ACCEPTS),
+with
+.Fl -json
+as one object (described by
+.Pa schema/gpufw-config-1.schema.json ) ,
+or with
+.Fl -jsonl
+as one line.
+.Sh SEE ALSO
+.Xr rc.conf 5 ,
+.Xr sysrc 8

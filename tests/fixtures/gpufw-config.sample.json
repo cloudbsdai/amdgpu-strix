@@ -1,0 +1,42 @@
+{
+ "command": "config",
+ "config": "/usr/local/etc/gpufw.conf",
+ "knobs": [
+  {
+   "default": 60,
+   "kind": "range",
+   "max": 600,
+   "min": 1,
+   "name": "timeout",
+   "value": 60
+  },
+  {
+   "default": 4096,
+   "kind": "range",
+   "max": 1048576,
+   "min": 0,
+   "name": "slack",
+   "value": 4096
+  },
+  {
+   "accepted": [
+    "auto",
+    "never"
+   ],
+   "default": "auto",
+   "kind": "set",
+   "name": "fetch",
+   "value": "auto"
+  }
+ ],
+ "schema": 1,
+ "tool": {
+  "name": "gpufw",
+  "version": {
+   "major": 2026,
+   "minor": 12,
+   "patch": 1,
+   "string": "2026.12.1"
+  }
+ }
+}
