@@ -1,0 +1,138 @@
+# gpufw_limits_unit.py: the limits of a gpufw fetch, run in process on the fixture manifest and a stand-in
+# fetcher script: it stops at the first transfer failure, it stops at its total time limit, it waits a bounded
+# time for another run's lock and then says so, and fetch(1) is the absolute one, never found through PATH.
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 REVYTECH, Inc.
+import contextlib
+import fcntl
+import importlib.machinery
+import importlib.util
+import io
+import os
+import stat
+import sys
+import tempfile
+import threading
+import time
+
+TOOL, FIXTURE_MANIFEST, SOURCE_DIR = sys.argv[1], sys.argv[2], sys.argv[3]
+FAILING_FILES = 3          # the files the fixture's strix set has
+SLOW_SECONDS = 2
+TOTAL_LIMIT_SECONDS = 1
+LOCK_WAIT_SECONDS = 1
+LOCK_RELEASE_SECONDS = 0.3
+
+loader = importlib.machinery.SourceFileLoader("gpufw_tool", TOOL)
+spec = importlib.util.spec_from_loader("gpufw_tool", loader)
+G = importlib.util.module_from_spec(spec)
+loader.exec_module(G)
+fails = 0
+
+
+def check(name, got, want):
+    global fails
+    if got == want:
+        print("ok   %s" % name)
+    else:
+        print("FAIL %s (got %r, want %r)" % (name, got, want))
+        fails += 1
+
+
+def script(path, body):
+    with open(path, "w") as f:
+        f.write("#!/bin/sh\n" + body)
+    os.chmod(path, stat.S_IRWXU)
+
+
+def run(argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = G.main(argv)
+    return rc, out.getvalue(), err.getvalue()
+
+
+with tempfile.TemporaryDirectory() as t:
+    calls = os.path.join(t, "calls")
+    base = ["--manifest", FIXTURE_MANIFEST, "--config", os.path.join(t, "none.conf"), "--set", "strix", "--json"]
+
+    # the first transfer failure ends the run: the others are not tried and are reported not fetched
+    fail1 = os.path.join(t, "fail1.sh")
+    script(fail1, 'echo x >> "%s"\nexit 1\n' % calls)
+    rc, out, err = run(base + ["--root", os.path.join(t, "r1"), "--fetcher", fail1, "fetch"])
+    n = len(open(calls).read().split()) if os.path.exists(calls) else 0
+    check("a transfer failure stops the fetch: the fetcher ran once", n, 1)
+    check("a transfer failure ends with status 3 (could not be had)", rc, G.EXIT_UNAVAILABLE)
+    check("every file is reported failed, named fetch-failed", out.count('"reason": "fetch-failed"'), FAILING_FILES)
+
+    # a file the source does not have is not a transfer failure: the next one is tried
+    if os.path.exists(calls):
+        os.remove(calls)
+    notfound = os.path.join(t, "notfound.sh")
+    script(notfound, 'echo x >> "%s"\nexit %d\n' % (calls, G.FETCH_NOT_FOUND))
+    rc, out, err = run(base + ["--root", os.path.join(t, "r2"), "--fetcher", notfound, "fetch"])
+    n = len(open(calls).read().split())
+    check("a missing source file does not stop the fetch: every file is tried", n, FAILING_FILES)
+
+    # the total time limit: after it, the rest are not tried
+    if os.path.exists(calls):
+        os.remove(calls)
+    slow = os.path.join(t, "slow.sh")
+    script(slow, 'echo x >> "%s"\nsleep %d\ncp "%s/${1##*/}" "$2"\n' % (calls, SLOW_SECONDS, SOURCE_DIR))
+    G.FETCH_TOTAL_SECONDS = TOTAL_LIMIT_SECONDS
+    rc, out, err = run(base + ["--root", os.path.join(t, "r3"), "--fetcher", slow, "fetch"])
+    n = len(open(calls).read().split())
+    check("the total time limit stops the fetch after the file in progress", n, 1)
+    check("the files not tried are reported fetch-failed", out.count('"reason": "fetch-failed"'), FAILING_FILES - 1)
+    check("the limit is named in the message", "time limit" in err, True)
+    check("the limit ends with status 3", rc, G.EXIT_UNAVAILABLE)
+
+    # the lock: another run holds it; wait a bounded time, then say so plainly
+    G.LOCK_WAIT_SECONDS = LOCK_WAIT_SECONDS
+    root4 = os.path.join(t, "r4")
+    destdir = os.path.join(root4, "amdgpu")
+    os.makedirs(destdir)
+    holder = open(os.path.join(destdir, G.LOCK_NAME), "a")
+    fcntl.flock(holder, fcntl.LOCK_EX)
+    started = time.monotonic()
+    rc, out, err = run(base + ["--root", root4, "--fetcher", slow, "fetch"])
+    waited = time.monotonic() - started
+    check("a held lock ends with the locked status", rc, G.EXIT_LOCKED)
+    check("the message says another run holds the lock", "another gpufw run holds the lock" in err, True)
+    check("the reason is named locked", "gpufw: locked:" in err, True)
+    check("the wait is bounded by the named limit", LOCK_WAIT_SECONDS <= waited < LOCK_WAIT_SECONDS + SLOW_SECONDS, True)
+    # released in time: the fetch goes on
+    release = threading.Timer(LOCK_RELEASE_SECONDS, lambda: fcntl.flock(holder, fcntl.LOCK_UN))
+    release.start()
+    G.FETCH_TOTAL_SECONDS = 600
+    good = os.path.join(t, "good.sh")
+    script(good, 'cp "%s/${1##*/}" "$2"\n' % SOURCE_DIR)
+    rc, out, err = run(base + ["--root", root4, "--fetcher", good, "fetch"])
+    check("a lock released within the wait lets the fetch go on", rc, G.EXIT_OK)
+    release.join()
+    holder.close()
+
+    # fetch(1) is the absolute one, never the first on PATH, whoever runs it
+    stub = os.path.join(t, "bin")
+    os.makedirs(stub)
+    marker = os.path.join(t, "path-fetch-ran")
+    script(os.path.join(stub, "fetch"), 'touch "%s"\nexit 1\n' % marker)
+    program = os.path.join(t, "program.sh")
+    script(program, 'echo "$@" > "%s/args"\nexit 1\n' % t)
+    G.FETCH_PROGRAM_ABSOLUTE = program
+    os.environ["PATH"] = stub + os.pathsep + os.environ["PATH"]
+    rc, out, err = run(base + ["--root", os.path.join(t, "r5"), "fetch"])
+    check("the fetch program is the absolute one, not the one on PATH", os.path.exists(marker), False)
+    check("the absolute program was run with the timeout", "-T %d" % G.TIMEOUT_DEFAULT in open(os.path.join(t, "args")).read(), True)
+    conf = os.path.join(t, "seven.conf")
+    open(conf, "w").write("timeout=7\n")
+    script(program, 'echo "$@" > "%s/args7"\nexit 1\n' % t)
+    run(["--manifest", FIXTURE_MANIFEST, "--config", conf, "--set", "strix", "--json", "--root", os.path.join(t, "r8"), "fetch"])
+    check("the timeout of gpufw.conf reaches the transfer", "-T 7 " in open(os.path.join(t, "args7")).read(), True)
+    script(program, 'echo "fetch: x: Not Found" >&2\nexit 1\n')
+    rc, out, err = run(base + ["--root", os.path.join(t, "r6"), "fetch"])
+    check("a 404 from fetch(1) is source-missing", out.count('"reason": "source-missing"') >= 1, True)
+    script(program, 'echo "fetch: connection refused" >&2\nexit 1\n')
+    rc, out, err = run(base + ["--root", os.path.join(t, "r7"), "fetch"])
+    check("a refused connection is fetch-failed", out.count('"reason": "fetch-failed"') >= 1, True)
+
+sys.exit(1 if fails else 0)

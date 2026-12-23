@@ -114,14 +114,11 @@ gp "$W/r" verify --set strix >/dev/null 2>&1; [ $? -eq 0 ] && ok fetch-never-ver
 gp "$W/r" fetch --set strix -n >/dev/null 2>&1; [ $? -eq 0 ] && ok fetch-never-dry-run-works || bad fetch-never-dry-run-works
 gp "$W/r" fetch --set strix >/dev/null 2>&1; [ $? -eq 0 ] && ok fetch-never-good-set-needs-no-fetch || bad fetch-never-good-set-needs-no-fetch
 conf fetch=auto; newroot; gp "$W/r" fetch --set strix >/dev/null 2>&1; [ $? -eq 0 ] && ok fetch-auto-fetches || bad fetch-auto-fetches
-# timeout: the transfer program is told the seconds
-mkdir -p "$W/stub"; printf '#!/bin/sh\necho "$@" >> "%s/fetch.args"\nexit 1\n' "$W" > "$W/stub/fetch"; chmod +x "$W/stub/fetch"
-conf timeout=7; newroot; rm -f "$W/fetch.args"
-PATH="$W/stub:$PATH" $GPUFW --config "$CONF" --manifest "$MAN" --root "$W/r" fetch --set strix >/dev/null 2>&1
-grep -q -- '-T 7 ' "$W/fetch.args" && ok timeout-reaches-the-transfer || bad "timeout-reaches-the-transfer: $(head -c 100 "$W/fetch.args")"
-rm -f "$CONF"; newroot; rm -f "$W/fetch.args"
-PATH="$W/stub:$PATH" $GPUFW --config "$CONF" --manifest "$MAN" --root "$W/r" fetch --set strix >/dev/null 2>&1
-grep -q -- '-T 60 ' "$W/fetch.args" && ok default-timeout-reaches-the-transfer || bad default-timeout-reaches-the-transfer
+# timeout: the transfer program is told the seconds (in process, with a stand-in fetch(1): the tool runs the absolute one)
+LIMITS=$W/limits.out
+$PY "$here/py/gpufw_limits_unit.py" "$root/tools/gpufw" "$MAN" "$FIX/src" >"$LIMITS" 2>&1
+grep -q "^ok   the timeout of gpufw.conf reaches the transfer" "$LIMITS" && ok timeout-reaches-the-transfer || bad timeout-reaches-the-transfer
+grep -q "^ok   the absolute program was run with the timeout" "$LIMITS" && ok default-timeout-reaches-the-transfer || bad default-timeout-reaches-the-transfer
 
 # ---- one reader, named constants -------------------------------------------------------------------------
 [ "$(grep -c '^def read_config' "$root/tools/gpufw")" = 1 ] && ok one-config-reader || bad one-config-reader

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 REVYTECH, Inc.
 # gpufw_bigsource.py DIR: a source file far larger than the size its manifest pins (a stand-in, not
 # firmware), and the manifest that names it by file:// address, for a run through the real fetch(1).
 import hashlib, json, os, sys

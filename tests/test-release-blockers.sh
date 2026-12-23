@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 REVYTECH, Inc.
 # test-release-blockers.sh [BUILDDIR]: the release blockers, each with a positive and a
 # negative test: bounded lock loops, crashed-taker recovery, real providers by default,
 # nothing test-only in the payload, start times independent of TZ and locale, the

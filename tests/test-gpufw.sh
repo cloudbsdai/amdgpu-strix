@@ -211,16 +211,7 @@ done
 $GPUFW --manifest "$W/nonexistent.json" --root "$W/r" fetch >"$W/o" 2>&1; rc=$?
 [ $rc -eq 3 ] && ok manifest-absent-exit-3 || bad "manifest-absent-exit-3 $rc"
 
-# ---- another run holds the lock ------------------------------------------------------------
-restore; newroot; mkdir -p "$W/r/amdgpu"
-$PY -c '
-import fcntl, subprocess, sys
-f = open(sys.argv[1], "w")
-fcntl.flock(f, fcntl.LOCK_EX)
-sys.exit(subprocess.call(sys.argv[2:]))
-' "$W/r/amdgpu/.gpufw.lock" $GPUFW --manifest "$MAN" --root "$W/r" --fetcher "$FETCHER" fetch --set strix >"$W/lock.out" 2>&1
-[ $? -eq 4 ] && ok lock-held-exit-4 || bad "lock-held-exit-4 $(cat "$W/lock.out")"
-
+# ---- another run holds the lock: waited for, bounded, then said plainly (in tests/py/gpufw_limits_unit.py) ------------
 # ---- convert: the line manifest of this repo becomes a gpufw manifest -----------------------
 $GPUFW convert $CONVERT_OPTS "$root/firmware/devices.manifest" --manifest-version 2026.12.1 >"$W/conv.json" 2>"$W/conv.err"; rc=$?
 [ $rc -eq 0 ] && ok convert-exit-0 || bad "convert-exit-0 $rc $(cat "$W/conv.err")"
@@ -282,17 +273,20 @@ gp "$W/r" list --set strix --json >"$W/l.json" 2>/dev/null; gp "$W/r" verify --s
 # a failure prints once in words, not twice
 newroot
 ( FAKE_NET_DOWN=1; export FAKE_NET_DOWN; gp "$W/r" fetch --set strix >"$W/o" 2>"$W/e" )
-[ ! -s "$W/e" ] && grep -q 'failed: gc_a.bin (fetch-failed)' "$W/o" && ok text-failure-printed-once || bad text-failure-printed-once
+[ "$(grep -c 'failed: gc_a.bin (fetch-failed)' "$W/o")" = 1 ] && [ -z "$(grep -v 'fetch stopped' "$W/e")" ] && ok text-failure-printed-once || bad text-failure-printed-once
 
 # ---- the default fetcher tells a 404 from a failure --------------------------------------------
-mkdir "$W/stub"
-printf '#!/bin/sh\necho "fetch: $4: Not Found" >&2\nexit 1\n' > "$W/stub/fetch"; chmod +x "$W/stub/fetch"
-rm -rf "$W/r"; mkdir "$W/r"
-PATH="$W/stub:$PATH" $GPUFW --manifest "$MAN" --root "$W/r" fetch --set strix --json >"$W/nf.json" 2>/dev/null; rc=$?
-if [ $rc -eq 3 ] && [ "$(reason "$W/nf.json" gc_a.bin)" = "failed source-missing" ] && [ "$(reason "$W/nf.json" opt_c.bin)" = "skipped-optional optional-absent" ]; then ok default-fetcher-404-is-source-missing; else bad "default-fetcher-404-is-source-missing $rc"; fi
-printf '#!/bin/sh\necho "fetch: connection refused" >&2\nexit 1\n' > "$W/stub/fetch"
-PATH="$W/stub:$PATH" $GPUFW --manifest "$MAN" --root "$W/r" fetch --set strix --json >"$W/nf.json" 2>/dev/null; rc=$?
-[ $rc -eq 3 ] && [ "$(reason "$W/nf.json" gc_a.bin)" = "failed fetch-failed" ] && ok default-fetcher-refused-is-fetch-failed || bad "default-fetcher-refused-is-fetch-failed $rc"
+LIMITS=$W/limits.out
+$PY "$here/py/gpufw_limits_unit.py" "$root/tools/gpufw" "$MAN" "$FIX/src" >"$LIMITS" 2>&1; rc=$?
+[ $rc -eq 0 ] && ok limits-unit-passes || bad "limits-unit-passes $(grep '^FAIL' "$LIMITS" | head -3)"
+for n in "the fetch program is the absolute one, not the one on PATH" "a 404 from fetch(1) is source-missing" "a refused connection is fetch-failed" \
+	"a transfer failure stops the fetch: the fetcher ran once" "the total time limit stops the fetch after the file in progress" \
+	"a held lock ends with the locked status" "a lock released within the wait lets the fetch go on" "the message says another run holds the lock"; do
+	grep -q "^ok   $n" "$LIMITS" && ok "limit: $n" || bad "limit: $n"
+done
+grep -q "^ok   a held lock ends with the locked status" "$LIMITS" && ok lock-held-exit-4 || bad lock-held-exit-4
+grep -q "^ok   a 404 from fetch(1) is source-missing" "$LIMITS" && ok default-fetcher-404-is-source-missing || bad default-fetcher-404-is-source-missing
+grep -q "^ok   a refused connection is fetch-failed" "$LIMITS" && ok default-fetcher-refused-is-fetch-failed || bad default-fetcher-refused-is-fetch-failed
 
 # ---- files the caller cannot write or read are named failures, not tracebacks -----------------------
 if [ "$(id -u)" -eq 0 ]; then

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 REVYTECH, Inc.
 # gpufw_delegated.py TOOL SCRATCH: with the process pretending to be root run by doas, every option
 # that would let the caller steer the run is refused with status 2 and runs nothing; without the
 # doas variable the same options work. No real root is needed: geteuid is replaced.
@@ -35,8 +37,8 @@ try:
 except g.Fail:
     pass
 os.environ.pop("DOAS_USER", None)
-if g.fetch_program() != "fetch":
-    bad.append("not delegated, the default fetch should be found on PATH")
+if g.fetch_program() != g.FETCH_PROGRAM_ABSOLUTE:
+    bad.append("not delegated, the fetch program is still the absolute one")
 os.environ["DOAS_USER"] = "alice"
 if g.fetch_program() != g.FETCH_PROGRAM_ABSOLUTE:
     bad.append("delegated run must use the fixed fetch(1) path, got %s" % g.fetch_program())

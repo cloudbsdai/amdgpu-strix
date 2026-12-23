@@ -1,4 +1,6 @@
 # shellcheck shell=sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 REVYTECH, Inc.
 # test provider: firmware (.bin) comes from $FAKE_SRC by the last part of the URL, so a test
 # controls every case by what that directory holds; anything else (the module and its index)
 # goes through the real fetch(1), which the tests point at file:// URLs. STRIX_NET_DOWN makes

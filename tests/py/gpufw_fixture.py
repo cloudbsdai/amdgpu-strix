@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 REVYTECH, Inc.
 # gpufw_fixture.py DIR: write a stand-in source (DIR/src) and the manifest that pins it
 # (DIR/manifest.json). The files are NOT firmware.
 import hashlib, json, os, sys

@@ -188,7 +188,7 @@ t "order check: verify, fetch, verify, load is fine" order_ok "verify fetch veri
 t "order check: load before any verify is caught" not order_ok "load verify"
 t "order check: a load after a fetch with no verify is caught" not order_ok "verify fetch load"
 rm -rf "${T:?}/mut"; cp -R "$BUILD/stage" "$T/mut"
-awk '/^\tfw_attach$/ { next } { print } /^\tkld_load \|\|/ { print "\tfw_attach" }' "$TOOL" > "$T/mut/usr/local/sbin/strix-amdgpu"
+awk '/^\tfw_attach$/ { next } { print } /^\t+kld_load \|\|/ { print "\tfw_attach" }' "$TOOL" > "$T/mut/usr/local/sbin/strix-amdgpu"
 installed
 OUT=$(env $BASEENV STRIX_ROOT=$ROOT sh -c "$T/mut/usr/local/sbin/strix-amdgpu $(rc_args)" 2>&1); RC=$?
 t "the mutated tool did load before it verified" same "$(words)" "load verify"
@@ -277,6 +277,64 @@ EVENTS=$STAGE/libexec/strix-amdgpu/gpufw-events.py
 printf '%s\n' '{"size": 3, "reason": "bad-sha256", "ok": false, "name": "x.bin", "event": "file", "action": "failed"}' '{"event":"summary","ok":false}' 'not json' '{"name":"y.bin","action":"placed","event":"file","ok":true,"reason":""}' > "$T/events.jsonl"
 t "the events helper reads JSON in any key order and spacing, and skips what is not a file event" same "$(python3 -I -B "$EVENTS" < "$T/events.jsonl" | tr '\t' ',' | tr '\n' ';')" "x.bin,failed,bad-sha256,fail;y.bin,placed,-,ok;"
 t "the manifests unit tests" python3 -I -B "$SRC/tests/py/gpufw_manifests_unit.py"
+
+# ---- review hold 3 on fb8d6aa: the panel check, a second card, doas with a directory or a mirror, headers, constants ----
+echo "== load with amdgpu already loaded still checks the panel"
+guard_file() { printf 'state=unconfirmed\nreason=the panel check did not complete\ntime=2026-12-23T00:00:00Z\n' > "$ROOT/var/db/strix-amdgpu/boot-guard"; }
+installed; boot; guard_file; run load
+t "load with the driver loaded and a lit panel succeeds (0)" rc 0
+t "load with the driver loaded says the panel is lit" has "panel is lit"
+t "load with the driver loaded removes the unconfirmed boot guard" absent "$ROOT/var/db/strix-amdgpu/boot-guard"
+t "load with the driver loaded loads nothing again" same "$(loads)" 1
+guard_file; XENV="STRIX_MOCK_PANEL=dark"; run load
+t "load with the driver loaded and a dark panel is refused (1)" rc 1
+t "load with the driver loaded names the dark panel" has "stays dark"
+t "load with the driver loaded records a dark guard" grep -q "state=dark" "$ROOT/var/db/strix-amdgpu/boot-guard"
+t "the dark panel loaded nothing again" same "$(loads)" 1
+installed; boot; XENV="STRIX_MOCK_PANEL=nodisplay"; run load
+t "load with the driver loaded and no display connected succeeds (0), as a first load does" rc 0
+
+echo "== a second card repairs the installed card's set too"
+installed; printf 'X' | dd of="$ROOT/$FW/gc_11_5_0_me.bin" bs=1 seek=3 conv=notrunc 2>/dev/null
+run_event "$T/event-second.txt"
+t "an event for a second card with the installed set corrupt: loaded (0)" rc 0
+t "the installed card's corrupt file is repaired" same "$(sha256 -q "$ROOT/$FW/gc_11_5_0_me.bin")" "$(sha256 -q "$SERVER/firmware/gc_11_5_0_me.bin")"
+t "gpufw verified the installed card's set" seqhas '--id 1002:150e verify'
+t "gpufw verified the second card's set" seqhas '--id 1002:7480 verify'
+t "the driver loaded once" same "$(loads)" 1
+t "the second card's firmware is in place" exists "$ROOT/$FW/gc_11_0_2_pfp.bin"
+installed; printf 'X' | dd of="$ROOT/$FW/gc_11_5_0_me.bin" bs=1 seek=3 conv=notrunc 2>/dev/null; XENV="STRIX_NET_DOWN=1"
+run_event "$T/event-second.txt"
+t "a second card with the installed set corrupt and no network: refused" not rc 0
+t "nothing was loaded on bad firmware" same "$(loads)" 0
+
+echo "== doas: a directory or a mirror, with good files"
+GPUFW_DOAS="STRIX_GPUFW=$SRC/tests/providers/gpufw.delegated.sh DOAS_USER=alice"
+installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; XENV="$GPUFW_DOAS STRIX_URL=file://$T/nowhere"
+run --from-dir "$T/fwcopy" load --fetch --auto
+t "doas load --fetch --from-dir repairs from the directory (0)" rc 0
+t "doas load --fetch --from-dir: the file is back" exists "$ROOT/$FW/gc_11_5_0_me.bin"
+t "doas load --fetch --from-dir: no check call carries the directory" seqnot '^gpufw .*verify.*--from|^gpufw .*--from .*verify'
+rm -rf "${T:?}/mirror"; mkdir "$T/mirror"; cp "$SERVER"/firmware/*.bin "$T/mirror/"
+installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; XENV="$GPUFW_DOAS STRIX_PROVIDER_FETCH=fetch STRIX_FW_URL=file://$T/mirror/@NAME@ STRIX_URL=file://$T/nowhere"
+run load --fetch --auto
+t "doas load --fetch with a STRIX_FW_URL mirror repairs from it (0)" rc 0
+t "doas load --fetch with a mirror: the file is back" exists "$ROOT/$FW/gc_11_5_0_me.bin"
+installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; cp "$SERVER"/firmware/*.bin "$T/mirror/"; printf 'tampered' > "$T/mirror/gc_11_5_0_me.bin"
+XENV="$GPUFW_DOAS STRIX_PROVIDER_FETCH=fetch STRIX_FW_URL=file://$T/mirror/@NAME@ STRIX_URL=file://$T/nowhere"; run load --fetch --auto
+t "doas with a mirror that serves a wrong file: refused, the file is not used" not rc 0
+t "doas with a wrong file from a mirror: nothing was placed" absent "$ROOT/$FW/gc_11_5_0_me.bin"
+XENV=
+
+echo "== headers and named exit numbers"
+for f in tests/test-net-route.sh tests/py/gpufw_limits_unit.py tests/providers/fetch.echo.sh tests/providers/fetch.fakesrc.sh tests/providers/kld.fake.sh tests/providers/net.fake.sh tests/providers/gpufw.delegated.sh tests/py/gpufw_bigsource.py tests/py/gpufw_delegated.py tests/py/gpufw_events.py tests/py/gpufw_fixture.py tests/py/gpufw_get.py tests/py/gpufw_mutate.py tests/test-package.sh tests/test-release-blockers.sh tools/build.sh tools/providers/net.route.sh tools/lib/gpufw-events.py; do
+	t "$f carries its SPDX line" sh -c "head -12 '$SRC/$f' | grep -q 'SPDX-License-Identifier: BSD-2-Clause'"
+done
+glue_numbers() { sed -n '/^fw_fetch_die()/,/^}/p;/^fw_fetch_missing()/,/^fw_place()/p;/^hook_word()/,/^case \$CMD/p' "$SRC/tools/strix-amdgpu"; cat "$SRC/tools/lib/gpufw.sh" "$SRC/tools/lib/gpufw-fetch.sh"; }
+glue_numbers > "$T/glue.txt"
+t "no bare exit number in the glue, the shim, the hook and the installer's fetch" not grep -qE '(die|exit|return) +[1-9][0-9]*( |$)' "$T/glue.txt"
+t "the shared exit names are defined once, in lib.sh" same "$(grep -rh "EXIT_USAGE=" "$SRC/tools" | wc -l | tr -d " ")" 1
+t "STRIX_FWDIR's rule is in the manual page" sh -c "tr '\\n' ' ' < '$SRC/man/strix-amdgpu.8' | grep -q 'must end in .Pa /amdgpu'"
 
 echo "== results: $PASS passed, $FAILN failed"
 [ "$FAILN" -eq 0 ]

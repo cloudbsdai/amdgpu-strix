@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 REVYTECH, Inc.
 # gpufw_mutate.py IN OUT CASE: write OUT, the manifest IN spoiled in one named way.
 import json, sys
 m = json.load(open(sys.argv[1])); case = sys.argv[3]

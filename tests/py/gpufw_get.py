@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 REVYTECH, Inc.
 # gpufw_get.py FILE [KEY]: with no KEY, print one "name action reason" line per file of a
 # gpufw --json result; with KEY (dotted), print that value.
 import json, sys

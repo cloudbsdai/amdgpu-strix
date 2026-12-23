@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 REVYTECH, Inc.
 # test-package.sh [BUILDDIR]: positive and negative tests, all on mocks. Scratch is
 # BUILDDIR/tmp (never /tmp); nothing touches the real system. Not for root.
 set -u

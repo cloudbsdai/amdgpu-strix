@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 REVYTECH, Inc.
 # gpufw_events.py FILE: check a gpufw --jsonl stream against the rules of
 # schema/gpufw-event-1.schema.json that the small validator cannot read (the per-event
 # required fields). Exit 0 when every line holds; else name the line and the field.
