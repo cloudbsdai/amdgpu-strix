@@ -80,10 +80,17 @@ check("an instruction's length is its raw bytes", getattr(by["lastcall"].insns[0
 check("the last instruction ends the function exactly (no fifteen-byte guess)", S._extent(by["tiny_local"]), TINY_BYTES)
 check("a disassembly line with no raw bytes is refused with a ValueError", raises(lambda: S.parse_disassembly("x.o", NO_RAW_BYTES)), True)
 check("the instruction kinds are the constants the call graph uses", (S.INSN_CALL, S.INSN_JUMP, S.INSN_COND, S.INSN_RET, S.KIND_CALL, S.KIND_TAIL), ("call", "jump", "cond", "ret", "call", "tail"))
-# two of the three "ret" are the instruction mnemonic of the x86 and arm64 tables, not a kind
-check("the kind strings occur in dcfp_scan.py only in their definitions and the mnemonic tables",
-      sorted(n.value for n in ast.walk(ast.parse(SCAN_SOURCE)) if isinstance(n, ast.Constant) and n.value in ("call", "jump", "cond", "ret", "tail")),
-      ["call", "call", "cond", "jump", "ret", "ret", "ret", "tail"])
+# a kind is compared by its constant (INSN_CALL, KIND_TAIL ...), never by its text: no comparison in dcfp_scan.py has a
+# kind string as an operand (other strings, such as a diagnostic or a mnemonic table, are not looked at)
+KIND_TEXTS = ("call", "jump", "cond", "ret", "tail")
+bare = [n.lineno for n in ast.walk(ast.parse(SCAN_SOURCE)) if isinstance(n, ast.Compare)
+        for o in [n.left] + n.comparators for c in ast.walk(o) if isinstance(c, ast.Constant) and c.value in KIND_TEXTS]
+# the check sees a kind inside a tuple or a set as well, and an unrelated literal outside a comparison is left alone
+probe = ast.parse('x = "call"\nif k in ("jump", "ret"):\n    pass\ny = k == "tail"\nz = "cannot resolve call"')
+seen = sorted(c.value for n in ast.walk(probe) if isinstance(n, ast.Compare)
+              for o in [n.left] + n.comparators for c in ast.walk(o) if isinstance(c, ast.Constant) and c.value in KIND_TEXTS)
+check("the comparison check sees tuples and ignores other literals", seen, ["jump", "ret", "tail"])
+check("no comparison in dcfp_scan.py names a kind by its text", bare, [])
 check("a call classifies as the call constant and a ret as the ret constant", (S.classify(S.ARCH_X86_64, "callq", "0x10 <f>")[0], S.classify(S.ARCH_X86_64, "retq", "")[0]), (S.INSN_CALL, S.INSN_RET))
 
 JMP_FIELD = 0x40 + RELOC_FIELD_OFFSET

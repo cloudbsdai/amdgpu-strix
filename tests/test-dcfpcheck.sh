@@ -131,6 +131,69 @@ for e in dcn20_resource.o:dcn20_fast_validate_bw:dml_get_voltage_level dcn21_res
 	if awk -v e="$e" '$1 == e { found = 1 } END { exit !found }' "$AUDITED_LIST"; then ok "the shipped audited list has $e"; else bad "the shipped audited list lacks $e"; fi
 done
 expect "the shipped audited list is read without error (a refused entry would exit 1)" 0 "$tool" --audited "$AUDITED_LIST" "$d/amd64"
+# an integer function that is named like an arm64 register is not floating-point code
+o=$d/regname; mkdir -p "$o"
+if cc aarch64 "$o/fp.o" "$here/fixtures/dcfp/fp.c" && cc aarch64 "$o/r.o" "$here/fixtures/dcfp/regname.c" -mgeneral-regs-only; then
+	"$tool" "$o" > "$d/regname.txt" 2>&1; r=$?
+	if [ "$r" -eq 2 ] && grep -Eq " caller_s0 +dc_scale_int " "$d/regname.txt"; then ok "arm64 a call to a function named s0 does not hide the unguarded call next to it"; else bad "arm64 register-like name (exit $r): $(cat "$d/regname.txt")"; fi
+else bad "arm64 compile regname.c"; fi
+# two objects with one file name cannot be told apart by an audit entry: refused
+mkdir -p "$d/dup/a" "$d/dup/b"
+cc x86_64 "$d/dup/a/fp.o" "$here/fixtures/dcfp/fp.c" && cc x86_64 "$d/dup/a/caller.o" "$here/fixtures/dcfp/caller.c" -mno-sse -mno-mmx -msoft-float && cp "$d/dup/a/caller.o" "$d/dup/b/" || bad "compile the duplicate-name objects"
+expect "two objects with the same name and an audit file: refused (1)" 1 "$tool" --audited "$d/audit1.txt" "$d/dup/a" "$d/dup/b"
+"$tool" --audited "$d/audit1.txt" "$d/dup/a" "$d/dup/b" > "$d/dup.txt" 2>&1
+if grep -q "caller.o" "$d/dup.txt" && grep -qi "same name" "$d/dup.txt"; then ok "the refusal names the object and says why"; else bad "duplicate-name refusal text: $(cat "$d/dup.txt")"; fi
+# duplicates matter only to an audit entry that names the object, and one object given twice is one object
+printf 'other.o:unguarded:dc_scale_int checked\n' > "$d/audit-other-name.txt"
+"$tool" --audited "$d/audit-other-name.txt" "$d/dup/a" "$d/dup/b" > "$d/dup2.txt" 2>&1; r=$?
+if [ "$r" -eq 2 ]; then ok "two objects with one name are scanned when no audit entry names them"; else bad "duplicate names no entry names (exit $r): $(head -3 "$d/dup2.txt")"; fi
+"$tool" --audited "$d/audit1.txt" "$d/amd64" "$d/amd64" > "$d/twice.txt" 2>&1; r=$?
+"$tool" --audited "$d/audit1.txt" "$d/amd64" > "$d/once.txt" 2>&1; r1=$?
+if [ "$r" = "$r1" ] && cmp -s "$d/twice.txt" "$d/once.txt"; then ok "one directory given twice reports as when given once"; else bad "a directory given twice: exit $r, once $r1"; fi
+# an unreadable directory is one line, not a traceback (root reads everything, so the test needs another user)
+mkdir "$d/noread"; chmod 000 "$d/noread"
+if [ "$(id -u)" -ne 0 ]; then
+	"$tool" "$d/noread" > "$d/noread.txt" 2>&1; r=$?
+	if [ "$r" -eq 1 ] && ! grep -q Traceback "$d/noread.txt" && grep -q "cannot read" "$d/noread.txt"; then ok "an unreadable directory is refused in one line (1)"; else bad "unreadable directory (exit $r): $(head -3 "$d/noread.txt")"; fi
+fi
+chmod 755 "$d/noread"
+# --help says what the tool does and where to read more; a bad option points to it
+"$tool" --help > "$d/help.txt" 2>&1; r=$?
+for w in "--all" "--audited" "OBJECT:FUNCTION:CALLEE" "man dcfpcheck" "exit status"; do
+	if grep -qF -- "$w" "$d/help.txt"; then ok "--help mentions $w"; else bad "--help lacks $w"; fi
+done
+"$tool" --nope "$d" > "$d/nope.txt" 2>&1
+if grep -q -- "--help" "$d/nope.txt"; then ok "an unknown option points to --help"; else bad "unknown option text: $(cat "$d/nope.txt")"; fi
+# the schema holds a waived violation to the same shape as a violation, and says what each list holds
+python3 -I - "$d/amd64.json" "$d/badaudit.json" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+doc["audited"] = [{}]
+json.dump(doc, open(sys.argv[2], "w"))
+PY
+expect "an empty waived violation does not match the schema" 1 python3 -I "$here/py/validate.py" "$root/docs/schemas/dcfpcheck.schema.json" "$d/badaudit.json"
+expect "the schema describes the functions and audited lists" 0 python3 -I -c '
+import json, sys
+s = json.load(open(sys.argv[1]))["properties"]
+sys.exit(0 if "description" in s["functions"] and "description" in s["audited"] else 1)' "$root/docs/schemas/dcfpcheck.schema.json"
+# make dcfpcheck takes its values from the environment, never as shell text
+PWN_JSON='$$(touch '$d'/make-pwn)'
+PWN_OBJDIR='$$(touch '$d'/make-pwn2)'
+make -C "$root" dcfpcheck OBJDIR="$d/amd64" JSON="$PWN_JSON" > /dev/null 2>&1
+if [ -e "$d/make-pwn" ]; then bad "make dcfpcheck ran a command from JSON"; else ok "make dcfpcheck does not run text from JSON"; fi
+make -C "$root" dcfpcheck OBJDIR="$PWN_OBJDIR" > /dev/null 2>&1
+if [ -e "$d/make-pwn2" ]; then bad "make dcfpcheck ran a command from OBJDIR"; else ok "make dcfpcheck does not run text from OBJDIR"; fi
+# an OBJDIR that looks like an option is a path, and not found: the check never passes without scanning
+make -C "$root" dcfpcheck OBJDIR=--help > "$d/optdir.txt" 2>&1; r=$?
+if [ "$r" -ne 0 ] && ! grep -q "^usage:" "$d/optdir.txt"; then ok "make dcfpcheck takes an OBJDIR that starts with a dash as a path"; else bad "make dcfpcheck OBJDIR=--help (exit $r): $(head -2 "$d/optdir.txt")"; fi
+expect "the schema lists the statuses a function can have" 0 python3 -I -c '
+import json, sys
+s = json.load(open(sys.argv[1]))["properties"]["functions"]["items"]["properties"]["status"]
+sys.exit(0 if sorted(s.get("enum", [])) == ["indirect", "ok", "root"] else 1)' "$root/docs/schemas/dcfpcheck.schema.json"
+if "$tool" --help | grep -q "caller.o:unguarded:dc_scale_int"; then ok "--help shows an audit line"; else bad "--help has no audit line example"; fi
+# the manual says what exit status 0 and 2 mean with an audited list, and what the ok status is
+if grep -q "unwaived" "$root/man/dcfpcheck.8"; then ok "the manual speaks of unwaived violations"; else bad "the manual does not say unwaived"; fi
+if grep -q '^\.It Li ok' "$root/man/dcfpcheck.8"; then ok "the manual defines the ok status"; else bad "the manual does not define the ok status"; fi
 expect "no arguments" 1 "$tool"
 expect "missing object" 1 "$tool" "$d/absent.o"
 : > "$d/empty.o"
