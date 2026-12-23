@@ -60,6 +60,14 @@ for a in amd64:x86_64 arm64:aarch64; do
 	if grep -Eq " fpfn +indirect " "$d/taken-$arch.txt"; then ok "$arch an address-taken static function is indirect"; else bad "$arch an address-taken static function is not indirect: $(cat "$d/taken-$arch.txt")"; fi
 	if grep -Eq " fpctl +root " "$d/taken-$arch.txt"; then ok "$arch a static function nobody takes the address of is a root"; else bad "$arch the control function is not a root: $(cat "$d/taken-$arch.txt")"; fi
 done
+# amd64: the relocation addend is the distance from the field to the end of its instruction, negated: an
+# instruction with a trailing 32-bit immediate has -8, not -4; the function it names is still indirect
+o=$d/taken-imm; mkdir -p "$o"
+if clang --target=x86_64-unknown-freebsd16.0 -O2 -fPIE -ffunction-sections -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -c -o "$o/taken_imm.o" "$here/fixtures/dcfp/taken_imm.c"; then
+	"$tool" --all "$o" > "$d/taken-imm.txt" 2>&1
+	if grep -Eq " fpimm +indirect " "$d/taken-imm.txt"; then ok "amd64 a function named by an instruction with an immediate (addend -8) is indirect"; else bad "amd64 addend -8: fpimm is not indirect: $(cat "$d/taken-imm.txt")"; fi
+	if grep -Eq " fpctl2 +root " "$d/taken-imm.txt"; then ok "amd64 addend -8: the unreferenced control stays a root"; else bad "amd64 addend -8: the control is not a root: $(cat "$d/taken-imm.txt")"; fi
+else bad "amd64 compile taken_imm.c"; fi
 expect "no arguments" 1 "$tool"
 expect "missing object" 1 "$tool" "$d/absent.o"
 : > "$d/empty.o"
