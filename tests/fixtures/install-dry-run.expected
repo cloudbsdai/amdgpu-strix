@@ -1,0 +1,5 @@
+dry run: this is a Strix Point laptop (1002:150e)
+dry run: module for ARCH kernel 1600030 (GENERIC): prebuilt, verified
+dry run: firmware  psp_14_0_0_toc.bin psp_14_0_0_ta.bin gc_11_5_0_pfp.bin gc_11_5_0_me.bin gc_11_5_0_mec.bin gc_11_5_0_rlc.bin gc_11_5_0_imu.bin gc_11_5_0_mes_2.bin gc_11_5_0_mes1.bin sdma_6_1_0.bin vcn_4_0_5.bin vpe_6_1_0.bin dcn_3_5_dmcub.bin isp_4_1_1.bin umsch_mm_4_0_0.bin: verified against the manifest (mock-20260519)
+dry run: loader tunables: compat.linuxkpi.amdgpu_dcdebugmask=0xc10 compat.linuxkpi.amdgpu_runpm=0 
+dry run: would install into ROOTDIR/usr/local and ROOTDIR/boot/firmware/amdgpu; nothing was written

@@ -186,5 +186,28 @@ OUT=$(env $BASEENV STRIX_ROOT=$ROOT sh -c "$T/mut/usr/local/sbin/strix-amdgpu $(
 t "the mutated tool did load before it verified" same "$(words)" "load verify"
 t "the order check catches the mutated tool" not order_ok "$(words)"
 
+# ---- the installer has one fetch path: gpufw, with the one manifest ---------------------------
+echo "== installer: one firmware fetch path"
+GOLDEN=$FX/install-dry-run.expected
+dry_install() { # the dry-run output with the scratch paths and the architecture named generically
+	newroot; run --dry-run install
+	OUT=$(printf '%s\n' "$OUT" | sed -e "s|$ROOT|ROOTDIR|g" -e "s|module for $ARCH kernel|module for ARCH kernel|")
+}
+dry_install
+t "install --dry-run output is what it was before gpufw" same "$OUT" "$(cat "$GOLDEN")"
+t "install --dry-run wrote nothing" same "$(find "$ROOT" | wc -l | tr -d ' ')" 1
+t "install --dry-run ran gpufw to check the source" seqhas '^gpufw .*fetch'
+newroot; run install
+t "install succeeds (0)" rc 0
+t "install fetched the firmware with gpufw, one run" same "$(grep -c '^gpufw .*fetch' "$T/seq.log")" 1
+t "install placed the firmware" exists "$ROOT/$FW/gc_11_5_0_pfp.bin"
+t "install left no staging directory in the firmware directory" same "$(ls -A "$ROOT/$FW" | grep -c '^\.gpufw')" 0
+: > "$T/seq.log"; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; run firmware
+t "firmware command: repaired (0)" rc 0
+t "firmware command: gpufw fetched" seqhas '^gpufw .*fetch'
+t "firmware command: the file is back" exists "$ROOT/$FW/gc_11_5_0_me.bin"
+t "strix-amdgpu has no firmware fetch of its own" not grep -Eq 'fetch_verified[^#]*firmware|fetch_url "\$\(fw_url' "$SRC/tools/strix-amdgpu"
+t "one manifest: the installed gpufw manifest lists the files of the line manifest" same "$(grep -c '"sha256"' "$STAGE/share/gpufw/manifest.json")" "$(awk '$1=="file"||$1=="optional"' "$STAGE/share/strix-amdgpu/devices.manifest" | wc -l | tr -d ' ')"
+
 echo "== results: $PASS passed, $FAILN failed"
 [ "$FAILN" -eq 0 ]
