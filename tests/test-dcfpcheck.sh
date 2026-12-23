@@ -38,14 +38,18 @@ for a in amd64:x86_64:"-mno-sse -mno-mmx -msoft-float" arm64:aarch64:"-mgeneral-
 	expect "$arch json matches the schema" 0 python3 -I "$here/py/validate.py" "$root/docs/schemas/dcfpcheck.schema.json" "$d/$arch.json"
 	n=$(python3 -I -c 'import json,sys; print(len({v["function"] for v in json.load(open(sys.argv[1]))["violations"]}))' "$d/$arch.json")
 	if [ "$n" = "$VIOLATING_FUNCTIONS" ]; then ok "$arch json lists $VIOLATING_FUNCTIONS violating functions"; else bad "$arch json violating functions $n, want $VIOLATING_FUNCTIONS"; fi
-	printf '# audited entries\n*:unguarded checked by hand\n' > "$d/audit1.txt"
-	printf '*:unguarded x\ncaller.o:tail_unguarded x\n*:one_path_unguarded x\n*:switch_unguarded x\n*:bit_branch_unguarded x\n' > "$d/audit3.txt"
+	printf '# audited entries\ncaller.o:unguarded checked by hand\n' > "$d/audit1.txt"
+	printf 'caller.o:unguarded x\ncaller.o:tail_unguarded x\ncaller.o:one_path_unguarded x\ncaller.o:switch_unguarded x\ncaller.o:bit_branch_unguarded x\n' > "$d/audit3.txt"
 	expect "$arch partial audit still exits 2" 2 "$tool" --audited "$d/audit1.txt" "$o"
 	expect "$arch full audit exits 0" 0 "$tool" --audited "$d/audit3.txt" "$o"
 	expect "$arch missing audit file" 1 "$tool" --audited "$d/none.txt" "$o"
 	printf 'unguarded x\n' > "$d/audit-bare.txt"
 	expect "$arch an audited name without an object is refused" 1 "$tool" --audited "$d/audit-bare.txt" "$o"
-	printf 'other.o:unguarded x\n*:tail_unguarded x\n*:one_path_unguarded x\n*:switch_unguarded x\n*:bit_branch_unguarded x\n' > "$d/audit-other.txt"
+	printf '*:unguarded x\n' > "$d/audit-any.txt"
+	expect "$arch an audited entry for any object (*) is refused" 1 "$tool" --audited "$d/audit-any.txt" "$o"
+	printf 'caller.o:unguarded x\n*:tail_unguarded x\n' > "$d/audit-mixed.txt"
+	expect "$arch a * entry among exact entries is refused" 1 "$tool" --audited "$d/audit-mixed.txt" "$o"
+	printf 'other.o:unguarded x\ncaller.o:tail_unguarded x\ncaller.o:one_path_unguarded x\ncaller.o:switch_unguarded x\ncaller.o:bit_branch_unguarded x\n' > "$d/audit-other.txt"
 	expect "$arch an audit entry for another object does not waive" 2 "$tool" --audited "$d/audit-other.txt" "$o"
 	"$tool" --audited "$d/audit3.txt" "$o" > "$d/$arch.audited.txt" 2>&1
 	for f in unguarded tail_unguarded one_path_unguarded switch_unguarded bit_branch_unguarded; do
@@ -87,6 +91,13 @@ else bad "amd64 compile lastinsn.c"; fi
 expect "unit tests of the relocation resolution" 0 python3 -I -B "$here/py/dcfp_scan_unit.py"
 n=$(grep -E '"(call|jump|cond|ret|tail)"' "$root/tools/lib/dcfp_scan.py" | grep -v 'startswith\|_X86_RET\|_A64_RET' | wc -l | tr -d ' ')
 if [ "$n" = 5 ]; then ok "the instruction and edge kinds are named constants"; else bad "bare kind strings in dcfp_scan.py: $n lines, want the 5 constant definitions"; fi
+# the shipped list names the object that defines each function (read from the built amdgpu objects), never *
+AUDITED_LIST=$root/tools/dcfp-audited.list
+if awk '$1 !~ /^#/ && NF && $1 ~ /\*/ { found = 1 } END { exit !found }' "$AUDITED_LIST"; then bad "the shipped audited list still waives by *"; else ok "the shipped audited list has no * entry"; fi
+for e in dcn32_resource.o:dcn32_populate_dml_pipes_from_context dcn32_resource_helpers.o:dcn32_set_det_allocations dcn32_resource_helpers.o:dcn32_determine_det_override dml2_top_optimization.o:dml2_top_optimization_test_function_mcache; do
+	if awk -v e="$e" '$1 == e { found = 1 } END { exit !found }' "$AUDITED_LIST"; then ok "the shipped audited list has $e"; else bad "the shipped audited list lacks $e"; fi
+done
+expect "the shipped audited list is read without error (a refused entry would exit 1)" 0 "$tool" --audited "$AUDITED_LIST" "$d/amd64"
 expect "no arguments" 1 "$tool"
 expect "missing object" 1 "$tool" "$d/absent.o"
 : > "$d/empty.o"
