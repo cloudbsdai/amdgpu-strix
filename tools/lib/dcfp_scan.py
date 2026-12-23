@@ -16,10 +16,11 @@ REGION_END = ("dc_fpu_end", "kernel_fpu_end")
 
 ARCH_X86_64 = "amd64"
 ARCH_AARCH64 = "arm64"
-# x86 PC-relative relocations of a branch or a lea sit in the last 4 bytes of the instruction, so they point
-# 4 bytes before the address they mean (the addend is -4); only these exact types are adjusted
+# An x86 PC-relative relocation is the distance from its field to the address it means, measured from the field,
+# so the addend is minus the bytes from the field to the end of its instruction (-4 for a branch or a lea, -8 for an
+# instruction with a trailing 32-bit immediate). The target is the symbol plus the addend plus those bytes, which
+# are read off the instruction itself. Only these exact types are adjusted.
 X86_PCREL_TYPES = ("R_X86_64_PC32", "R_X86_64_PLT32")
-X86_PCREL_ADJUST = 4
 FORMAT_ARCH = (("x86-64", ARCH_X86_64), ("aarch64", ARCH_AARCH64))
 
 KIND_CALL = "call"
@@ -233,22 +234,32 @@ def attach_relocs(obj, relocs):
         for off, rtype, sym, add in rels:
             holder = _func_at(obj, sec, off)
             ins = _insn_at(holder, off) if holder else None
+            adj = _field_to_end(holder, ins, off) if rtype in X86_PCREL_TYPES and obj.arch == ARCH_X86_64 else 0
             if ins is not None and ins.kind in ("call", "jump", "cond"):
-                ins.sym = _resolve(obj, sym, add, rtype)
+                ins.sym = _resolve(obj, sym, add, adj)
             else:
-                _mark_taken(obj, sym, add, rtype)
+                _mark_taken(obj, sym, add, adj)
 
 
-def _resolve(obj, sym, add, rtype):
+def _field_to_end(holder, ins, off):
+    """Bytes from a relocation field to the end of its instruction; 0 when the field is not inside an instruction
+    (a relative data entry points at its target exactly)."""
+    if holder is None or ins is None:
+        return 0
+    n = bisect.bisect_right(holder.addrs, ins.addr)
+    end = holder.insns[n].addr if n < len(holder.insns) else holder.start + _extent(holder)
+    return end - off if off < end else 0
+
+
+def _resolve(obj, sym, add, adj):
     if sym.startswith("."):
-        adj = X86_PCREL_ADJUST if obj.arch == ARCH_X86_64 and rtype in X86_PCREL_TYPES else 0
         f = _func_at(obj, sym, add + adj)
         return f.name if f else None
     return sym
 
 
-def _mark_taken(obj, sym, add, rtype):
-    name = _resolve(obj, sym, add, rtype)
+def _mark_taken(obj, sym, add, adj):
+    name = _resolve(obj, sym, add, adj)
     if name:
         for f in obj.by_name.get(name, ()):
             f.addr_taken = True
