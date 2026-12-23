@@ -1,0 +1,7 @@
+{
+ "samples": [
+  {"schema": "schema/gpufw-manifest-1.schema.json", "fixture": "tests/fixtures/gpufw-manifest.sample.json", "format": "json", "command": "gpufw convert firmware/devices.manifest"},
+  {"schema": "schema/gpufw-result-1.schema.json", "fixture": "tests/fixtures/gpufw-result.sample.json", "format": "json", "command": "gpufw --json fetch"},
+  {"schema": "schema/gpufw-event-1.schema.json", "fixture": "tests/fixtures/gpufw-events.sample.jsonl", "format": "jsonl", "command": "gpufw --jsonl fetch"}
+ ]
+}

@@ -1,0 +1,233 @@
+{
+ "schema": 1,
+ "vendor": "amd",
+ "package": "strix-amdgpu",
+ "version": {
+  "string": "2026.12.1",
+  "major": 2026,
+  "minor": 12,
+  "patch": 1
+ },
+ "revision": "139d861f488ee40fdcdf812927dca8463fdee5af",
+ "install_dir": "amdgpu",
+ "sets": [
+  {
+   "name": "navi33",
+   "files": [
+    {
+     "name": "psp_13_0_7_sos.bin",
+     "size": 248496,
+     "sha256": "94db505fa6482f258c33a0a8d412050f6d843ab4ada368252e988f82f8a26fa8",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/psp_13_0_7_sos.bin"
+    },
+    {
+     "name": "psp_13_0_7_ta.bin",
+     "size": 246784,
+     "sha256": "0b7fc5a0bea6e3559df9791a57ae5a648ec6246679f8f8a6bc27defb2aa7a75e",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/psp_13_0_7_ta.bin"
+    },
+    {
+     "name": "smu_13_0_7.bin",
+     "size": 287080,
+     "sha256": "6046f6379f42b4d3618151eace413d8c076ea374944afb770a8871ad79fcec55",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/smu_13_0_7.bin"
+    },
+    {
+     "name": "gc_11_0_2_pfp.bin",
+     "size": 107968,
+     "sha256": "7fb5ae619395caafda0697310cce04a07e8583035dd517c660d43e45cdbe0dc2",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/gc_11_0_2_pfp.bin"
+    },
+    {
+     "name": "gc_11_0_2_me.bin",
+     "size": 198624,
+     "sha256": "86b48ea19b01a7b5529da3eb1d65f5848b39159f1313c05cddd18feb73dd9651",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/gc_11_0_2_me.bin"
+    },
+    {
+     "name": "gc_11_0_2_mec.bin",
+     "size": 272720,
+     "sha256": "eabe3bcfd2dc3520cec7f2205b5666c2e2ef4b5aeda0ac6c02b456b3794d10d7",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/gc_11_0_2_mec.bin"
+    },
+    {
+     "name": "gc_11_0_2_rlc.bin",
+     "size": 178848,
+     "sha256": "b43eb2fd0600f50a1a5796bc9983d6b39b5c20960234920f5e89cb362193e0b8",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/gc_11_0_2_rlc.bin"
+    },
+    {
+     "name": "gc_11_0_2_imu.bin",
+     "size": 132352,
+     "sha256": "9befca62b0b0cfd252c3df4a9edca295526f4d43821cd99a6326454995a6ca2d",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/gc_11_0_2_imu.bin"
+    },
+    {
+     "name": "gc_11_0_2_mes_2.bin",
+     "size": 202112,
+     "sha256": "ba078ce093244ac5e086d5968e912cb70676212f3557b164691f62660047d4bb",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/gc_11_0_2_mes_2.bin"
+    },
+    {
+     "name": "gc_11_0_2_mes1.bin",
+     "size": 172256,
+     "sha256": "ac0db48108090dd64b0f1dd6f9c6fe4e6912ea17432914ec1fc5aaba8be5e4dc",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/gc_11_0_2_mes1.bin"
+    },
+    {
+     "name": "sdma_6_0_2.bin",
+     "size": 34560,
+     "sha256": "16c374344d2894da751f7028f9ec1f7520035fa9548d8c750d99a00a4afa86c7",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/sdma_6_0_2.bin"
+    },
+    {
+     "name": "vcn_4_0_4.bin",
+     "size": 403856,
+     "sha256": "5633a5212d41e1f3932c1e7e630b1f2c8c4d27bc53ce8149c3be75d1d832053c",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/vcn_4_0_4.bin"
+    },
+    {
+     "name": "dcn_3_2_1_dmcub.bin",
+     "size": 232608,
+     "sha256": "3648f36b7d0ffbb0fa29ddb61b5637d8fc837669093b5bb9098bdc69fed5e010",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/dcn_3_2_1_dmcub.bin"
+    }
+   ]
+  },
+  {
+   "name": "strix",
+   "files": [
+    {
+     "name": "psp_14_0_0_toc.bin",
+     "size": 2560,
+     "sha256": "da82e510ba90b3939656ecd2092870e5eef1c1b71ad2a4b776bc9e57bae1f05f",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/psp_14_0_0_toc.bin"
+    },
+    {
+     "name": "psp_14_0_0_ta.bin",
+     "size": 254976,
+     "sha256": "f4a2687e1cd940b016e308bc87b9b840f845526d9ef21147416d89c1c72a7944",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/psp_14_0_0_ta.bin"
+    },
+    {
+     "name": "gc_11_5_0_pfp.bin",
+     "size": 263424,
+     "sha256": "82ccf0265d841351183b011a79422799431f0c11f6d11165d64d7dfe404bda31",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/gc_11_5_0_pfp.bin"
+    },
+    {
+     "name": "gc_11_5_0_me.bin",
+     "size": 263424,
+     "sha256": "338019a1fcdab39729e3f492ffc9f5970c2c81b12c8a4f431494ca28cfdadedf",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/gc_11_5_0_me.bin"
+    },
+    {
+     "name": "gc_11_5_0_mec.bin",
+     "size": 268160,
+     "sha256": "5e022bae6638967d82e2b1077e3024f52bc83b3cb850aa31fba51469c7517c4c",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/gc_11_5_0_mec.bin"
+    },
+    {
+     "name": "gc_11_5_0_rlc.bin",
+     "size": 166528,
+     "sha256": "0dc8b6ef5530a4a53938c8baa0d49cd458607d95233237859fa98d44feb3e985",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/gc_11_5_0_rlc.bin"
+    },
+    {
+     "name": "gc_11_5_0_imu.bin",
+     "size": 132352,
+     "sha256": "469add57cafead90ab1953d6039cd8e39bc50dfd78aa5fd78f019ccf66a0af41",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/gc_11_5_0_imu.bin"
+    },
+    {
+     "name": "gc_11_5_0_mes_2.bin",
+     "size": 266944,
+     "sha256": "f1ba70e8f45f0f1eb1c5a450b766adf5fc4f772c255d49a64682a6577153f5db",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/gc_11_5_0_mes_2.bin"
+    },
+    {
+     "name": "gc_11_5_0_mes1.bin",
+     "size": 238560,
+     "sha256": "c0ae823eb2f3801ba4f0115ff79711ed90a21e224a1f6b430b65ff5496f4225f",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/gc_11_5_0_mes1.bin"
+    },
+    {
+     "name": "sdma_6_1_0.bin",
+     "size": 34560,
+     "sha256": "85f9f3714de68eee74cdf4852d709bc36a5c73a00e943b707bc2ce10d6b7bab4",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/sdma_6_1_0.bin"
+    },
+    {
+     "name": "vcn_4_0_5.bin",
+     "size": 403856,
+     "sha256": "4481b9b377bc7c06727032b826456f3e8b9f896792c696de77f9bf8018b164c9",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/vcn_4_0_5.bin"
+    },
+    {
+     "name": "vpe_6_1_0.bin",
+     "size": 25984,
+     "sha256": "10a900e43e8633bc1ebe03d2d88f9b3e2f96a43c1961b190023fa1d26423a41a",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/vpe_6_1_0.bin"
+    },
+    {
+     "name": "dcn_3_5_dmcub.bin",
+     "size": 522784,
+     "sha256": "3a8b2c5a2381a725ba8e310d4226da3f519de6ce5e46377c920d2b422e15f14d",
+     "optional": false,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/dcn_3_5_dmcub.bin"
+    },
+    {
+     "name": "isp_4_1_1.bin",
+     "size": 3859408,
+     "sha256": "f8ab7f5cf10b732a49774b8ac33b0a95a03ff008db167ce119c2e29c93b80932",
+     "optional": true,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/isp_4_1_1.bin"
+    },
+    {
+     "name": "umsch_mm_4_0_0.bin",
+     "size": 386656,
+     "sha256": "6062fdd774e89251d5990df6bf4eb0cf546ce8e26beae1667bcdbdfc6f93c7f8",
+     "optional": true,
+     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/umsch_mm_4_0_0.bin"
+    }
+   ]
+  }
+ ],
+ "devices": [
+  {
+   "id": "1002:150e",
+   "name": "Radeon 890M (Strix Point)",
+   "set": "strix"
+  },
+  {
+   "id": "1002:7480",
+   "name": "Radeon RX 7600 (Navi 33)",
+   "set": "navi33"
+  }
+ ]
+}

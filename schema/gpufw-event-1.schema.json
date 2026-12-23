@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gpufw-event-1",
+  "version": "1.0",
+  "title": "gpufw --jsonl line, schema 1",
+  "description": "One object per line. A file event per file as it finishes, then one summary event with the same fields as the gpufw-result-1 object minus the files list.",
+  "type": "object",
+  "required": ["schema", "event"],
+  "allOf": [
+    {"if": {"properties": {"event": {"const": "file"}}},
+     "then": {"required": ["set", "name", "action", "ok", "reason", "size", "sha256"]}},
+    {"if": {"properties": {"event": {"const": "summary"}}},
+     "then": {"required": ["tool", "command", "dry_run", "ok", "exit", "root", "install_dir", "revision", "counts"], "not": {"required": ["files"]}}}
+  ],
+  "properties": {
+    "schema": {"const": 1},
+    "event": {"type": "string", "enum": ["file", "summary"]},
+    "set": {"type": "string"},
+    "name": {"type": "string"},
+    "action": {"type": "string", "enum": ["placed", "replaced", "present", "would-place", "would-replace", "skipped-optional", "missing", "bad", "failed"]},
+    "ok": {"type": "boolean"},
+    "reason": {"type": "string", "enum": ["", "bad-sha256", "truncated", "oversize", "fetch-failed", "source-missing", "write-failed", "missing", "optional-absent"]},
+    "size": {"type": "integer"},
+    "sha256": {"type": "string"},
+    "command": {"type": "string"},
+    "exit": {"type": "integer"},
+    "dry_run": {"type": "boolean"},
+    "root": {"type": "string"},
+    "install_dir": {"type": "string"},
+    "revision": {"type": "string"},
+    "error": {"type": "string"},
+    "counts": {"type": "object", "required": ["total", "ok", "failed"],
+      "properties": {"total": {"type": "integer"}, "ok": {"type": "integer"}, "failed": {"type": "integer"}}},
+    "tool": {"type": "object", "required": ["name", "version"],
+      "properties": {"name": {"type": "string"}, "version": {"type": "object", "required": ["string", "major", "minor", "patch"],
+        "properties": {"string": {"type": "string"}, "major": {"type": "integer"}, "minor": {"type": "integer"}, "patch": {"type": "integer"}}}}}
+  }
+}

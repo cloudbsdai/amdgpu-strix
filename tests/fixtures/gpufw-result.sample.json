@@ -1,0 +1,53 @@
+{
+ "command": "fetch",
+ "counts": {
+  "failed": 1,
+  "ok": 2,
+  "total": 3
+ },
+ "dry_run": false,
+ "exit": 1,
+ "files": [
+  {
+   "action": "placed",
+   "name": "gc_a.bin",
+   "ok": true,
+   "reason": "",
+   "set": "strix",
+   "sha256": "0154dc29795e4bfd57dd36c50965c21ec3af57220b8ad2d2765bc0fd1fe625e0",
+   "size": 233
+  },
+  {
+   "action": "failed",
+   "name": "gc_b.bin",
+   "ok": false,
+   "reason": "truncated",
+   "set": "strix",
+   "sha256": "94713eeb835f939ae84656aab0e9e186631acedcd90e12508a314f2d0a38f075",
+   "size": 383
+  },
+  {
+   "action": "skipped-optional",
+   "name": "opt_c.bin",
+   "ok": true,
+   "reason": "optional-absent",
+   "set": "strix",
+   "sha256": "16b22dc94b8a2e67eb26e6e924702774263d0662612a2cd9367ad394fa50b2e9",
+   "size": 84
+  }
+ ],
+ "install_dir": "amdgpu",
+ "ok": false,
+ "revision": "0123456789abcdef0123456789abcdef01234567",
+ "root": "/boot/firmware",
+ "schema": 1,
+ "tool": {
+  "name": "gpufw",
+  "version": {
+   "major": 2026,
+   "minor": 12,
+   "patch": 1,
+   "string": "2026.12.1"
+  }
+ }
+}

@@ -102,6 +102,25 @@ The module build is reproducible: build paths are mapped to fixed names, so two 
 If the kernel is updated, the installed module no longer matches: `load` refuses and tells you
 to run the installer again.
 
+## gpufw: the firmware fetcher
+
+`tools/gpufw` fetches, verifies and installs the firmware named by a sha256-pinned manifest
+(`firmware/gpufw-manifest.json`, written from `firmware/devices.manifest` by `gpufw convert`; never
+typed by hand). The firmware is never in this repository or the package: each file is downloaded,
+checked against its pinned size and hash, and moved into `/boot/firmware/amdgpu` with one rename, so
+a refused file leaves nothing behind and a second run changes nothing.
+
+    gpufw --id 1002:150e -n fetch        # resolve the Strix set, change nothing
+    doas gpufw --id 1002:150e fetch      # fetch, verify, install
+    gpufw --id 1002:150e verify --json   # check what is installed
+    gpufw fetch --jsonl                  # one line per file, then a summary
+
+Every failure has a named reason (`bad-sha256`, `truncated`, `oversize`, `fetch-failed`,
+`source-missing`, `write-failed`, `bad-manifest`, `no-manifest`; `verify` also says `missing` and `optional-absent`); the exit status is 0 done, 1 a file or the manifest
+failed its check, 2 wrong use, 3 the firmware could not be had, 4 another run holds the lock.
+`--from DIR` installs from a directory when there is no network. The manifest shape is in
+`schema/gpufw-manifest-1.schema.json` and is the same for every GPU vendor; see `man gpufw`.
+
 ## Layout
 
 | Path | What is in it |
@@ -111,7 +130,8 @@ to run the installer again.
 | `overlay/` | the drm-kmod patch series the module build applies (`patches/`, `series`) and the port pin bump (`drm_v6.12.110_2`) with how to apply it |
 | `firmware/` | the device and firmware manifest (written by `tools/gen-manifest.sh`; hashes only, firmware itself is never stored here), the public key the prebuilt index is verified with (`prebuilt.pub`), the build pins, the loader-settings table and the panel-check patterns |
 | `devd/`, `rc.d/` | the devd rule and the rc script the installer puts in place |
-| `man/` | `strix-amdgpu(8)` |
+| `schema/` | the JSON Schemas of the firmware manifest and of the `gpufw` output (`samples.json` names a captured sample for each) |
+| `man/` | `strix-amdgpu(8)`, `gpufw(8)` |
 | `tests/` | positive and negative tests for every tool; `make test` runs them all |
 | `docs/` | the plan, the power-save design and test matrix, the base update, the backport list, the licence audit and the build evidence; indexed in `docs/README.md` |
 

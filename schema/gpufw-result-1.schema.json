@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "gpufw-result-1",
+  "version": "1.0",
+  "title": "gpufw --json output, schema 1",
+  "type": "object",
+  "required": ["schema", "tool", "command", "dry_run", "ok", "exit", "root", "install_dir", "revision", "files", "counts"],
+  "properties": {
+    "schema": {"const": 1},
+    "tool": {"$ref": "#/$defs/tool"},
+    "command": {"type": "string"},
+    "dry_run": {"type": "boolean"},
+    "ok": {"type": "boolean"},
+    "exit": {"type": "integer"},
+    "root": {"type": "string"},
+    "install_dir": {"type": "string"},
+    "revision": {"type": "string"},
+    "files": {"type": "array", "items": {"$ref": "#/$defs/file"}},
+    "counts": {"type": "object", "required": ["total", "ok", "failed"],
+      "properties": {"total": {"type": "integer"}, "ok": {"type": "integer"}, "failed": {"type": "integer"}}},
+    "error": {"type": "string"}
+  },
+  "$defs": {
+    "tool": {"type": "object", "required": ["name", "version"],
+      "properties": {"name": {"type": "string"}, "version": {"$ref": "#/$defs/version"}}},
+    "version": {"type": "object", "required": ["string", "major", "minor", "patch"],
+      "properties": {"string": {"type": "string"}, "major": {"type": "integer"}, "minor": {"type": "integer"}, "patch": {"type": "integer"}}},
+    "file": {"type": "object", "required": ["set", "name", "action", "ok", "reason", "size", "sha256"],
+      "properties": {
+        "set": {"type": "string"},
+        "name": {"type": "string"},
+        "action": {"type": "string", "enum": ["placed", "replaced", "present", "would-place", "would-replace", "skipped-optional", "missing", "bad", "failed"]},
+        "ok": {"type": "boolean"},
+        "reason": {"type": "string", "enum": ["", "bad-sha256", "truncated", "oversize", "fetch-failed", "source-missing", "write-failed", "missing", "optional-absent"]},
+        "size": {"type": "integer"},
+        "sha256": {"type": "string"}
+      }}
+  }
+}
