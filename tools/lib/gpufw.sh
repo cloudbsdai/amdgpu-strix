@@ -42,7 +42,11 @@ gpufw_run() {
 	[ -z "$GPUFW_FETCHER" ] || set -- --fetcher "$GPUFW_FETCHER" "$@"
 	[ "$GPUFW_MANIFEST" = "$GPUFW_DEFAULT_MANIFEST" ] || set -- --manifest "$GPUFW_MANIFEST" "$@"
 	[ "$GPUFW_ROOT" = "$GPUFW_DEFAULT_ROOT" ] || set -- --root "$GPUFW_ROOT" "$@"
-	if [ -n "${GPUFW_TRUSTED:-}" ]; then   # strix-amdgpu itself chose every option of this run (a private staging root)
+	# gpufw refuses --root, --manifest, --fetcher and --from when it runs as root for another user (DOAS_USER or
+	# SUDO_USER set), so a caller cannot steer a root run. The installer's staging call needs a private root
+	# and its own fetcher; strix-amdgpu itself chose every option of that one call, so only there are the two
+	# variables cleared. The hook and boot calls pass installed defaults only and keep them.
+	if [ -n "${GPUFW_TRUSTED:-}" ]; then
 		env -u DOAS_USER -u SUDO_USER "$GPUFW" "$@"
 	else
 		"$GPUFW" "$@"
