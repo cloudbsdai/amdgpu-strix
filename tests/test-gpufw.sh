@@ -29,6 +29,7 @@ gp() { # gp ROOTDIR args...: run gpufw against the fixture manifest and the fake
 	$GPUFW --manifest "$MAN" --root "$r" --fetcher "$FETCHER" "$@"
 }
 leftovers() { if find "$1" -name '.gpufw*' ! -name '.gpufw.lock' | grep -q .; then return 1; fi; return 0; }
+leftovers_all() { [ -z "$(find "$1" -mindepth 1 ! -name .gpufw.lock 2>/dev/null)" ]; }
 sha() { if command -v sha256 >/dev/null 2>&1; then sha256 -q "$1"; else sha256sum "$1" | cut -d' ' -f1; fi; }
 mkdir -p "$W/pristine"; cp "$FIX/src/"* "$W/pristine/"
 restore() { rm -rf "$FIX/src"; mkdir -p "$FIX/src"; cp "$W/pristine/"* "$FIX/src/"; }
@@ -349,6 +350,38 @@ done
 for s in manifest result event; do
 	$PY -c 'import json,sys; json.load(open(sys.argv[1]))' "$root/schema/gpufw-$s-1.schema.json" >/dev/null 2>&1 && ok "schema-$s-is-json" || bad "schema-$s-is-json"
 done
+
+# ---- merge-review hold: an oversize download, a generic convert, a manifest beside the tool, an unsearchable directory ----
+# a source far larger than its pin, through the real fetch(1): oversize, and nothing is left in the directory
+if command -v fetch >/dev/null 2>&1; then
+	rm -rf "$W/big"; mkdir -p "$W/big"
+	$PY "$here/py/gpufw_bigsource.py" "$W/big"
+	$GPUFW --manifest "$W/big/m.json" --root "$W/big/r" fetch --json >"$W/big/o.json" 2>/dev/null; rc=$?
+	if [ $rc -eq 1 ] && [ "$(reason "$W/big/o.json" a.bin)" = "failed oversize" ]; then ok real-fetch-oversize-named-oversize; else bad "real-fetch-oversize-named-oversize $rc $(reason "$W/big/o.json" a.bin)"; fi
+	check real-fetch-oversize-leaves-nothing leftovers_all "$W/big/r/amdgpu"
+else
+	ok "real-fetch-oversize-named-oversize (skipped: no fetch(1))"; ok "real-fetch-oversize-leaves-nothing (skipped: no fetch(1))"
+fi
+# convert is generic: the vendor, the package and the install directory are options
+$GPUFW convert --vendor nvidia --package nv-pkg --install-dir nvidia "$root/firmware/devices.manifest" >"$W/cv.json" 2>"$W/cv.err"; rc=$?
+if [ $rc -eq 0 ] && [ "$($PY "$here/py/gpufw_get.py" "$W/cv.json" vendor 2>/dev/null)" = nvidia ] && [ "$($PY "$here/py/gpufw_get.py" "$W/cv.json" install_dir 2>/dev/null)" = nvidia ] && [ "$($PY "$here/py/gpufw_get.py" "$W/cv.json" package 2>/dev/null)" = nv-pkg ]; then ok convert-vendor-package-install-dir-options; else bad "convert-vendor-package-install-dir-options $rc"; fi
+$GPUFW convert --install-dir ../x "$root/firmware/devices.manifest" >/dev/null 2>&1; [ $? -ne 0 ] && ok convert-install-dir-refuses-a-path || bad convert-install-dir-refuses-a-path
+$GPUFW convert --vendor "" "$root/firmware/devices.manifest" >/dev/null 2>&1; [ $? -eq 2 ] && ok convert-empty-vendor-is-usage || bad convert-empty-vendor-is-usage
+$GPUFW convert "$root/firmware/devices.manifest" >"$W/cv0.json" 2>/dev/null
+[ "$($PY "$here/py/gpufw_get.py" "$W/cv0.json" vendor 2>/dev/null)" = amd ] && ok convert-defaults-unchanged || bad convert-defaults-unchanged
+# the default manifest is the one beside the tool (<prefix>/share/gpufw/manifest.json), not a fixed /usr/local path
+rm -rf "$W/pfx"; mkdir -p "$W/pfx/sbin" "$W/pfx/share/gpufw"; cp "$root/tools/gpufw" "$W/pfx/sbin/gpufw"; cp "$MAN" "$W/pfx/share/gpufw/manifest.json"
+env -u GPUFW_MANIFEST $PY "$W/pfx/sbin/gpufw" --root "$W/pfx/r" list >"$W/pfx/o" 2>&1; rc=$?
+if [ $rc -eq 0 ] && grep -q gc_a.bin "$W/pfx/o"; then ok default-manifest-is-beside-the-tool; else bad "default-manifest-is-beside-the-tool $rc"; fi
+# an unsearchable directory is bad (cannot be read), never "missing"
+if [ "$(id -u)" -eq 0 ]; then
+	ok "unsearchable-dir-not-missing (skipped: root reads anything)"
+else
+	restore; newroot; gp "$W/r" fetch --set strix >/dev/null 2>&1; chmod 000 "$W/r/amdgpu"
+	gp "$W/r" verify --set strix --json >"$W/us.json" 2>"$W/us.err"; rc=$?
+	chmod 755 "$W/r/amdgpu"
+	if [ $rc -eq 1 ] && [ "$(reason "$W/us.json" gc_a.bin)" = "bad bad-sha256" ] && ! grep -q Traceback "$W/us.err"; then ok unsearchable-dir-not-missing; else bad "unsearchable-dir-not-missing $rc $(reason "$W/us.json" gc_a.bin)"; fi
+fi
 
 # ---- no firmware is committed -------------------------------------------------------------
 n=$(find "$root" \( -path "$root/tests" -o -path "$root/build" -o -path "$root/tmp" -o -path "$root/.git" \) -prune -o -type f \( -name '*.bin' -o -name '*.fw' -o -name '*.ucode' \) -print | wc -l | tr -d ' ')
