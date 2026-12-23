@@ -183,7 +183,7 @@ fw_url() { # fw_url NAME
 	_t=${STRIX_FW_URL:-$(man_fwsource url)}
 	if [ -n "$_t" ]; then
 		_c=$(man_fwsource commit)
-		printf '%s\n' "$_t" | sed -e "s|@COMMIT@|$_c|g" -e "s|@NAME@|$1|g"
+		printf '%s\n' "$_t" | sed -e "s|@COMMIT@|$(sed_escape "$_c")|g" -e "s|@NAME@|$(sed_escape "$1")|g"
 	else
 		echo "$URL/firmware/$1"
 	fi
@@ -208,14 +208,14 @@ EOT
 	GPUFW_ROOT=$_sr; GPUFW_TRUSTED=
 	# each failed file, in manifest order: a required one stops the run with its own message; an optional one
 	# that cannot be had is skipped, unless the installed copy is wrong (then it is refused)
-	sed -n 's/.*"name": "\([^"]*\)", "ok": false, "reason": "\([^"]*\)".*/\1 \2/p' "$WORK/gw.out" > "$WORK/gw.failed"
+	awk -F'\t' '$4 == "fail" { print $1, $3 }' "$WORK/gw.events" > "$WORK/gw.failed"
 	while read _kind _n _s _h; do
 		_why=$(awk -v n="$_n" '$1==n {print $2; exit}' "$WORK/gw.failed")
 		[ -n "$_why" ] || continue
 		if [ "$_kind" = optional ]; then
 			rm -f "$FW_STAGE/$_n"
 			if [ -e "$FWDIR/$_n" ] || [ -L "$FWDIR/$_n" ]; then
-				die 4 "optional firmware $_n in $FWDIR does not match the manifest (expected sha256 $_h) and the source has no good copy; refused" "remove $FWDIR/$_n, or run again with a source that serves the pinned file"
+				die $EXIT_INTEGRITY "optional firmware $_n in $FWDIR does not match the manifest (expected sha256 $_h) and the source has no good copy; refused" "remove $FWDIR/$_n, or run again with a source that serves the pinned file"
 			fi
 			continue
 		fi
@@ -227,10 +227,10 @@ EOT
 	# gpufw checked each file against its own manifest; the line manifest is the other pin and must agree
 	while read _kind _n _s _h; do
 		if [ -f "$FW_STAGE/$_n" ]; then
-			[ "$(size_of "$FW_STAGE/$_n")" = "$_s" ] && [ "$(sha_of "$FW_STAGE/$_n")" = "$_h" ] || die 4 "firmware $_n failed its sha256 check against the device manifest; refused" "report this; the two manifests of the package disagree"
+			[ "$(size_of "$FW_STAGE/$_n")" = "$_s" ] && [ "$(sha_of "$FW_STAGE/$_n")" = "$_h" ] || die $EXIT_INTEGRITY "firmware $_n failed its sha256 check against the device manifest; refused" "report this; the two manifests of the package disagree"
 			{ [ -f "$FWDIR/$_n" ] && [ ! -L "$FWDIR/$_n" ] && [ "$(sha_of "$FWDIR/$_n")" = "$_h" ]; } || FW_NEW="$FW_NEW $_n"
 		elif [ "$_kind" = file ]; then
-			die 4 "firmware $_n is missing after the fetch; refused" "run again"
+			die $EXIT_INTEGRITY "firmware $_n is missing after the fetch; refused" "run again"
 		fi
 	done <<EOT
 $(man_files)
@@ -239,11 +239,11 @@ EOT
 # fw_fetch_die NAME REASON SIZE: the install's refusal for one file gpufw named
 fw_fetch_die() {
 	case $2 in
-	bad-sha256) die 4 "firmware $1 failed its sha256 check; refused" "run again; if it repeats the source is not serving the pinned file" ;;
-	truncated) die 4 "firmware $1 is truncated (expected $3 bytes); refused" "run again; if it repeats the source is damaged" ;;
-	oversize) die 4 "firmware $1 is oversized, larger than the expected $3 bytes; refused" "report this; the source is not serving the pinned file" ;;
-	fetch-failed|source-missing) die 5 "cannot fetch firmware $1 from $(fw_url "$1")" "check the network, or copy the .bin files of the pinned firmware revision to a directory and run: strix-amdgpu firmware --from-dir DIR" ;;
-	*) die 1 "firmware $1 could not be placed ($2)" "run again" ;;
+	bad-sha256) die $EXIT_INTEGRITY "firmware $1 failed its sha256 check; refused" "run again; if it repeats the source is not serving the pinned file" ;;
+	truncated) die $EXIT_INTEGRITY "firmware $1 is truncated (expected $3 bytes); refused" "run again; if it repeats the source is damaged" ;;
+	oversize) die $EXIT_INTEGRITY "firmware $1 is oversized, larger than the expected $3 bytes; refused" "report this; the source is not serving the pinned file" ;;
+	fetch-failed|source-missing) die $EXIT_NETWORK "cannot fetch firmware $1 from $(fw_url "$1")" "check the network, or copy the .bin files of the pinned firmware revision to a directory and run: strix-amdgpu firmware --from-dir DIR" ;;
+	*) die $EXIT_ERROR "firmware $1 could not be placed ($2)" "run again" ;;
 	esac
 }
 fw_place() {
@@ -520,7 +520,6 @@ cmd_load() {
 	[ -f "$STATE/state" ] && [ "$(st_get mode)" = full ] || { feedback "the display driver is not set up." "run the installer again: strix-amdgpu install"; die 3 "not installed" "strix-amdgpu install"; }
 	[ "$HW_CHIP" = "$(st_get chip)" ] || { feedback "the GPU is not the one the driver was installed for ($(st_get chip))." "strix-amdgpu install"; die 3 "device differs from install" "strix-amdgpu install"; }
 	if guard_skip; then return 0; fi
-	if [ -z "$DRYRUN" ] && kld_loaded amdgpu; then note "amdgpu is already loaded"; return 0; fi
 	kernel_key
 	if ! skip_checks; then
 	if [ "$(st_get kernel_k)" != "$K_K" ] || [ "$(st_get kernel_ident)" != "$K_IDENT" ] || [ "$(st_get kernel_arch)" != "$K_ARCH" ]; then
@@ -531,6 +530,7 @@ cmd_load() {
 	[ -f "$_mk" ] && [ "$(sha_of "$_mk")" = "$(st_get kmod_sha256)" ] || { feedback "the installed module is missing or changed." "strix-amdgpu install"; die 4 "module differs from install" "strix-amdgpu install"; }
 	fw_attach
 	fi
+	if [ -z "$DRYRUN" ] && kld_loaded amdgpu; then note "amdgpu is already loaded"; return 0; fi   # a second card is served, nothing is loaded twice
 	[ -n "$DRYRUN" ] || kld_check   # a refusal here must not leave a "loading" guard behind
 	if [ -z "$DRYRUN" ] && ! guard_set loading "amdgpu was being loaded"; then
 		feedback "the boot guard could not be recorded in $STATE, so amdgpu was not loaded." "check that $STATE is writable and has free space, then run: strix-amdgpu load"

@@ -148,9 +148,13 @@ A second run finds the driver loaded and does nothing.
 Run by devd for an AMD display device without a driver.
 Arguments are checked strictly; anything that is not an AMD display device is
 ignored.
-The vendor and device are taken from the event, never a bus address:
-.Li gpufw --id VENDOR:DEVICE fetch --jsonl
-runs for that device, the set is verified, and then the driver loads.
+The vendor and device are taken from the event, never a bus address.
+The order is that of
+.Cm attach
+for that device (verify, one fetch only if a file is wrong and the network is
+up, verify again, then load); a card whose firmware is good causes no fetch.
+When amdgpu is already loaded the firmware of the new card is still verified and
+fetched, and nothing is loaded again.
 A device whose ID has no firmware set is refused once, with the reason
 .Li no-set
 and status 3, and nothing is loaded.

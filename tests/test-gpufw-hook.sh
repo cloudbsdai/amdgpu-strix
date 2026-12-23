@@ -226,6 +226,12 @@ t "attach repairs a file the install had not recorded (0)" rc 0
 run uninstall
 t "uninstall succeeds" rc 0
 t "uninstall leaves no file an attach fetched" same "$(nfiles "$ROOT")" 0
+installed; sed -i '' -e '/gc_11_5_0_me.bin/d' -e '/gc_11_5_0_rlc.bin/d' "$ROOT/var/db/strix-amdgpu/files"; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin" "${ROOT:?}/$FW/gc_11_5_0_rlc.bin" "${T:?}/fwsrc/gc_11_5_0_rlc.bin"
+boot
+t "a fetch that fails for one file (5)" rc 5
+t "a fetch that fails for one file still placed the other" exists "$ROOT/$FW/gc_11_5_0_me.bin"
+run uninstall
+t "uninstall leaves no file of a fetch that failed part way" same "$(nfiles "$ROOT")" 0
 installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; rm -rf "${T:?}/fwcopy"; mkdir "$T/fwcopy"; cp "$SERVER"/firmware/*.bin "$T/fwcopy/"; XENV="STRIX_URL=file://$T/nowhere"
 run --from-dir "$T/fwcopy" load --fetch --auto
 t "load --fetch --from-dir repairs from the directory (0)" rc 0
@@ -267,6 +273,9 @@ t "no bare exit number in gpufw.sh and the shim" not bare_numbers "$SRC/tools/li
 printf '%s\n' "$FWFETCH" > "$T/fwfetch.txt"
 t "the installer's fetch code was found to check" test -s "$T/fwfetch.txt"
 t "no bare exit number in the installer's fetch" not bare_numbers "$T/fwfetch.txt"
+EVENTS=$STAGE/libexec/strix-amdgpu/gpufw-events.py
+printf '%s\n' '{"size": 3, "reason": "bad-sha256", "ok": false, "name": "x.bin", "event": "file", "action": "failed"}' '{"event":"summary","ok":false}' 'not json' '{"name":"y.bin","action":"placed","event":"file","ok":true,"reason":""}' > "$T/events.jsonl"
+t "the events helper reads JSON in any key order and spacing, and skips what is not a file event" same "$(python3 -I -B "$EVENTS" < "$T/events.jsonl" | tr '\t' ',' | tr '\n' ';')" "x.bin,failed,bad-sha256,fail;y.bin,placed,-,ok;"
 t "the manifests unit tests" python3 -I -B "$SRC/tests/py/gpufw_manifests_unit.py"
 
 echo "== results: $PASS passed, $FAILN failed"

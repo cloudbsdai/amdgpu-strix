@@ -14,11 +14,13 @@ FETCH_MAX_BYTES=2147483648   # gpufw's own size limit applies first
 load_provider fetch fetch
 _url=$1
 if [ -n "${STRIX_FW_SRC_TEMPLATE:-}" ]; then
-	_url=$(printf '%s\n' "$STRIX_FW_SRC_TEMPLATE" | sed "s|@NAME@|${1##*/}|g")
+	_url=$(printf '%s\n' "$STRIX_FW_SRC_TEMPLATE" | sed "s|@NAME@|$(sed_escape "${1##*/}")|g")
 fi
 fetch_url "$_url" "$2" "$FETCH_MAX_BYTES"
 _rc=$?
 [ $_rc -eq 0 ] && exit 0
-# a transfer the size limit stopped ends this run the same way, so gpufw names the file oversize
-[ $_rc -gt 128 ] && kill -s XFSZ $$
+# a transfer the size limit stopped (SIGXFSZ) ends this run the same way, so gpufw names the file oversize;
+# any other failure, a signal included, is a failed transfer. The status a shell reports for SIGXFSZ is asked of a shell.
+_size_limit_status=$(sh -c 'kill -s XFSZ $$' >/dev/null 2>&1; echo $?)
+[ $_rc -eq "$_size_limit_status" ] && kill -s XFSZ $$
 exit 1

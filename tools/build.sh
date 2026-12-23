@@ -22,6 +22,7 @@ cp -R "$SRC/tools/providers" "$S/libexec/strix-amdgpu/"
 sed "s|@URL@|$URL|" "$SRC/tools/lib/lib.sh" > "$S/libexec/strix-amdgpu/lib.sh"
 cp "$SRC/tools/lib/archive.sh" "$S/libexec/strix-amdgpu/archive.sh"
 cp "$SRC/tools/lib/gpufw.sh" "$S/libexec/strix-amdgpu/gpufw.sh"
+cp "$SRC/tools/lib/gpufw-events.py" "$S/libexec/strix-amdgpu/gpufw-events.py"
 cp "$SRC/tools/lib/gpufw-fetch.sh" "$S/libexec/strix-amdgpu/gpufw-fetch.sh"; chmod 755 "$S/libexec/strix-amdgpu/gpufw-fetch.sh"
 if [ -n "${MOCK:-}" ]; then
 	{ awk '$1!="file" && $1!="optional" && $1!="fwsource" && $1!="revision"' "$SRC/firmware/devices.manifest"; echo "revision mock-20260519"; sh "$SRC/tools/mkfw.sh" manifest; } > "$S/share/strix-amdgpu/devices.manifest"
@@ -39,14 +40,17 @@ cp "$SRC/man/strix-amdgpu.8" "$SRC/man/gpufw.8" "$S/share/man/man8/"
 mkdir -p "$S/share/man/man5"; cp "$SRC/man/gpufw.conf.5" "$S/share/man/man5/"
 cp "$SRC/etc/gpufw.conf.sample" "$S/etc/gpufw.conf.sample"
 # gpufw: the firmware fetcher, its pinned manifest (hashes only) and the schemas of its output
-mkdir -p "$S/share/gpufw"
+mkdir -p "$S/share/gpufw/manifests"
+# the amdgpu provider: its manifest is named for it, and gpufw convert is told what the manifest says about it
+PROVIDER=$(sed -n 's/^GPUFW_PROVIDER=\([a-z0-9_-]*\).*/\1/p' "$SRC/tools/lib/gpufw.sh")
+CONVERT_OPTS="--vendor amd --package strix-amdgpu --install-dir amdgpu"
 cp "$SRC/tools/gpufw" "$S/sbin/"; chmod 755 "$S/sbin/gpufw"
 if [ -n "${MOCK:-}" ]; then
 	# the stand-in firmware's manifest, written by gpufw convert from the stand-in line manifest, with a source template
 	{ cat "$S/share/strix-amdgpu/devices.manifest"; echo "fwsource url https://strix.invalid/firmware/@COMMIT@/@NAME@"; } > "$B/mock-devices.manifest"
-	python3 -I -B "$SRC/tools/gpufw" --manifest-version "$V" convert "$B/mock-devices.manifest" > "$S/share/gpufw/manifest.json"
+	python3 -I -B "$SRC/tools/gpufw" --manifest-version "$V" $CONVERT_OPTS convert "$B/mock-devices.manifest" > "$S/share/gpufw/manifests/$PROVIDER.json"
 else
-	cp "$SRC/firmware/gpufw-manifest.json" "$S/share/gpufw/manifest.json"
+	cp "$SRC/firmware/gpufw-manifest.json" "$S/share/gpufw/manifests/$PROVIDER.json"
 fi
 cp "$SRC"/schema/gpufw-*.schema.json "$S/share/gpufw/"
 printf '%s\n' "$V" > "$S/share/strix-amdgpu/VERSION"

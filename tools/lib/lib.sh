@@ -148,6 +148,9 @@ tune_effective() {
 	done
 }
 
+# sed_escape TEXT: TEXT as the replacement part of a sed s||| command (the delimiter, & and the backslash escaped)
+sed_escape() { printf '%s\n' "$1" | sed -e 's/[\\&|]/\\&/g'; }
+
 # ---- JSON ------------------------------------------------------------
 jstr() { printf '"%s"' "$(printf '%s' "$1" | tr '\001-\037\177' ' ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"; }
 jbool() { [ "$1" = 1 ] && printf true || printf false; }

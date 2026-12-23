@@ -1,0 +1,20 @@
+# gpufw-events.py: read the lines of gpufw --jsonl on standard input and print one line per file event:
+# NAME, ACTION, REASON (- when none) and ok or fail, separated by tabs. The shell never reads the JSON itself.
+# SPDX-License-Identifier: BSD-2-Clause
+import json
+import sys
+
+EVENT_FILE = "file"
+NO_REASON = "-"
+OK = "ok"
+FAIL = "fail"
+
+for line in sys.stdin:
+    try:
+        ev = json.loads(line)
+    except ValueError:
+        continue
+    if not isinstance(ev, dict) or ev.get("event") != EVENT_FILE:
+        continue
+    print("\t".join((str(ev.get("name", "")), str(ev.get("action", "")), str(ev.get("reason") or NO_REASON),
+                     OK if ev.get("ok") else FAIL)))

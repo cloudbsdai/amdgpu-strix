@@ -74,15 +74,27 @@ Hashes are copied, never typed.
 The options are:
 .Bl -tag -width Ds
 .It Fl -manifest Ar file
-The manifest to use.
-The default is
-.Pa share/gpufw/manifest.json
-under the prefix the tool is installed in
-.Pq Pa /usr/local/share/gpufw/manifest.json
-for
-.Pa /usr/local/sbin/gpufw ,
-or the environment variable
+The manifest to use, or the environment variable
 .Ev GPUFW_MANIFEST .
+.It Fl -provider Ar name
+Use the manifest of that provider.
+Each vendor's package ships one manifest,
+.Pa share/gpufw/manifests/ Ns Ar provider Ns Pa .json ,
+under the prefix the tool is installed in (the fixed
+.Pa /usr/local/share/gpufw/manifests
+when there is none beside the tool, and always for a root run on behalf of
+another user).
+Without
+.Fl -manifest
+or
+.Fl -provider ,
+.Fl -id
+picks the provider whose manifest lists that device, and when only one
+provider is installed there is nothing to choose.
+With several and nothing to choose by, the command stops with status 2 and
+names them.
+.It Fl -manifests Ar dir
+The directory of provider manifests.
 .It Fl -root Ar dir
 The firmware root, default
 .Pa /boot/firmware .
@@ -90,7 +102,7 @@ The firmware root, default
 Work on one set of files.
 .It Fl -id Ar vendor:device
 Work on the set of this PCI identifier in lower case hex, such as
-.Li 1002:150e .
+.Li abcd:0123 .
 The identifier is resolved from the live device list by the caller, never from a
 bus address.
 Without
@@ -135,11 +147,7 @@ the version of the manifest written, such as 2026.12.1.
 With
 .Cm convert ,
 the vendor, the package and the install directory the manifest names.
-The defaults are
-.Li amd ,
-.Li strix-amdgpu
-and
-.Li amdgpu .
+All three are needed: the tool holds no vendor of its own.
 .It Fl -version
 Print the version of the tool and do nothing else.
 .El
@@ -169,10 +177,7 @@ one
 runs for the files the manifest names;
 .Cm verify
 runs again.
-When devd reports a card, the fetch comes first (a set that is already good
-fetches nothing) and then
-.Cm verify
-runs.
+When devd reports a card the order is the same.
 In both, only a clean verify lets the driver load.
 The card is named by
 .Fl -id
@@ -255,10 +260,10 @@ Nothing is touched.
 .El
 .Sh FILES
 .Bl -tag -width Ds
-.It Pa /usr/local/share/gpufw/manifest.json
-The default manifest.
-.It Pa /boot/firmware/amdgpu
-The default destination for the amdgpu package.
+.It Pa /usr/local/share/gpufw/manifests/ Ns Ar provider Ns Pa .json
+The manifest of a provider.
+.It Pa /boot/firmware/ Ns Ar install_dir
+Where a provider's files go: the install_dir its manifest names.
 .El
 .Sh EXIT STATUS
 .Bl -tag -width Ds

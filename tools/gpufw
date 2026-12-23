@@ -65,20 +65,18 @@ EXIT_OF_REASON = {R_BAD_SHA: EXIT_FAILED, R_TRUNCATED: EXIT_FAILED, R_OVERSIZE: 
 # source has no such file) or anything else (the transfer failed)
 FETCH_NOT_FOUND = 2
 FETCH_CUT_OFF = 3   # (internal) the transfer was stopped by the size limit
-CONVERT_VENDOR = "amd"           # what convert writes unless told otherwise
-CONVERT_PACKAGE = "strix-amdgpu"
-CONVERT_INSTALL_DIR = "amdgpu"
 FETCH_PROGRAM_ABSOLUTE = "/usr/bin/fetch"
 MANIFEST_VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 HTTP_NOT_FOUND = b"Not Found"  # what fetch(1) prints for a 404
 FETCH_TIMEOUT_FACTOR = 2        # a run of the fetcher may take this many times the transfer timeout
 DEFAULT_ROOT = "/boot/firmware"
-MANIFEST_RELATIVE = os.path.join("share", "gpufw", "manifest.json")
-FALLBACK_MANIFEST = "/usr/local/share/gpufw/manifest.json"
-# the manifest of the package this tool belongs to: <prefix>/share/gpufw/manifest.json for <prefix>/sbin/gpufw
-# (the path as it was run, not its link target); the fixed path when there is none there, as in a checkout
-_BESIDE_MANIFEST = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), MANIFEST_RELATIVE)
-DEFAULT_MANIFEST = _BESIDE_MANIFEST if os.path.exists(_BESIDE_MANIFEST) else FALLBACK_MANIFEST
+# One manifest per provider (the package of one vendor's firmware): <prefix>/share/gpufw/manifests/<provider>.json,
+# found beside the tool by the path it was run as (a link is not resolved), or in the fixed installed directory
+# when there is none there (a checkout) or when the run is root for another user.
+MANIFEST_SUBDIR = os.path.join("share", "gpufw", "manifests")
+FIXED_MANIFEST_DIR = "/usr/local/share/gpufw/manifests"
+MANIFEST_SUFFIX = ".json"
+PROVIDER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 DEFAULT_CONFIG = "/usr/local/etc/gpufw.conf"
 DELEGATION_VARS = ("DOAS_USER", "SUDO_USER")
 CONFIG_ENV = "GPUFW_CONFIG"
@@ -223,6 +221,49 @@ def check_version(v, where):
             raise bad_manifest("%s.%s must be a non-negative integer" % (where, k))
 
 
+def manifest_dir(is_delegated, tool_path):
+    """The directory of provider manifests: the fixed installed one for a delegated root run, else the one beside the tool."""
+    beside = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(tool_path))), MANIFEST_SUBDIR)
+    return beside if not is_delegated and os.path.isdir(beside) else FIXED_MANIFEST_DIR
+
+
+def provider_manifests(directory):
+    """{provider: path} of the manifests in the directory."""
+    try:
+        names = sorted(n for n in os.listdir(directory) if n.endswith(MANIFEST_SUFFIX) and PROVIDER_RE.match(n[:-len(MANIFEST_SUFFIX)]))
+    except OSError as e:
+        raise Fail(EXIT_UNAVAILABLE, R_NO_MANIFEST, "cannot read the manifest directory %s: %s (use --manifest FILE, or reinstall the package)" % (directory, e.strerror))
+    return dict((n[:-len(MANIFEST_SUFFIX)], os.path.join(directory, n)) for n in names)
+
+
+def resolve_manifest(args):
+    """The manifest this command uses: --manifest, else the provider named, else the provider whose manifest lists
+    the device of --id, else the only provider there is."""
+    if args.manifest:
+        return args.manifest
+    directory = args.manifests or manifest_dir(delegated(), os.path.abspath(__file__))
+    found = provider_manifests(directory)
+    if args.provider:
+        if not PROVIDER_RE.match(args.provider):
+            raise Fail(EXIT_USAGE, "", "--provider must be a plain name (got %s)" % args.provider)
+        if args.provider not in found:
+            raise Fail(EXIT_UNAVAILABLE, R_NO_MANIFEST, "no provider named %s in %s (it has: %s)" % (args.provider, directory, " ".join(found) or "none"))
+        return found[args.provider]
+    if args.id and ID_RE.match(args.id):
+        listing = [name for name, path in found.items() if any(d["id"] == args.id for d in load_manifest(path)["devices"])]
+        if len(listing) > 1:
+            raise Fail(EXIT_USAGE, "", "device %s is listed by more than one provider (%s): name one with --provider" % (args.id, " ".join(listing)))
+        if listing:
+            return found[listing[0]]
+        if found:
+            raise Fail(EXIT_USAGE, R_NO_SET, "no firmware set for device %s in any provider (%s)" % (args.id, " ".join(found)))
+    if len(found) == 1:
+        return next(iter(found.values()))
+    if not found:
+        raise Fail(EXIT_UNAVAILABLE, R_NO_MANIFEST, "no manifest in %s (use --manifest FILE, or reinstall the package)" % directory)
+    raise Fail(EXIT_USAGE, "", "several providers (%s): name one with --provider, or a device with --id" % " ".join(found))
+
+
 def load_manifest(path):
     try:
         with open(path, "rb") as f:
@@ -301,7 +342,7 @@ def select(m, args):
         return [by_name[args.set]]
     if args.id:
         if not ID_RE.match(args.id):
-            raise Fail(EXIT_USAGE, "", "--id must be vendor:device in lower case hex, such as 1002:150e (got %s)" % args.id)
+            raise Fail(EXIT_USAGE, "", "--id must be vendor:device in lower case hex, such as abcd:0123 (got %s)" % args.id)
         for d in m["devices"]:
             if d["id"] == args.id:
                 return [by_name[d["set"]]]
@@ -642,10 +683,14 @@ commands:
   config     the knobs of the config file: value, default and what each accepts
 
 options:
-  --manifest FILE   the manifest (default %(manifest)s)
+  --manifest FILE   the manifest (GPUFW_MANIFEST); by default the one of the provider (below)
+  --manifests DIR   the directory of provider manifests, one DIR/<provider>.json each (default beside the tool,
+                    else %(manifests)s)
+  --provider NAME   use the manifest of this provider; --id finds it by the device, and with one provider
+                    there is nothing to choose
   --root DIR        the firmware root; files go in DIR/<install_dir> (default %(root)s)
   --set NAME        work on one set
-  --id VENDOR:DEV   work on the set of this PCI id, such as 1002:150e
+  --id VENDOR:DEV   work on the set of this PCI id, such as abcd:0123; it also picks the provider
   --config FILE     the config file (default %(config)s, or GPUFW_CONFIG); see gpufw.conf(5)
   --from DIR        take the files from DIR instead of fetching them
   --fetcher CMD     fetch with CMD URL DEST (exit 0 done, 2 not found, else failed)
@@ -653,13 +698,13 @@ options:
   --json            one JSON object (schema/gpufw-result-1.schema.json)
   --jsonl           one JSON line per file, then a summary (schema/gpufw-event-1.schema.json)
   --manifest-version V  with convert: the version of the manifest written, such as 2026.12.1
-  --vendor V, --package P, --install-dir D  with convert: what the manifest says (default %(cv)s, %(cp)s, %(cd)s)
+  --vendor V, --package P, --install-dir D  with convert: what the manifest says (all three are needed)
   --version         print the tool version
   -h, --help        this text
 
 exit status: 0 done, 1 a file or the manifest failed its check, 2 wrong use,
 3 the firmware or manifest could not be had, 4 another run holds the lock.
-""" % {"manifest": DEFAULT_MANIFEST, "root": DEFAULT_ROOT, "cv": CONVERT_VENDOR, "cp": CONVERT_PACKAGE, "cd": CONVERT_INSTALL_DIR, "config": DEFAULT_CONFIG}
+""" % {"manifests": FIXED_MANIFEST_DIR, "root": DEFAULT_ROOT, "config": DEFAULT_CONFIG}
 
 
 class Parser(argparse.ArgumentParser):
@@ -671,7 +716,9 @@ def parse(argv):
     p = Parser(add_help=False, prog=TOOL)
     p.add_argument("command", nargs="?")
     p.add_argument("file", nargs="?")
-    p.add_argument("--manifest", default=os.environ.get("GPUFW_MANIFEST", DEFAULT_MANIFEST))
+    p.add_argument("--manifest", default=os.environ.get("GPUFW_MANIFEST"))
+    p.add_argument("--manifests")
+    p.add_argument("--provider")
     p.add_argument("--root", default=DEFAULT_ROOT)
     p.add_argument("--config", default=os.environ.get(CONFIG_ENV, DEFAULT_CONFIG))
     p.add_argument("--set")
@@ -682,9 +729,9 @@ def parse(argv):
     p.add_argument("--json", action="store_true")
     p.add_argument("--jsonl", action="store_true")
     p.add_argument("--manifest-version")
-    p.add_argument("--vendor", default=CONVERT_VENDOR)
-    p.add_argument("--package", default=CONVERT_PACKAGE)
-    p.add_argument("--install-dir", default=CONVERT_INSTALL_DIR)
+    p.add_argument("--vendor")
+    p.add_argument("--package")
+    p.add_argument("--install-dir")
     p.add_argument("--version", action="store_true")
     p.add_argument("-h", "--help", action="store_true")
     return p.parse_intermixed_args(argv)
@@ -700,7 +747,7 @@ def check_delegated(args):
     and reads no directory of the caller: the options that would point it elsewhere are refused."""
     if not delegated():
         return
-    for name, given in (("--fetcher", args.fetcher), ("--manifest", args.manifest != DEFAULT_MANIFEST),
+    for name, given in (("--fetcher", args.fetcher), ("--manifest", args.manifest), ("--manifests", args.manifests),
                         ("--root", args.root != DEFAULT_ROOT), ("--config", args.config != DEFAULT_CONFIG),
                         ("--from", args.src_from)):
         if given:
@@ -741,14 +788,14 @@ def main(argv):
             ver = args.manifest_version or VERSION
             for opt, val in (("--vendor", args.vendor), ("--package", args.package), ("--install-dir", args.install_dir)):
                 if not val:
-                    raise Fail(EXIT_USAGE, "", "%s needs a value" % opt)
+                    raise Fail(EXIT_USAGE, "", "convert needs %s (what the manifest says about its vendor, package and install directory)" % opt)
             print(json.dumps(convert(args.file, ver, args.vendor, args.package, args.install_dir), indent=1))
             return EXIT_OK
         args.cfg = read_config(args.config)
         if args.command == "config":
             cmd_config(args, args.cfg, out)
             return EXIT_OK
-        m = load_manifest(args.manifest)
+        m = load_manifest(resolve_manifest(args))
         sets = select(m, args)
         if args.command == "fetch":
             files = cmd_fetch(args, m, sets, out)

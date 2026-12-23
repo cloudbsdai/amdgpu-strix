@@ -105,7 +105,7 @@ to run the installer again.
 ## gpufw: the firmware fetcher
 
 `tools/gpufw` fetches, verifies and installs the firmware named by a sha256-pinned manifest
-(`firmware/gpufw-manifest.json`, written from `firmware/devices.manifest` by `gpufw --manifest-version V convert firmware/devices.manifest`, as the build does; never
+(`firmware/gpufw-manifest.json`, written from `firmware/devices.manifest` by `gpufw --manifest-version V --vendor amd --package strix-amdgpu --install-dir amdgpu convert firmware/devices.manifest`, as the build does; never
 typed by hand). The firmware is never in this repository or the package: each file is downloaded,
 checked against its pinned size and hash, and moved into `/boot/firmware/amdgpu` with one rename, so
 a refused file leaves nothing behind and a second run changes nothing.
@@ -119,13 +119,12 @@ Every failure has a named reason (`bad-sha256`, `truncated`, `oversize`, `fetch-
 `source-missing`, `write-failed`, `bad-manifest`, `no-manifest`, `no-set`, `symlink`, `bad-config`, `fetch-disabled`; `verify` also says `missing` and `optional-absent`); the exit status is 0 done, 1 a file or the manifest
 failed its check, 2 wrong use, 3 the firmware could not be had, 4 another run holds the lock.
 `--from DIR` installs from a directory when there is no network. The manifest shape is in
-`schema/gpufw-manifest-1.schema.json` and is the same for every GPU vendor; see `man gpufw`.
+`schema/gpufw-manifest-1.schema.json` and is the same for every GPU vendor; `gpufw` itself names no vendor: each provider ships its own `share/gpufw/manifests/<provider>.json` (this package is the `amdgpu` provider) and `--id` finds the manifest that lists a device. See `man gpufw`.
 
 ## What happens when a card is installed
 
 Firmware is never in the package and never in `kld_list`: `amdgpu` is loaded by `strix-amdgpu`, and only after
-`gpufw` has verified the firmware of that card. Two things start it. Both end the same way: a clean `gpufw verify`
-is the only thing that lets `kldload` run. They differ in where they begin, as set out below.
+`gpufw` has verified the firmware of that card. Two things start it, and both follow the same order: a clean `gpufw verify` is the only thing that lets `kldload` run.
 
 **At boot** (`rc.d/strix_amdgpu`, which runs `strix-amdgpu attach --auto --wait 60`):
 
@@ -136,13 +135,15 @@ is the only thing that lets `kldload` run. They differ in where they begin, as s
    moved into place. With no network the boot hook stops here and says why (`no-network`).
 3. `gpufw verify` runs again.
 4. Only a clean verify lets `strix-amdgpu` run `kldload amdgpu`. Any failure leaves `amdgpu` unloaded, prints the
-   reason on the console and in syslog, and exits non-zero. A second run finds the driver loaded and does nothing.
+   reason on the console and in syslog, and exits non-zero. A second run verifies the firmware again, finds the driver loaded and loads nothing.
 
 **When a card appears** (`devd/strix-amdgpu.conf`, a rule for an AMD display-class device with no driver): the rule
-runs `strix-amdgpu hook`, which takes the vendor and device ID from the event, runs
-`gpufw --id <vendor>:<device> fetch --jsonl` (a set that is already good fetches nothing), verifies it, and loads. A
-device whose ID has no firmware set in the manifest is refused with one line naming the reason (`no-set`), status 3,
-and nothing is loaded.
+runs `strix-amdgpu hook`, which takes the vendor and device ID from the event and then follows the same order as
+boot for that device (`gpufw --id <vendor>:<device> verify`, one fetch only if a file is wrong and the network is
+up, verify again, then load). A card whose firmware is already good causes no fetch and no network access. If amdgpu
+is already loaded (a second card), its firmware is verified and fetched and nothing is loaded twice. A device whose ID
+has no firmware set in the manifest is refused with one line naming the reason (`no-set`), status 3, and nothing is
+loaded. Whatever either path fetches is recorded with the install, so `strix-amdgpu uninstall` removes it.
 
 The settings of `gpufw` (transfer timeout, size slack, whether it may fetch at all) are in `gpufw.conf`; see
 `man gpufw.conf`. Each has a short list of accepted values and a default, and a value outside it is refused.

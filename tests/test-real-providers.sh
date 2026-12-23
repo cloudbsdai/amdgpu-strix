@@ -270,7 +270,7 @@ t "firmware blobs are not committed" sh -c "! find $SRC -name '*.bin' -not -path
 sh "$SRC/tools/mkfw.sh" files "$UP/$COMMIT"
 cp "$T/gen.manifest" "$SH/devices.manifest"
 # the installer fetches with gpufw, which reads its own manifest: written from the line manifest, as the build does
-python3 -I -B "$SRC/tools/gpufw" convert "$SH/devices.manifest" > "$T/gpufw-gen.json" && cp "$T/gpufw-gen.json" "$T/st/usr/local/share/gpufw/manifest.json"
+python3 -I -B "$SRC/tools/gpufw" convert --vendor amd --package strix-amdgpu --install-dir amdgpu "$SH/devices.manifest" > "$T/gpufw-gen.json" && cp "$T/gpufw-gen.json" "$T/st/usr/local/share/gpufw/manifests/amdgpu.json"
 newroot; run install
 t "install fetches every file from the pinned upstream source (0)" rc 0
 GOODFW=1
@@ -297,7 +297,7 @@ newroot; XENV="STRIX_FW_URL=http://x/@NAME@"; run install
 t "a firmware URL that is plain http is refused (2)" rc 2
 # restore the mock manifest for the rest
 cp "$BUILD/stage/usr/local/share/strix-amdgpu/devices.manifest" "$SH/devices.manifest"
-cp "$BUILD/stage/usr/local/share/gpufw/manifest.json" "$T/st/usr/local/share/gpufw/manifest.json"
+cp "$BUILD/stage/usr/local/share/gpufw/manifests/amdgpu.json" "$T/st/usr/local/share/gpufw/manifests/amdgpu.json"
 
 echo "== 3. loader tunables: first-light defaults, strictly validated"
 newroot; run install

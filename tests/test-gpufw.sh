@@ -401,6 +401,10 @@ gp2 --id 8086:0001 list >"$W/o" 2>&1; rc=$?
 if [ $rc -eq 0 ] && grep -q other_d.bin "$W/o"; then ok provider-chosen-by-the-device-beta; else bad "provider-chosen-by-the-device-beta $rc"; fi
 gp2 list >"$W/o" 2>&1; rc=$?
 if [ $rc -eq 2 ] && grep -q "alpha" "$W/o" && grep -q "beta" "$W/o"; then ok several-providers-need-a-name-and-are-listed; else bad "several-providers-need-a-name-and-are-listed $rc"; fi
+cp "$MAN" "$W/prov/gamma.json"
+gp2 --id 1002:150e list >"$W/o" 2>&1; rc=$?
+if [ $rc -eq 2 ] && grep -q "alpha" "$W/o" && grep -q "gamma" "$W/o" && grep -qi "more than one" "$W/o"; then ok device-in-two-providers-is-refused-and-named; else bad "device-in-two-providers-is-refused-and-named $rc"; fi
+rm -f "$W/prov/gamma.json"
 gp2 --provider beta list >"$W/o" 2>&1; rc=$?
 if [ $rc -eq 0 ] && grep -q other_d.bin "$W/o"; then ok provider-chosen-by-name; else bad "provider-chosen-by-name $rc"; fi
 gp2 --provider nosuch list >"$W/o" 2>&1; rc=$?
