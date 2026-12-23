@@ -17,6 +17,8 @@ check() { # check NAME COMMAND...
 	if "$@" >/dev/null 2>&1; then ok "$n"; else bad "$n"; fi
 }
 GPUFW="python3 -I -B $root/tools/gpufw"
+# what the line manifest of the amdgpu package says about itself; gpufw has no defaults for these
+CONVERT_OPTS="--vendor amd --package strix-amdgpu --install-dir amdgpu"
 PY="python3 -I -B"
 FIX=$W/fix
 $PY "$here/py/gpufw_fixture.py" "$FIX"
@@ -220,7 +222,7 @@ sys.exit(subprocess.call(sys.argv[2:]))
 [ $? -eq 4 ] && ok lock-held-exit-4 || bad "lock-held-exit-4 $(cat "$W/lock.out")"
 
 # ---- convert: the line manifest of this repo becomes a gpufw manifest -----------------------
-$GPUFW convert "$root/firmware/devices.manifest" --manifest-version 2026.12.1 >"$W/conv.json" 2>"$W/conv.err"; rc=$?
+$GPUFW convert $CONVERT_OPTS "$root/firmware/devices.manifest" --manifest-version 2026.12.1 >"$W/conv.json" 2>"$W/conv.err"; rc=$?
 [ $rc -eq 0 ] && ok convert-exit-0 || bad "convert-exit-0 $rc $(cat "$W/conv.err")"
 $PY "$here/py/validate.py" "$root/schema/gpufw-manifest-1.schema.json" "$W/conv.json" >/dev/null 2>&1 && ok convert-valid-schema || bad convert-valid-schema
 want=$(awk '($1=="file" || $1=="optional") && $2=="strix" { print $3, $4, $5 }' "$root/firmware/devices.manifest" | sort)
@@ -236,11 +238,11 @@ grep -q '"1002:150e"' "$W/conv.json" && ok convert-maps-strix-id || bad convert-
 rev=$(awk '$1=="revision" { print $2; exit }' "$root/firmware/devices.manifest")
 grep -q "$rev/amdgpu/gc_11_5_0_pfp.bin" "$W/conv.json" && ok convert-url-pinned-to-revision || bad convert-url-pinned-to-revision
 [ "$($PY "$here/py/gpufw_get.py" "$W/conv.json" version.minor 2>/dev/null)" = "12" ] && ok convert-version-integers || bad convert-version-integers
-$GPUFW convert "$W/nonexistent" >/dev/null 2>&1; [ $? -eq 3 ] && ok convert-absent-input-exit-3 || bad convert-absent-input-exit-3
+$GPUFW convert $CONVERT_OPTS "$W/nonexistent" >/dev/null 2>&1; [ $? -eq 3 ] && ok convert-absent-input-exit-3 || bad convert-absent-input-exit-3
 # the shipped manifest is the conversion of the line manifest: nothing typed by hand
 if [ -f "$root/firmware/gpufw-manifest.json" ]; then
 	sv=$($PY "$here/py/gpufw_get.py" "$root/firmware/gpufw-manifest.json" version.string)
-	$GPUFW convert "$root/firmware/devices.manifest" --manifest-version "$sv" >"$W/conv2.json" 2>&1
+	$GPUFW convert $CONVERT_OPTS "$root/firmware/devices.manifest" --manifest-version "$sv" >"$W/conv2.json" 2>&1
 	cmp -s "$W/conv2.json" "$root/firmware/gpufw-manifest.json" && ok shipped-manifest-is-the-conversion || bad shipped-manifest-is-the-conversion
 	$PY "$here/py/validate.py" "$root/schema/gpufw-manifest-1.schema.json" "$root/firmware/gpufw-manifest.json" >/dev/null 2>&1 && ok shipped-manifest-valid-schema || bad shipped-manifest-valid-schema
 else
@@ -310,13 +312,13 @@ fi
 newroot; gp "$W/r" status --set strix --jsonl >"$W/st.jsonl" 2>/dev/null
 [ "$(wc -l < "$W/st.jsonl" | tr -d ' ')" = 4 ] && ok status-jsonl-per-file-lines || bad status-jsonl-per-file-lines
 # convert takes its options before or after the file; the manifest version must be three numbers
-$GPUFW convert --manifest-version 2026.12.1 "$root/firmware/devices.manifest" >"$W/o" 2>&1; rc=$?
+$GPUFW convert $CONVERT_OPTS --manifest-version 2026.12.1 "$root/firmware/devices.manifest" >"$W/o" 2>&1; rc=$?
 [ $rc -eq 0 ] && ok convert-options-before-file || bad "convert-options-before-file $rc"
-$GPUFW convert "$root/firmware/devices.manifest" --manifest-version "1.2.3
+$GPUFW convert $CONVERT_OPTS "$root/firmware/devices.manifest" --manifest-version "1.2.3
 " >/dev/null 2>&1; [ $? -eq 2 ] && ok convert-manifest-version-no-trailing-newline || bad convert-manifest-version-no-trailing-newline
-$GPUFW convert "$root/firmware/devices.manifest" --manifest-version one.two >/dev/null 2>&1; [ $? -eq 2 ] && ok convert-manifest-version-validated || bad convert-manifest-version-validated
+$GPUFW convert $CONVERT_OPTS "$root/firmware/devices.manifest" --manifest-version one.two >/dev/null 2>&1; [ $? -eq 2 ] && ok convert-manifest-version-validated || bad convert-manifest-version-validated
 printf 'manifest 1\nrevision abc\nfwsource url https://x/@COMMIT@/@NAME@\nfile s a.bin lots 00\n' > "$W/badsize.manifest"
-$GPUFW convert "$W/badsize.manifest" >"$W/o" 2>&1; rc=$?
+$GPUFW convert $CONVERT_OPTS "$W/badsize.manifest" >"$W/o" 2>&1; rc=$?
 [ $rc -eq 1 ] && grep -q 'bad-manifest' "$W/o" && ok convert-bad-size-named || bad "convert-bad-size-named $rc"
 
 # ---- run for another user (doas): the caller cannot steer a root run ---------------------------------
@@ -367,22 +369,48 @@ $GPUFW convert --vendor nvidia --package nv-pkg --install-dir nvidia "$root/firm
 if [ $rc -eq 0 ] && [ "$($PY "$here/py/gpufw_get.py" "$W/cv.json" vendor 2>/dev/null)" = nvidia ] && [ "$($PY "$here/py/gpufw_get.py" "$W/cv.json" install_dir 2>/dev/null)" = nvidia ] && [ "$($PY "$here/py/gpufw_get.py" "$W/cv.json" package 2>/dev/null)" = nv-pkg ]; then ok convert-vendor-package-install-dir-options; else bad "convert-vendor-package-install-dir-options $rc"; fi
 $GPUFW convert --install-dir ../x "$root/firmware/devices.manifest" >/dev/null 2>&1; [ $? -ne 0 ] && ok convert-install-dir-refuses-a-path || bad convert-install-dir-refuses-a-path
 $GPUFW convert --vendor "" "$root/firmware/devices.manifest" >/dev/null 2>&1; [ $? -eq 2 ] && ok convert-empty-vendor-is-usage || bad convert-empty-vendor-is-usage
-$GPUFW convert "$root/firmware/devices.manifest" >"$W/cv0.json" 2>/dev/null
-[ "$($PY "$here/py/gpufw_get.py" "$W/cv0.json" vendor 2>/dev/null)" = amd ] && ok convert-defaults-unchanged || bad convert-defaults-unchanged
-# the default manifest is the one beside the tool (<prefix>/share/gpufw/manifest.json), not a fixed /usr/local path
-rm -rf "$W/pfx"; mkdir -p "$W/pfx/sbin" "$W/pfx/share/gpufw"; cp "$root/tools/gpufw" "$W/pfx/sbin/gpufw"; cp "$MAN" "$W/pfx/share/gpufw/manifest.json"
+$GPUFW convert "$root/firmware/devices.manifest" >"$W/cv0.json" 2>"$W/cv0.err"; rc=$?
+if [ $rc -eq 2 ] && grep -q -- "--vendor" "$W/cv0.err" && [ ! -s "$W/cv0.json" ]; then ok convert-needs-its-vendor-package-and-install-dir; else bad "convert-needs-its-vendor-package-and-install-dir $rc"; fi
+# one manifest per provider: <prefix>/share/gpufw/manifests/<provider>.json, found beside the tool by the path it
+# was run as (a link is not resolved), the fixed installed directory in a checkout
+rm -rf "$W/pfx"; mkdir -p "$W/pfx/sbin" "$W/pfx/share/gpufw/manifests"; cp "$root/tools/gpufw" "$W/pfx/sbin/gpufw"; cp "$MAN" "$W/pfx/share/gpufw/manifests/fixture.json"
 env -u GPUFW_MANIFEST $PY "$W/pfx/sbin/gpufw" --root "$W/pfx/r" list >"$W/pfx/o" 2>&1; rc=$?
 if [ $rc -eq 0 ] && grep -q gc_a.bin "$W/pfx/o"; then ok default-manifest-is-beside-the-tool; else bad "default-manifest-is-beside-the-tool $rc"; fi
-# the default manifest follows the path the tool was run by (a link is not resolved); a checkout has the fixed fallback
-rm -rf "$W/lnk"; mkdir -p "$W/lnk/sbin" "$W/lnk/share/gpufw"; ln -s "$W/pfx/sbin/gpufw" "$W/lnk/sbin/gpufw"; cp "$MAN" "$W/lnk/share/gpufw/manifest.json"
-printf 'not a manifest' > "$W/pfx/share/gpufw/manifest.json"
+rm -rf "$W/lnk"; mkdir -p "$W/lnk/sbin" "$W/lnk/share/gpufw/manifests"; ln -s "$W/pfx/sbin/gpufw" "$W/lnk/sbin/gpufw"; cp "$MAN" "$W/lnk/share/gpufw/manifests/fixture.json"
+printf 'not a manifest' > "$W/pfx/share/gpufw/manifests/fixture.json"
 env -u GPUFW_MANIFEST $PY "$W/lnk/sbin/gpufw" --root "$W/lnk/r" list >"$W/lnk/o" 2>&1; rc=$?
 if [ $rc -eq 0 ] && grep -q gc_a.bin "$W/lnk/o"; then ok default-manifest-follows-the-path-run-by; else bad "default-manifest-follows-the-path-run-by $rc"; fi
 rm -rf "$W/co"; mkdir -p "$W/co"; cp "$root/tools/gpufw" "$W/co/gpufw"
-if [ -e /usr/local/share/gpufw/manifest.json ]; then ok "checkout-uses-the-fixed-fallback (skipped: this host has one)"; else
+if [ -d /usr/local/share/gpufw/manifests ]; then ok "checkout-uses-the-fixed-directory (skipped: this host has one)"; else
 	env -u GPUFW_MANIFEST $PY "$W/co/gpufw" list >"$W/co/o" 2>&1; rc=$?
-	if [ $rc -eq 3 ] && grep -q "/usr/local/share/gpufw/manifest.json" "$W/co/o"; then ok checkout-uses-the-fixed-fallback; else bad "checkout-uses-the-fixed-fallback $rc"; fi
+	if [ $rc -eq 3 ] && grep -q "/usr/local/share/gpufw/manifests" "$W/co/o"; then ok checkout-uses-the-fixed-directory; else bad "checkout-uses-the-fixed-directory $rc"; fi
 fi
+# several providers: a device, a provider name or --manifest chooses; nothing to choose by is a usage error
+rm -rf "$W/prov"; mkdir -p "$W/prov"; cp "$MAN" "$W/prov/alpha.json"
+$PY -I -B -c '
+import json, sys
+m = json.load(open(sys.argv[1]))
+m["package"] = "beta-pkg"; m["install_dir"] = "betafw"
+m["devices"] = [{"id": "8086:0001", "name": "Beta", "set": "other"}]
+json.dump(m, open(sys.argv[2], "w"))' "$MAN" "$W/prov/beta.json"
+gp2() { $GPUFW --manifests "$W/prov" --root "$W/r" "$@"; }
+newroot
+gp2 --id 1002:150e list >"$W/o" 2>&1; rc=$?
+if [ $rc -eq 0 ] && grep -q gc_a.bin "$W/o"; then ok provider-chosen-by-the-device-alpha; else bad "provider-chosen-by-the-device-alpha $rc"; fi
+gp2 --id 8086:0001 list >"$W/o" 2>&1; rc=$?
+if [ $rc -eq 0 ] && grep -q other_d.bin "$W/o"; then ok provider-chosen-by-the-device-beta; else bad "provider-chosen-by-the-device-beta $rc"; fi
+gp2 list >"$W/o" 2>&1; rc=$?
+if [ $rc -eq 2 ] && grep -q "alpha" "$W/o" && grep -q "beta" "$W/o"; then ok several-providers-need-a-name-and-are-listed; else bad "several-providers-need-a-name-and-are-listed $rc"; fi
+gp2 --provider beta list >"$W/o" 2>&1; rc=$?
+if [ $rc -eq 0 ] && grep -q other_d.bin "$W/o"; then ok provider-chosen-by-name; else bad "provider-chosen-by-name $rc"; fi
+gp2 --provider nosuch list >"$W/o" 2>&1; rc=$?
+if [ $rc -eq 3 ] && grep -q "no-manifest" "$W/o" && grep -q "nosuch" "$W/o"; then ok unknown-provider-named; else bad "unknown-provider-named $rc"; fi
+gp2 --provider ../alpha list >/dev/null 2>&1; [ $? -eq 2 ] && ok provider-name-is-not-a-path || bad provider-name-is-not-a-path
+gp2 --id 8086:ffff list >"$W/o" 2>&1; rc=$?
+if [ $rc -eq 2 ] && grep -q "no-set" "$W/o"; then ok device-in-no-provider-is-no-set; else bad "device-in-no-provider-is-no-set $rc"; fi
+$GPUFW --manifests "$W/prov" --manifest "$MAN" --root "$W/r" list >/dev/null 2>&1; [ $? -eq 0 ] && ok manifest-option-still-names-one-file || bad manifest-option-still-names-one-file
+# gpufw holds nothing of any one vendor: no AMD id, name or directory in the tool
+if grep -nEi '1002|150e|amd|strix' "$root/tools/gpufw" | grep -q .; then bad "gpufw-names-no-vendor: $(grep -nEi '1002|150e|amd|strix' "$root/tools/gpufw" | head -3)"; else ok gpufw-names-no-vendor; fi
 # an install directory that is a plain file: its files are missing, not "bad"
 newroot; : > "$W/r/amdgpu"
 gp "$W/r" verify --set strix --json >"$W/nd.json" 2>/dev/null; rc=$?

@@ -77,10 +77,18 @@ echo "== devd rule: a device with a firmware set"
 installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"
 run_event "$FX/devd-event-strix.txt"
 t "the event succeeds" rc 0
-t "gpufw ran for the device the event named" seqhas '--id 1002:150e fetch --jsonl'
+t "gpufw ran for the device the event named" seqhas '--id 1002:150e verify'
 t "the missing file is back" exists "$ROOT/$FW/gc_11_5_0_me.bin"
 t "the driver was loaded once" same "$(loads)" 1
-t "fetch, verify, then load, in that order" same "$(words)" "fetch verify load"
+t "the same order as at boot: verify, fetch, verify, load" same "$(words)" "verify fetch verify load"
+installed
+run_event "$FX/devd-event-strix.txt"
+t "a clean set: the event succeeds" rc 0
+t "a clean set: verify, then load, with no fetch (no network access for a card that is fine)" same "$(words)" "verify load"
+installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; XENV="STRIX_NET_DOWN=1"; run_event "$FX/devd-event-strix.txt"
+t "a missing file and no network: the event is refused (5), named no-network" rc 5
+t "a missing file and no network: the reason is named" has "no-network"
+t "a missing file and no network: no fetch was tried" same "$(words)" "verify"
 
 echo "== devd rule: a device with no firmware set"
 installed
@@ -207,7 +215,59 @@ t "firmware command: repaired (0)" rc 0
 t "firmware command: gpufw fetched" seqhas '^gpufw .*fetch'
 t "firmware command: the file is back" exists "$ROOT/$FW/gc_11_5_0_me.bin"
 t "strix-amdgpu has no firmware fetch of its own" not grep -Eq 'fetch_verified[^#]*firmware|fetch_url "\$\(fw_url' "$SRC/tools/strix-amdgpu"
-t "one manifest: the installed gpufw manifest lists the files of the line manifest" same "$(grep -c '"sha256"' "$STAGE/share/gpufw/manifest.json")" "$(awk '$1=="file"||$1=="optional"' "$STAGE/share/strix-amdgpu/devices.manifest" | wc -l | tr -d ' ')"
+t "one manifest: the installed gpufw manifest lists the files of the line manifest" same "$(grep -c '"sha256"' "$STAGE/share/gpufw/manifests/amdgpu.json")" "$(awk '$1=="file"||$1=="optional"' "$STAGE/share/strix-amdgpu/devices.manifest" | wc -l | tr -d ' ')"
+
+# ---- review hold: uninstall after an attach fetch, --from-dir, a second card, the shim, no vendor in the tool ----
+echo "== attach records what it fetches; --from-dir; a second card"
+nfiles() { find "$1" -type f ! -path '*/var/db/strix-amdgpu/*' | wc -l | tr -d ' '; }
+installed; grep -v 'gc_11_5_0_me.bin' "$ROOT/var/db/strix-amdgpu/files" > "$T/files.new"; cp "$T/files.new" "$ROOT/var/db/strix-amdgpu/files"; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"
+boot
+t "attach repairs a file the install had not recorded (0)" rc 0
+run uninstall
+t "uninstall succeeds" rc 0
+t "uninstall leaves no file an attach fetched" same "$(nfiles "$ROOT")" 0
+installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; rm -rf "${T:?}/fwcopy"; mkdir "$T/fwcopy"; cp "$SERVER"/firmware/*.bin "$T/fwcopy/"; XENV="STRIX_URL=file://$T/nowhere"
+run --from-dir "$T/fwcopy" load --fetch --auto
+t "load --fetch --from-dir repairs from the directory (0)" rc 0
+t "load --fetch --from-dir: the file is back" exists "$ROOT/$FW/gc_11_5_0_me.bin"
+t "load --fetch --from-dir: gpufw took the directory" seqhas '^gpufw .*--from .*fetch'
+installed; boot; XENV=; rm -f "${T:?}/seq.log"; : > "$T/seq.log"
+cat > "$T/event-second.txt" <<'EVT'
+vendor=0x1002
+device=0x7480
+class=0x030000
+EVT
+run_event "$T/event-second.txt"
+t "a second AMD card while amdgpu is loaded: its firmware is verified and fetched (0)" rc 0
+t "a second card: gpufw ran for its device" seqhas '--id 1002:7480 verify'
+t "a second card: its firmware is in place" exists "$ROOT/$FW/gc_11_0_2_pfp.bin"
+t "a second card: the driver is not loaded again" same "$(loads)" 1
+
+echo "== the fetcher shim"
+SHIM=$STAGE/libexec/strix-amdgpu/gpufw-fetch.sh
+shim() { # shim URL: run the shim on URL with the echo provider; DEST is T/shim.out
+	rm -f "$T/shim.out"
+	env STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_FETCH=echo STRIX_ROOT=$T/shimroot $XENV sh "$SHIM" "$1" "$T/shim.out" >/dev/null 2>&1; RC=$?
+}
+mkdir -p "$T/shimroot"
+XENV="STRIX_FW_SRC_TEMPLATE=https://mirror.invalid/fw/@NAME@"; shim 'https://orig.invalid/a&b|c\d.bin'
+t "the shim rewrites an address with the name untouched, whatever characters it has" same "$(cat "$T/shim.out" 2>/dev/null)" 'https://mirror.invalid/fw/a&b|c\d.bin'
+XENV="STRIX_ECHO_STATUS=143"; shim https://x.invalid/a.bin
+t "a transfer ended by a signal other than the size limit is a failed transfer (1), not oversize" rc 1
+SIZE_LIMIT_STATUS=$(sh -c 'kill -s XFSZ $$' >/dev/null 2>&1; echo $?)
+XENV="STRIX_ECHO_STATUS=$SIZE_LIMIT_STATUS"; shim https://x.invalid/a.bin
+t "a transfer cut off by the size limit ends the shim as the size limit would" same "$RC" "$SIZE_LIMIT_STATUS"
+XENV=
+
+echo "== no vendor in the tool, no bare exit numbers in the glue"
+t "the installed gpufw manifest is the provider's own file" exists "$STAGE/share/gpufw/manifests/amdgpu.json"
+bare_numbers() { grep -nE '(die|exit|return) +[2-9][0-9]*( |$)|die +1( |$)' "$@"; }
+FWFETCH=$(sed -n '/^fw_fetch_missing()/,/^fw_place()/p' "$SRC/tools/strix-amdgpu")
+t "no bare exit number in gpufw.sh and the shim" not bare_numbers "$SRC/tools/lib/gpufw.sh" "$SRC/tools/lib/gpufw-fetch.sh"
+printf '%s\n' "$FWFETCH" > "$T/fwfetch.txt"
+t "the installer's fetch code was found to check" test -s "$T/fwfetch.txt"
+t "no bare exit number in the installer's fetch" not bare_numbers "$T/fwfetch.txt"
+t "the manifests unit tests" python3 -I -B "$SRC/tests/py/gpufw_manifests_unit.py"
 
 echo "== results: $PASS passed, $FAILN failed"
 [ "$FAILN" -eq 0 ]
