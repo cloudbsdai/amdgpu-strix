@@ -26,6 +26,7 @@ t() { _d=$1; shift; if "$@"; then PASS=$((PASS + 1)); else FAILN=$((FAILN + 1));
 has() { printf '%s\n' "$OUT" | grep -qF -- "$1"; }
 rc() { [ "$RC" = "$1" ]; }
 exists() { [ -e "$1" ]; }
+absent() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
 same() { [ "$1" = "$2" ]; }
 FW=boot/firmware/amdgpu
 BASEENV="STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_KMOD=mock STRIX_PROVIDER_KLD=fake STRIX_PROVIDER_PANEL=mock STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$KFX/kernel-match.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console STRIX_KLD_LOG=$T/kld.log STRIX_KLD_STATE=$T/kld.state STRIX_SEQ_LOG=$T/seq.log STRIX_PROVIDER_FETCH=fakesrc FAKE_SRC=$T/fwsrc STRIX_PROVIDER_NET=fake STRIX_GPUFW=$SRC/tests/providers/gpufw.trace.sh STRIX_GPUFW_REAL=$STAGE/sbin/gpufw"
@@ -97,6 +98,93 @@ run_event "$FX/devd-event-nonamd.txt"
 t "the rule does not match another vendor" has "does not match"
 t "gpufw never ran" same "$(grep -c '^gpufw' "$T/seq.log")" 0
 t "nothing was loaded" same "$(loads)" 0
+
+# ---- the boot hook: the order is fixed ------------------------------------------------------
+# verify (every file of the device's set is re-hashed); a missing or wrong file triggers one fetch,
+# only with the network up; verify again; only a clean verify lets the driver load.
+RC_SCRIPT=$SRC/rc.d/strix_amdgpu
+rc_args() { sed -n 's|^[[:space:]]*/usr/local/sbin/strix-amdgpu \(.*\)$|\1|p' "$RC_SCRIPT"; }
+boot() { # run the command the rc script runs
+	OUT=$(env $BASEENV $XENV STRIX_ROOT=$ROOT sh -c "$TOOL $(rc_args)" 2>&1); RC=$?
+}
+order_ok() { printf '%s\n' "$1" | awk '{ for (i = 1; i <= NF; i++) if ($i == "load" && (i == 1 || $(i - 1) != "verify")) bad = 1 } END { exit bad }'; }
+refused_quietly() { [ "$(loads)" = 0 ] && ! grep -q "^kldload" "$T/seq.log"; }
+
+echo "== boot hook: a good set"
+installed; boot
+t "a clean set loads (0)" rc 0
+t "verify, then load" same "$(words)" "verify load"
+t "no fetch for a clean set" seqnot ' fetch'
+t "one load" same "$(loads)" 1
+
+echo "== boot hook: a file to repair"
+installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; boot
+t "a missing file: repaired and loaded (0)" rc 0
+t "a missing file: verify, fetch, verify, load" same "$(words)" "verify fetch verify load"
+t "a missing file: it is back" exists "$ROOT/$FW/gc_11_5_0_me.bin"
+installed; printf 'X' | dd of="$ROOT/$FW/gc_11_5_0_me.bin" bs=1 seek=3 conv=notrunc 2>/dev/null; boot
+t "a wrong file (sha256): repaired and loaded (0)" rc 0
+t "a wrong file: verify, fetch, verify, load" same "$(words)" "verify fetch verify load"
+installed; head -c 100 "$ROOT/$FW/gc_11_5_0_me.bin" > "$T/trunc"; cat "$T/trunc" > "$ROOT/$FW/gc_11_5_0_me.bin"; boot
+t "a truncated file: repaired and loaded (0)" rc 0
+t "a truncated file: the repaired file is the pinned one" same "$(sha256 -q "$ROOT/$FW/gc_11_5_0_me.bin")" "$(sha256 -q "$SERVER/firmware/gc_11_5_0_me.bin")"
+installed; echo extra > "$ROOT/$FW/not-in-the-manifest.bin"; echo evil > "$T/fwsrc/not-in-the-manifest.bin"; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; boot
+t "a file outside the manifest: left alone, boot succeeds (0)" rc 0
+t "a file outside the manifest: content untouched" same "$(cat "$ROOT/$FW/not-in-the-manifest.bin")" extra
+
+echo "== boot hook: refusals"
+installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin" "${T:?}/fwsrc/gc_11_5_0_me.bin"; boot
+t "the source lacks a file: refused (5)" rc 5
+t "the source lacks a file: named fetch-failed" has "fetch-failed"
+t "the source lacks a file: names the file" has "gc_11_5_0_me.bin"
+t "the source lacks a file: verify then fetch, no load" same "$(words)" "verify fetch"
+t "the source lacks a file: nothing loaded" refused_quietly
+t "the source lacks a file: the operator is told on the console" grep -q "gc_11_5_0_me.bin" "$T/console"
+installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; XENV="STRIX_NET_DOWN=1"; boot
+t "no network while a file is missing: refused (5)" rc 5
+t "no network: named no-network" has "no-network"
+t "no network: verify only, no fetch tried" same "$(words)" "verify"
+t "no network: nothing loaded" refused_quietly
+installed; printf 'X' | dd of="$ROOT/$FW/gc_11_5_0_me.bin" bs=1 seek=3 conv=notrunc 2>/dev/null; H=$(sha256 -q "$ROOT/$FW/gc_11_5_0_me.bin"); XENV="STRIX_NET_DOWN=1"; boot
+t "no network, a corrupt file: refused (5)" rc 5
+t "no network, a corrupt file: the file is not touched" same "$(sha256 -q "$ROOT/$FW/gc_11_5_0_me.bin")" "$H"
+installed; mv "$ROOT/$FW" "$T/realfw$N"; ln -s "$T/realfw$N" "$ROOT/$FW"; boot
+t "a symlinked firmware directory: refused (4)" rc 4
+t "a symlinked firmware directory: named symlink" has "symlink"
+t "a symlinked firmware directory: nothing loaded" refused_quietly
+installed; OUT=$(env $BASEENV STRIX_UID=1001 sh -c "$TOOL $(rc_args)" 2>&1); RC=$?   # no scratch root: need_root applies, and refuses before anything else
+t "a non-root run: refused (3)" rc 3
+t "a non-root run: says root is needed" has "must run as root"
+t "a non-root run: gpufw never ran" same "$(grep -c '^gpufw' "$T/seq.log")" 0
+t "a non-root run: nothing loaded" refused_quietly
+
+echo "== boot hook: a second run"
+installed; boot; boot
+t "the second run succeeds (0)" rc 0
+t "the second run does not load again" same "$(loads)" 1
+t "the second run says the driver is already loaded" has "already loaded"
+
+echo "== boot hook: amdgpu is never in kld_list; the load never runs before a clean verify"
+not() { ! "$@"; }
+boots_amdgpu() { # boots_amdgpu PATH...: some file under PATH puts amdgpu in kld_list or loads it from loader.conf
+	[ -n "$(find "$@" -type f -exec grep -lE '^[[:space:]]*(kld_list[+]?=.*amdgpu|amdgpu_load=)' {} + 2>/dev/null)" ]
+}
+t "no shipped file puts amdgpu in kld_list or loads it from loader.conf" not boots_amdgpu "$BUILD/stage" "$SRC/rc.d" "$SRC/devd" "$SRC/firmware"
+mkdir -p "$T/bad1" "$T/bad2" "$T/bad3"
+printf 'kld_list="i915kms amdgpu"\n' > "$T/bad1/rc.conf"; printf 'kld_list+=" amdgpu"\n' > "$T/bad2/rc.conf"; printf 'amdgpu_load="YES"\n' > "$T/bad3/loader.conf"
+t "the check catches kld_list=" boots_amdgpu "$T/bad1"
+t "the check catches kld_list+=" boots_amdgpu "$T/bad2"
+t "the check catches amdgpu_load in loader.conf" boots_amdgpu "$T/bad3"
+t "order check: verify then load is fine" order_ok "verify load"
+t "order check: verify, fetch, verify, load is fine" order_ok "verify fetch verify load"
+t "order check: load before any verify is caught" not order_ok "load verify"
+t "order check: a load after a fetch with no verify is caught" not order_ok "verify fetch load"
+rm -rf "${T:?}/mut"; cp -R "$BUILD/stage" "$T/mut"
+awk '/^\tfw_attach$/ { next } { print } /^\tkld_load \|\|/ { print "\tfw_attach" }' "$TOOL" > "$T/mut/usr/local/sbin/strix-amdgpu"
+installed
+OUT=$(env $BASEENV STRIX_ROOT=$ROOT sh -c "$T/mut/usr/local/sbin/strix-amdgpu $(rc_args)" 2>&1); RC=$?
+t "the mutated tool did load before it verified" same "$(words)" "load verify"
+t "the order check catches the mutated tool" not order_ok "$(words)"
 
 echo "== results: $PASS passed, $FAILN failed"
 [ "$FAILN" -eq 0 ]

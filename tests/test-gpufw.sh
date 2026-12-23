@@ -373,6 +373,20 @@ $GPUFW convert "$root/firmware/devices.manifest" >"$W/cv0.json" 2>/dev/null
 rm -rf "$W/pfx"; mkdir -p "$W/pfx/sbin" "$W/pfx/share/gpufw"; cp "$root/tools/gpufw" "$W/pfx/sbin/gpufw"; cp "$MAN" "$W/pfx/share/gpufw/manifest.json"
 env -u GPUFW_MANIFEST $PY "$W/pfx/sbin/gpufw" --root "$W/pfx/r" list >"$W/pfx/o" 2>&1; rc=$?
 if [ $rc -eq 0 ] && grep -q gc_a.bin "$W/pfx/o"; then ok default-manifest-is-beside-the-tool; else bad "default-manifest-is-beside-the-tool $rc"; fi
+# the default manifest follows the path the tool was run by (a link is not resolved); a checkout has the fixed fallback
+rm -rf "$W/lnk"; mkdir -p "$W/lnk/sbin" "$W/lnk/share/gpufw"; ln -s "$W/pfx/sbin/gpufw" "$W/lnk/sbin/gpufw"; cp "$MAN" "$W/lnk/share/gpufw/manifest.json"
+printf 'not a manifest' > "$W/pfx/share/gpufw/manifest.json"
+env -u GPUFW_MANIFEST $PY "$W/lnk/sbin/gpufw" --root "$W/lnk/r" list >"$W/lnk/o" 2>&1; rc=$?
+if [ $rc -eq 0 ] && grep -q gc_a.bin "$W/lnk/o"; then ok default-manifest-follows-the-path-run-by; else bad "default-manifest-follows-the-path-run-by $rc"; fi
+rm -rf "$W/co"; mkdir -p "$W/co"; cp "$root/tools/gpufw" "$W/co/gpufw"
+if [ -e /usr/local/share/gpufw/manifest.json ]; then ok "checkout-uses-the-fixed-fallback (skipped: this host has one)"; else
+	env -u GPUFW_MANIFEST $PY "$W/co/gpufw" list >"$W/co/o" 2>&1; rc=$?
+	if [ $rc -eq 3 ] && grep -q "/usr/local/share/gpufw/manifest.json" "$W/co/o"; then ok checkout-uses-the-fixed-fallback; else bad "checkout-uses-the-fixed-fallback $rc"; fi
+fi
+# an install directory that is a plain file: its files are missing, not "bad"
+newroot; : > "$W/r/amdgpu"
+gp "$W/r" verify --set strix --json >"$W/nd.json" 2>/dev/null; rc=$?
+if [ $rc -eq 1 ] && [ "$(reason "$W/nd.json" gc_a.bin)" = "missing missing" ]; then ok install-dir-that-is-a-file-means-missing; else bad "install-dir-that-is-a-file-means-missing $rc $(reason "$W/nd.json" gc_a.bin)"; fi
 # an unsearchable directory is bad (cannot be read), never "missing"
 if [ "$(id -u)" -eq 0 ]; then
 	ok "unsearchable-dir-not-missing (skipped: root reads anything)"
@@ -382,6 +396,24 @@ else
 	chmod 755 "$W/r/amdgpu"
 	if [ $rc -eq 1 ] && [ "$(reason "$W/us.json" gc_a.bin)" = "bad bad-sha256" ] && ! grep -q Traceback "$W/us.err"; then ok unsearchable-dir-not-missing; else bad "unsearchable-dir-not-missing $rc $(reason "$W/us.json" gc_a.bin)"; fi
 fi
+
+
+# ---- links: a link is never a good file, and the directory is not read or written through one ----
+newroot; gp "$W/r" fetch --set strix >/dev/null 2>&1
+D=$W/r/amdgpu
+rm -f "$D/gc_a.bin"; ln -s "$D/gc_b.bin" "$D/gc_a.bin"
+gp "$W/r" verify --set strix --json >"$W/v.json" 2>/dev/null; rc=$?
+if [ $rc -eq 1 ] && [ "$(reason "$W/v.json" gc_a.bin)" = "bad symlink" ]; then ok verify-symlinked-file-named; else bad "verify-symlinked-file-named $rc $(reason "$W/v.json" gc_a.bin)"; fi
+$PY "$here/py/validate.py" "$root/schema/gpufw-result-1.schema.json" "$W/v.json" >/dev/null 2>&1 && ok verify-symlink-json-valid-schema || bad verify-symlink-json-valid-schema
+gp "$W/r" fetch --set strix >/dev/null 2>&1; rc=$?
+if [ $rc -eq 0 ] && [ ! -L "$D/gc_a.bin" ] && [ "$(sha "$D/gc_a.bin")" = "$(sha "$FIX/src/gc_a.bin")" ]; then ok fetch-replaces-symlinked-file; else bad "fetch-replaces-symlinked-file $rc"; fi
+newroot; mkdir -p "$W/elsewhere"; ln -s "$W/elsewhere" "$W/r/amdgpu"
+gp "$W/r" fetch --set strix >"$W/o" 2>&1; rc=$?
+if [ $rc -eq 1 ] && grep -q "symlink" "$W/o" && [ -z "$(ls "$W/elsewhere")" ]; then ok fetch-symlinked-dir-refused-named; else bad "fetch-symlinked-dir-refused-named $rc"; fi
+gp "$W/r" verify --set strix >"$W/o" 2>&1; rc=$?
+if [ $rc -eq 1 ] && grep -q "symlink" "$W/o"; then ok verify-symlinked-dir-refused-named; else bad "verify-symlinked-dir-refused-named $rc"; fi
+gp "$W/r" fetch --id 1002:ffff >"$W/o" 2>&1; rc=$?
+if [ $rc -eq 2 ] && grep -q "no-set" "$W/o" && grep -q "1002:ffff" "$W/o"; then ok unknown-id-no-set-named; else bad "unknown-id-no-set-named $rc"; fi
 
 # ---- no firmware is committed -------------------------------------------------------------
 n=$(find "$root" \( -path "$root/tests" -o -path "$root/build" -o -path "$root/tmp" -o -path "$root/.git" \) -prune -o -type f \( -name '*.bin' -o -name '*.fw' -o -name '*.ucode' \) -print | wc -l | tr -d ' ')
