@@ -11,6 +11,7 @@ mkdir -p "$TMPDIR" || exit 1
 d=$(mktemp -d "$TMPDIR/dcfptest.XXXXXX") || exit 1
 trap 'rm -rf "$d"' EXIT
 fail=0
+VIOLATING_FUNCTIONS=5   # the functions of fixtures/dcfp/caller.c that enter floating-point code unguarded
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fail=1; }
 expect() { # name want-status cmd...
@@ -36,12 +37,20 @@ for a in amd64:x86_64:"-mno-sse -mno-mmx -msoft-float" arm64:aarch64:"-mgeneral-
 	"$tool" --json "$o" > "$d/$arch.json" 2>/dev/null
 	expect "$arch json matches the schema" 0 python3 -I "$here/py/validate.py" "$root/docs/schemas/dcfpcheck.schema.json" "$d/$arch.json"
 	n=$(python3 -I -c 'import json,sys; print(len({v["function"] for v in json.load(open(sys.argv[1]))["violations"]}))' "$d/$arch.json")
-	if [ "$n" = 5 ]; then ok "$arch json lists 5 violating functions"; else bad "$arch json violating functions $n, want 5"; fi
-	printf '# audited entries\nunguarded checked by hand\n' > "$d/audit1.txt"
-	printf 'unguarded x\ntail_unguarded x\none_path_unguarded x\nswitch_unguarded x\nbit_branch_unguarded x\n' > "$d/audit3.txt"
+	if [ "$n" = "$VIOLATING_FUNCTIONS" ]; then ok "$arch json lists $VIOLATING_FUNCTIONS violating functions"; else bad "$arch json violating functions $n, want $VIOLATING_FUNCTIONS"; fi
+	printf '# audited entries\n*:unguarded checked by hand\n' > "$d/audit1.txt"
+	printf '*:unguarded x\ncaller.o:tail_unguarded x\n*:one_path_unguarded x\n*:switch_unguarded x\n*:bit_branch_unguarded x\n' > "$d/audit3.txt"
 	expect "$arch partial audit still exits 2" 2 "$tool" --audited "$d/audit1.txt" "$o"
 	expect "$arch full audit exits 0" 0 "$tool" --audited "$d/audit3.txt" "$o"
 	expect "$arch missing audit file" 1 "$tool" --audited "$d/none.txt" "$o"
+	printf 'unguarded x\n' > "$d/audit-bare.txt"
+	expect "$arch an audited name without an object is refused" 1 "$tool" --audited "$d/audit-bare.txt" "$o"
+	printf 'other.o:unguarded x\n*:tail_unguarded x\n*:one_path_unguarded x\n*:switch_unguarded x\n*:bit_branch_unguarded x\n' > "$d/audit-other.txt"
+	expect "$arch an audit entry for another object does not waive" 2 "$tool" --audited "$d/audit-other.txt" "$o"
+	"$tool" --audited "$d/audit3.txt" "$o" > "$d/$arch.audited.txt" 2>&1
+	for f in unguarded tail_unguarded one_path_unguarded switch_unguarded bit_branch_unguarded; do
+		if grep -Eq "^audited +$arch +caller.o +$f " "$d/$arch.audited.txt"; then ok "$arch the table lists the waived $f"; else bad "$arch the table does not list the waived $f"; fi
+	done
 	expect "$arch only the guarded object passes" 0 "$tool" "$o/fp.o"
 	rm -f "$o/caller.o"
 	clang --target=$tgt-unknown-freebsd16.0 $cflags $nofp -o "$o/caller.o" -DONLY_GUARDED -x c - <<'SRC'
@@ -68,6 +77,16 @@ if clang --target=x86_64-unknown-freebsd16.0 -O2 -fPIE -ffunction-sections -ffre
 	if grep -Eq " fpimm +indirect " "$d/taken-imm.txt"; then ok "amd64 a function named by an instruction with an immediate (addend -8) is indirect"; else bad "amd64 addend -8: fpimm is not indirect: $(cat "$d/taken-imm.txt")"; fi
 	if grep -Eq " fpctl2 +root " "$d/taken-imm.txt"; then ok "amd64 addend -8: the unreferenced control stays a root"; else bad "amd64 addend -8: the control is not a root: $(cat "$d/taken-imm.txt")"; fi
 else bad "amd64 compile taken_imm.c"; fi
+# the last instruction of a function: its length is read from the disassembly, not guessed
+o=$d/lastinsn; mkdir -p "$o"
+if clang --target=x86_64-unknown-freebsd16.0 -O2 -ffreestanding -c -o "$o/l.o" "$here/fixtures/dcfp/lastinsn.c"; then
+	"$tool" --all "$o" > "$d/lastinsn.txt" 2>&1
+	if grep -Eq " fpa_local +ok " "$d/lastinsn.txt"; then ok "amd64 a jmp that ends its function names the function it jumps to"; else bad "amd64 last-instruction jmp: fpa_local is not called: $(cat "$d/lastinsn.txt")"; fi
+	if grep -Eq " fpb_local +root " "$d/lastinsn.txt"; then ok "amd64 last-instruction jmp: the neighbour stays a root"; else bad "amd64 last-instruction jmp: fpb_local is not a root: $(cat "$d/lastinsn.txt")"; fi
+else bad "amd64 compile lastinsn.c"; fi
+expect "unit tests of the relocation resolution" 0 python3 -I -B "$here/py/dcfp_scan_unit.py"
+n=$(grep -E '"(call|jump|cond|ret|tail)"' "$root/tools/lib/dcfp_scan.py" | grep -v 'startswith\|_X86_RET\|_A64_RET' | wc -l | tr -d ' ')
+if [ "$n" = 5 ]; then ok "the instruction and edge kinds are named constants"; else bad "bare kind strings in dcfp_scan.py: $n lines, want the 5 constant definitions"; fi
 expect "no arguments" 1 "$tool"
 expect "missing object" 1 "$tool" "$d/absent.o"
 : > "$d/empty.o"
