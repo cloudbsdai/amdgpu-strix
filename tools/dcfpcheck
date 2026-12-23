@@ -84,19 +84,32 @@ def enters_requiring(f, index, req):
                for name, _addr, depth, _kind in f.edges)
 
 
+ANY_OBJECT = "*"
+
+
 def read_audited(path):
-    """Function names a person verified are entered inside a region by their
-    callers (function-pointer entries); one name per line, then the reason."""
-    names = set()
+    """Functions a person verified are entered inside a region by their callers (function-pointer
+    entries): one OBJECT:FUNCTION per line, then the reason. OBJECT is the object file name, or * for the
+    function of that name in any object; a bare function name is refused, so a waiver names where it applies."""
+    entries = set()
     try:
         with open(path, encoding="utf-8") as fh:
-            for line in fh:
+            for n, line in enumerate(fh, 1):
                 words = line.split()
-                if words and not words[0].startswith("#"):
-                    names.add(words[0])
+                if not words or words[0].startswith("#"):
+                    continue
+                obj, sep, func = words[0].partition(":")
+                if not sep or not obj or not func:
+                    die("%s:%d: %r must be OBJECT:FUNCTION (OBJECT may be %s for any object)" % (path, n, words[0], ANY_OBJECT))
+                entries.add((obj, func))
     except OSError as e:
         die("%s: %s" % (path, e))
-    return names
+    return entries
+
+
+def is_audited(audited, violation):
+    return ((violation["object"], violation["function"]) in audited
+            or (ANY_OBJECT, violation["function"]) in audited)
 
 
 def analyse(objs):
@@ -128,7 +141,7 @@ def analyse(objs):
     return violations, rows
 
 
-def render_table(violations, rows, show_all):
+def render_table(violations, waived, rows, show_all):
     out = []
     if violations:
         out.append("%-6s %-32s %-40s %-36s %-8s %s" % ("ARCH", "OBJECT", "FUNCTION", "CALLEE", "OFFSET", "KIND"))
@@ -137,6 +150,11 @@ def render_table(violations, rows, show_all):
                                                            v["callee"], v["offset"], v["kind"]))
     else:
         out.append("no unguarded entry into floating-point code")
+    if waived:
+        out.append("%-8s %-6s %-32s %-40s %-36s %-8s %s" % ("AUDITED", "ARCH", "OBJECT", "FUNCTION", "CALLEE", "OFFSET", "KIND"))
+        for v in waived:
+            out.append("%-8s %-6s %-32s %-40s %-36s 0x%-6x %s" % ("audited", v["arch"], v["object"], v["function"],
+                                                                 v["callee"], v["offset"], v["kind"]))
     if show_all:
         out.append("")
         out.append("%-6s %-32s %-40s %-9s %6s %6s" % ("ARCH", "OBJECT", "FP FUNCTION", "STATUS", "OUT", "IN"))
@@ -146,7 +164,7 @@ def render_table(violations, rows, show_all):
     if violations:
         out.append("Wrap the call in DC_FP_START()/DC_FP_END(), or after checking every caller add the"
                    " function to tools/dcfp-audited.list.")
-    out.append("%d violation(s), %d floating-point function(s)" % (len(violations), len(rows)))
+    out.append("%d violation(s), %d audited, %d floating-point function(s)" % (len(violations), len(waived), len(rows)))
     return "\n".join(out)
 
 
@@ -193,9 +211,10 @@ def main(argv):
     if len({o.arch for o in objs}) > 1:
         die("objects of more than one architecture; pass --arch")
     found, rows = analyse(objs)
-    violations = [v for v in found if v["function"] not in audited]
-    waived = [v for v in found if v["function"] in audited]
+    violations = [v for v in found if not is_audited(audited, v)]
+    waived = [v for v in found if is_audited(audited, v)]
     violations.sort(key=lambda v: (v["object"], v["function"], v["offset"]))
+    waived.sort(key=lambda v: (v["object"], v["function"], v["offset"]))
     rows.sort(key=lambda r: (r["object"], r["function"]))
     if as_json:
         doc = {"schema": SCHEMA,
@@ -206,7 +225,7 @@ def main(argv):
                "violations": violations, "audited": waived, "functions": rows}
         print(json.dumps(doc, indent=1))
     else:
-        print(render_table(violations, rows, show_all))
+        print(render_table(violations, waived, rows, show_all))
     return EXIT_VIOLATIONS if violations else EXIT_OK
 
 

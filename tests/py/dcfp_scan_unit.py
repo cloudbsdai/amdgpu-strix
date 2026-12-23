@@ -49,6 +49,7 @@ def check(name, got, want):
 
 
 obj = S.parse_disassembly("x.o", DISASM)
+S.index_names(obj)
 by = dict((f.name, f) for f in obj.funcs)
 check("the raw bytes do not become the mnemonic", by["lastcall"].insns[0].mnem, "jmp")
 check("an instruction's length is its raw bytes", getattr(by["lastcall"].insns[0], "length", None), LAST_JMP_BYTES)

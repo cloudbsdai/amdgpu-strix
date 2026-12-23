@@ -1,6 +1,8 @@
 # Functions that dcfpcheck reports but whose entry was checked by hand.
-# Format: function name, then the reason. Re-check on every base bump.
-dcn32_populate_dml_pipes_from_context  reached only through res_pool->funcs->populate_dml_pipes from dcn32_fpu.c (a floating-point object, region held by its callers; dc_assert_fp_enabled checks it)
-dcn32_set_det_allocations  called only from dcn32_populate_dml_pipes_from_context (audited above)
-dcn32_determine_det_override  called only from dcn32_set_det_allocations (audited above)
-dml2_top_optimization_test_function_mcache  referenced only as the test_function member in dml_top.c (a floating-point object); run from the dml2 optimization loop under the dml21 wrapper region
+# The object names of the amdgpu build are not in this repository, so every entry below says * (the function of that
+# name in any object) until a real scan names the object: narrow each to OBJECT:FUNCTION then.
+# Format: OBJECT:FUNCTION, then the reason. OBJECT is an object file name, or * for the function in any object. Re-check on every base bump.
+*:dcn32_populate_dml_pipes_from_context  reached only through res_pool->funcs->populate_dml_pipes from dcn32_fpu.c (a floating-point object, region held by its callers; dc_assert_fp_enabled checks it)
+*:dcn32_set_det_allocations  called only from dcn32_populate_dml_pipes_from_context (audited above)
+*:dcn32_determine_det_override  called only from dcn32_set_det_allocations (audited above)
+*:dml2_top_optimization_test_function_mcache  referenced only as the test_function member in dml_top.c (a floating-point object); run from the dml2 optimization loop under the dml21 wrapper region

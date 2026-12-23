@@ -73,12 +73,20 @@ Also list every floating-point function with its status.
 .It Fl -arch Ar arch
 Use only the objects of that architecture.
 .It Fl -audited Ar file
-Read function names, one per line followed by the reason, whose entry a person
-verified is inside a region held by every caller (a function reached through a
-function pointer from floating-point code).
-A violation found in such a function is listed under
+Read the functions, one
+.Ar object : Ns Ar function
+per line followed by the reason, whose entry a person verified is inside a
+region held by every caller (a function reached through a function pointer from
+floating-point code).
+.Ar object
+is the object file name, or
+.Ql *
+for the function of that name in any object; a bare function name is refused.
+A violation found in such a function is listed in the table with the word
 .Dq audited
-in the JSON and not counted.
+in its first column and in the JSON under
+.Dq audited ,
+and is not counted as a violation.
 Lines that start with
 .Ql #
 are comments.

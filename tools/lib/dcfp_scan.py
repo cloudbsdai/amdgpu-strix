@@ -23,8 +23,15 @@ ARCH_AARCH64 = "arm64"
 X86_PCREL_TYPES = ("R_X86_64_PC32", "R_X86_64_PLT32")
 FORMAT_ARCH = (("x86-64", ARCH_X86_64), ("aarch64", ARCH_AARCH64))
 
-KIND_CALL = "call"
+# what an instruction is, for the call graph
+INSN_CALL = "call"
+INSN_JUMP = "jump"
+INSN_COND = "cond"
+INSN_RET = "ret"
+# what an edge of the call graph is
+KIND_CALL = INSN_CALL
 KIND_TAIL = "tail"
+INSN_BRANCHES = (INSN_CALL, INSN_JUMP, INSN_COND)
 
 # Status of one function that holds floating-point or SIMD code.
 ST_OK = "ok"
@@ -48,12 +55,12 @@ _ADDEND = re.compile(r"^(.*?)([+-]0x[0-9a-f]+)?$")
 
 
 class Insn:
-    __slots__ = ("addr", "mnem", "ops", "fp", "kind", "target", "sym")
+    __slots__ = ("addr", "mnem", "ops", "length", "fp", "kind", "target", "sym")
 
-    def __init__(self, addr, mnem, ops):
-        self.addr, self.mnem, self.ops = addr, mnem, ops
+    def __init__(self, addr, mnem, ops, length):
+        self.addr, self.mnem, self.ops, self.length = addr, mnem, ops, length
         self.fp = False
-        self.kind = None      # call, jump, cond, ret, or None
+        self.kind = None      # INSN_CALL, INSN_JUMP, INSN_COND, INSN_RET or None
         self.target = None    # in-section branch target address
         self.sym = None       # callee symbol from a relocation
 
@@ -114,22 +121,22 @@ _A64_RET = ("eret", "brk", "udf")
 
 def _classify_x86(m):
     if m.startswith("call"):
-        return "call"
+        return INSN_CALL
     if m.startswith("jmp"):
-        return "jump"
+        return INSN_JUMP
     if m.startswith(("j", "loop")):
-        return "cond"
-    return "ret" if m in _X86_RET else None
+        return INSN_COND
+    return INSN_RET if m in _X86_RET else None
 
 
 def _classify_a64(m):
     if m == "bl" or m.startswith("blr"):
-        return "call"
+        return INSN_CALL
     if m == "b" or (m.startswith("br") and m != "brk"):
-        return "jump"
+        return INSN_JUMP
     if m.startswith("b.") or m in _A64_COND:
-        return "cond"
-    return "ret" if m.startswith("ret") or m in _A64_RET else None
+        return INSN_COND
+    return INSN_RET if m.startswith("ret") or m in _A64_RET else None
 
 
 def classify(arch, mnem, ops):
@@ -137,7 +144,7 @@ def classify(arch, mnem, ops):
     m = mnem.lower()
     kind = _classify_x86(m) if arch == ARCH_X86_64 else _classify_a64(m)
     found = _TARGET.findall(_ANGLE.sub("", ops))
-    if kind in ("ret", None) or not found or "*" in ops or m.startswith("br"):
+    if kind in (INSN_RET, None) or not found or "*" in ops or m.startswith("br"):
         return kind, None
     return kind, int(found[-1], 16)
 
@@ -145,6 +152,27 @@ def classify(arch, mnem, ops):
 def _strip_comment(arch, text):
     """Drop the trailing comment; '#' starts one on x86 but marks an immediate on arm64."""
     return text.split("#" if arch == ARCH_X86_64 else "//")[0].strip()
+
+
+def _raw_length(raw):
+    """Bytes of an instruction from its raw-bytes column: two hex digits a byte, in groups of one byte (x86) or four (arm64)."""
+    return sum(len(tok) // 2 for tok in raw.split())
+
+
+def _add_insn(arch, path, func, line, m):
+    """Add the instruction on a disassembly line (address, raw bytes, a tab, mnemonic and operands) to func."""
+    raw, _tab, rest = m.group(2).partition("\t")
+    words = rest.split(None, 1)
+    if not words:
+        return
+    length = _raw_length(raw)
+    if length == 0:
+        raise ValueError("%s: no raw bytes in the disassembly at %s" % (path, line.strip()))
+    ops = _strip_comment(arch, words[1]) if len(words) > 1 else ""
+    ins = Insn(int(m.group(1), 16), words[0], ops, length)
+    ins.fp = is_fp(arch, ins.mnem, ins.ops)
+    ins.kind, ins.target = classify(arch, ins.mnem, ins.ops)
+    func.insns.append(ins)
 
 
 def parse_disassembly(path, text):
@@ -162,13 +190,8 @@ def parse_disassembly(path, text):
             obj.funcs.append(cur)
             continue
         m = _INSN.match(line)
-        words = m.group(2).split(None, 1) if m else []
-        if words and cur is not None:
-            ops = _strip_comment(arch, words[1]) if len(words) > 1 else ""
-            ins = Insn(int(m.group(1), 16), words[0], ops)
-            ins.fp = is_fp(arch, ins.mnem, ins.ops)
-            ins.kind, ins.target = classify(arch, ins.mnem, ins.ops)
-            cur.insns.append(ins)
+        if m and cur is not None:
+            _add_insn(arch, path, cur, line, m)
     return obj
 
 
@@ -188,14 +211,11 @@ def parse_relocs(text):
     return out
 
 
-# Longest instruction, in bytes, per architecture.
-INSN_SPAN = {ARCH_X86_64: 15, ARCH_AARCH64: 4}
-
-
 def _extent(f):
+    """Bytes from the function's start to the end of its last instruction, as disassembled."""
     if not f.insns:
         return 1
-    return f.insns[-1].addr - f.start + INSN_SPAN[f.obj.arch]
+    return f.insns[-1].addr - f.start + f.insns[-1].length
 
 
 def _build_lookup(obj):
@@ -235,7 +255,7 @@ def attach_relocs(obj, relocs):
             holder = _func_at(obj, sec, off)
             ins = _insn_at(holder, off) if holder else None
             adj = _field_to_end(holder, ins, off) if rtype in X86_PCREL_TYPES and obj.arch == ARCH_X86_64 else 0
-            if ins is not None and ins.kind in ("call", "jump", "cond"):
+            if ins is not None and ins.kind in INSN_BRANCHES:
                 ins.sym = _resolve(obj, sym, add, adj)
             else:
                 _mark_taken(obj, sym, add, adj)
@@ -246,8 +266,7 @@ def _field_to_end(holder, ins, off):
     (a relative data entry points at its target exactly)."""
     if holder is None or ins is None:
         return 0
-    n = bisect.bisect_right(holder.addrs, ins.addr)
-    end = holder.insns[n].addr if n < len(holder.insns) else holder.start + _extent(holder)
+    end = ins.addr + ins.length
     return end - off if off < end else 0
 
 
@@ -276,9 +295,9 @@ def region_delta(name):
 def _successors(ins, n, index):
     i = ins[n]
     succ = []
-    if i.kind not in ("jump", "ret") and n + 1 < len(ins):
+    if i.kind not in (INSN_JUMP, INSN_RET) and n + 1 < len(ins):
         succ.append(n + 1)
-    if i.kind in ("jump", "cond") and i.sym is None and i.target in index:
+    if i.kind in (INSN_JUMP, INSN_COND) and i.sym is None and i.target in index:
         succ.append(index[i.target])
     return succ
 
@@ -295,7 +314,7 @@ def _initial_state(ins, start):
 
 
 def _out_depth(i, d_in):
-    if i.kind in ("call", "jump") and i.sym:
+    if i.kind in (INSN_CALL, INSN_JUMP) and i.sym:
         return max(0, d_in + region_delta(i.sym))
     return d_in
 
@@ -320,7 +339,7 @@ def _seed_indirect(f, depth):
     predecessor; give it the smallest depth of an indirect jump, then
     follow it like any other code."""
     jumps = [depth[n] for n, i in enumerate(f.insns)
-             if i.kind == "jump" and i.target is None and i.sym is None and depth[n] is not None]
+             if i.kind == INSN_JUMP and i.target is None and i.sym is None and depth[n] is not None]
     if not jumps or None not in depth:
         return depth
     floor = min(jumps)
@@ -329,14 +348,14 @@ def _seed_indirect(f, depth):
 
 def _callee_of(f, i, inside):
     """Name of the function a call or branch leaves to, or None."""
-    if i.kind not in ("call", "jump", "cond"):
+    if i.kind not in INSN_BRANCHES:
         return None
     if i.sym:
         return i.sym
     if i.target is None or i.target in inside:
         return None
     name = _name_at(f, i.target)
-    return name if i.kind == "call" or name != f.name else None
+    return name if i.kind == INSN_CALL or name != f.name else None
 
 
 def analyse_function(f):
@@ -354,7 +373,7 @@ def analyse_function(f):
                 f.fp_in += 1
         callee = _callee_of(f, i, inside)
         if callee and region_delta(callee) == 0:
-            f.edges.append((callee, i.addr, d, KIND_CALL if i.kind == "call" else KIND_TAIL))
+            f.edges.append((callee, i.addr, d, KIND_CALL if i.kind == INSN_CALL else KIND_TAIL))
 
 
 def _name_at(f, addr):
@@ -362,12 +381,17 @@ def _name_at(f, addr):
     return g.name if g else None
 
 
-def read_object(path):
-    text = run_objdump(["-d", "--no-show-raw-insn", path])
-    obj = parse_disassembly(path, text)
+def index_names(obj):
+    """The functions of an object by name (a name can repeat across sections)."""
     obj.by_name = {}
     for f in obj.funcs:
         obj.by_name.setdefault(f.name, []).append(f)
+
+
+def read_object(path):
+    text = run_objdump(["-d", path])
+    obj = parse_disassembly(path, text)
+    index_names(obj)
     attach_relocs(obj, parse_relocs(run_objdump(["-r", path])))
     for f in obj.funcs:
         analyse_function(f)
