@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+# dcfpcheck - check that floating-point and SIMD code in built amdgpu objects
+# is entered only inside a DC_FP_START/DC_FP_END region.
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# Part of the amdgpu Strix Point tooling; see man/dcfpcheck.8.
+#
+# usage: dcfpcheck [--json] [--all] [--arch ARCH] OBJECT-OR-DIRECTORY...
+#
+# Exit status: 0 no unguarded entry, 1 usage or tool error, 2 violations.
+import importlib
+import json
+import os
+import sys
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, os.path.join(HERE, "lib"))
+S = importlib.import_module("dcfp_scan")
+
+PROG = "dcfpcheck"
+VERSION = (1, 0, 0)
+SCHEMA = 1
+EXIT_OK, EXIT_ERROR, EXIT_VIOLATIONS = 0, 1, 2
+USAGE = "usage: dcfpcheck [--json] [--all] [--arch amd64|arm64] [--audited FILE] OBJECT-OR-DIRECTORY..."
+
+
+def die(msg):
+    print("%s: %s" % (PROG, msg), file=sys.stderr)
+    sys.exit(EXIT_ERROR)
+
+
+def gather(paths):
+    files = []
+    for p in paths:
+        if os.path.isdir(p):
+            names = sorted(n for n in os.listdir(p) if n.endswith(".o"))
+            files += [os.path.join(p, n) for n in names]
+        elif os.path.isfile(p):
+            files.append(p)
+        else:
+            die("no such file or directory: %s" % p)
+    if not files:
+        die("no object files given")
+    return files
+
+
+def build_index(objs):
+    """name -> [Func] over every object (functions of the same object first)."""
+    index = {}
+    for o in objs:
+        for f in o.funcs:
+            index.setdefault(f.name, []).append(f)
+    return index
+
+
+def callee_funcs(index, caller, name):
+    cands = index.get(name, [])
+    local = [g for g in cands if g.obj is caller.obj]
+    return local or cands
+
+
+def requires_region(objs, index):
+    """Functions that run FP code outside a region of their own, directly or
+    through a call made outside a region.  The chain runs only through objects
+    built with floating-point code: a caller in any other object is where the
+    violation is reported, so it does not become floating-point code itself."""
+    req = {id(f) for o in objs for f in o.funcs if f.fp_out}
+    changed = True
+    while changed:
+        changed = False
+        for o in objs:
+            if not o.has_fp:
+                continue
+            for f in o.funcs:
+                if id(f) not in req and enters_requiring(f, index, req):
+                    req.add(id(f))
+                    changed = True
+    return req
+
+
+def enters_requiring(f, index, req):
+    return any(depth == 0 and any(id(g) in req for g in callee_funcs(index, f, name))
+               for name, _addr, depth, _kind in f.edges)
+
+
+
+AUDIT_FIELDS = 3   # OBJECT:FUNCTION:CALLEE
+AUDIT_MIN_WORDS = 2   # the entry and at least one word of reason
+
+
+def read_audited(path):
+    """Calls a person verified are made inside a region held by every caller of the function (function-pointer
+    entries): one OBJECT:FUNCTION:CALLEE per line, then the reason (see dcfpcheck(8))."""
+    entries = set()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for n, line in enumerate(fh, 1):
+                words = line.split()
+                if not words or words[0].startswith("#"):
+                    continue
+                parts = words[0].split(":")
+                if len(parts) != AUDIT_FIELDS or not all(parts) or any("*" in part for part in parts):
+                    die("%s:%d: %r must be OBJECT:FUNCTION:CALLEE, naming the object, the function and the callee (no *)" % (path, n, words[0]))
+                if len(words) < AUDIT_MIN_WORDS:
+                    die("%s:%d: %r has no reason: write OBJECT:FUNCTION:CALLEE followed by why the call is safe" % (path, n, words[0]))
+                entries.add(tuple(parts))
+    except OSError as e:
+        die("%s: %s" % (path, e))
+    return entries
+
+
+def audit_key(violation):
+    return (violation["object"], violation["function"], violation["callee"])
+
+
+def is_audited(audited, violation):
+    return audit_key(violation) in audited
+
+
+def stale_entries(audited, found, objs):
+    """Audited entries whose object was scanned and that waive nothing: the call they were written for is gone
+    (or its function moved), and an old entry could later hide a new fault."""
+    scanned = {o.name for o in objs}
+    used = {audit_key(v) for v in found}
+    return sorted(e for e in audited if e[0] in scanned and e not in used)
+
+
+def analyse(objs):
+    index = build_index(objs)
+    req = requires_region(objs, index)
+    called = set()
+    violations, rows = [], []
+    for o in objs:
+        for f in o.funcs:
+            for name, addr, depth, kind in f.edges:
+                for g in callee_funcs(index, f, name):
+                    called.add(id(g))
+                    if depth == 0 and id(g) in req and not o.has_fp:
+                        violations.append({"arch": o.arch, "object": o.name, "function": f.name,
+                                           "callee": g.name, "callee_object": g.obj.name,
+                                           "offset": addr, "kind": kind})
+    for o in objs:
+        for f in o.funcs:
+            if not (f.fp_out or f.fp_in):
+                continue
+            if f.fp_out and id(f) not in called and not f.addr_taken:
+                status = S.ST_ROOT
+            elif f.fp_out and f.addr_taken:
+                status = S.ST_INDIRECT
+            else:
+                status = S.ST_OK
+            rows.append({"arch": o.arch, "object": o.name, "function": f.name,
+                         "fp_unguarded": f.fp_out, "fp_guarded": f.fp_in, "status": status})
+    return violations, rows
+
+
+def render_table(violations, waived, rows, show_all):
+    out = []
+    if violations:
+        out.append("%-6s %-32s %-40s %-36s %-8s %s" % ("ARCH", "OBJECT", "FUNCTION", "CALLEE", "OFFSET", "KIND"))
+        for v in violations:
+            out.append("%-6s %-32s %-40s %-36s 0x%-6x %s" % (v["arch"], v["object"], v["function"],
+                                                           v["callee"], v["offset"], v["kind"]))
+    else:
+        out.append("no unguarded entry into floating-point code")
+    if waived:
+        out.append("%-8s %-6s %-32s %-40s %-36s %-8s %s" % ("AUDITED", "ARCH", "OBJECT", "FUNCTION", "CALLEE", "OFFSET", "KIND"))
+        for v in waived:
+            out.append("%-8s %-6s %-32s %-40s %-36s 0x%-6x %s" % ("audited", v["arch"], v["object"], v["function"],
+                                                                 v["callee"], v["offset"], v["kind"]))
+    if show_all:
+        out.append("")
+        out.append("%-6s %-32s %-40s %-9s %6s %6s" % ("ARCH", "OBJECT", "FP FUNCTION", "STATUS", "OUT", "IN"))
+        for r in rows:
+            out.append("%-6s %-32s %-40s %-9s %6d %6d" % (r["arch"], r["object"], r["function"], r["status"],
+                                                        r["fp_unguarded"], r["fp_guarded"]))
+    if violations:
+        out.append("Wrap the call in DC_FP_START()/DC_FP_END(), or after checking every caller add"
+                   " OBJECT:FUNCTION:CALLEE and the reason to tools/dcfp-audited.list.")
+    out.append("%d violation(s), %d audited, %d floating-point function(s)" % (len(violations), len(waived), len(rows)))
+    return "\n".join(out)
+
+
+def main(argv):
+    as_json = show_all = False
+    only_arch = None
+    audited = set()
+    paths = []
+    args = list(argv)
+    while args:
+        a = args.pop(0)
+        if a in ("-h", "--help"):
+            print(USAGE)
+            return EXIT_OK
+        if a == "--json":
+            as_json = True
+        elif a == "--all":
+            show_all = True
+        elif a == "--arch":
+            if not args or args[0] not in (S.ARCH_X86_64, S.ARCH_AARCH64):
+                die("--arch needs amd64 or arm64")
+            only_arch = args.pop(0)
+        elif a == "--audited":
+            if not args:
+                die("--audited needs a file")
+            audited |= read_audited(args.pop(0))
+        elif a.startswith("-"):
+            die("unknown option: %s" % a)
+        else:
+            paths.append(a)
+    if not paths:
+        print(USAGE, file=sys.stderr)
+        return EXIT_ERROR
+    objs = []
+    for p in gather(paths):
+        try:
+            o = S.read_object(p)
+        except (OSError, ValueError) as e:
+            die("%s: %s" % (p, e))
+        if only_arch is None or o.arch == only_arch:
+            objs.append(o)
+    if not objs:
+        die("no object of the requested architecture")
+    if len({o.arch for o in objs}) > 1:
+        die("objects of more than one architecture; pass --arch")
+    found, rows = analyse(objs)
+    violations = [v for v in found if not is_audited(audited, v)]
+    waived = [v for v in found if is_audited(audited, v)]
+    for obj, func, callee in stale_entries(audited, found, objs):
+        print("note: audited entry %s:%s:%s matched no violation in a scanned object: remove it if the call is gone, correct it if the call still exists, leave it if the other architecture needs it; the exit status is not affected" % (obj, func, callee), file=sys.stderr)
+    violations.sort(key=lambda v: (v["object"], v["function"], v["offset"]))
+    waived.sort(key=lambda v: (v["object"], v["function"], v["offset"]))
+    rows.sort(key=lambda r: (r["object"], r["function"]))
+    if as_json:
+        doc = {"schema": SCHEMA,
+               "version": {"string": "%d.%d.%d" % VERSION, "major": VERSION[0], "minor": VERSION[1],
+                           "patch": VERSION[2]},
+               "arch": objs[0].arch, "objects": len(objs),
+               "region_begin": list(S.REGION_BEGIN), "region_end": list(S.REGION_END),
+               "violations": violations, "audited": waived, "functions": rows}
+        print(json.dumps(doc, indent=1))
+    else:
+        print(render_table(violations, waived, rows, show_all))
+    return EXIT_VIOLATIONS if violations else EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

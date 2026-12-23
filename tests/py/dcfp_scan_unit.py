@@ -1,0 +1,105 @@
+# dcfp_scan_unit.py: unit tests of the relocation resolution in tools/lib/dcfp_scan.py on a written-out
+# disassembly (llvm-objdump -d with the raw bytes) and relocation list; no compiler, no objects.
+# SPDX-License-Identifier: BSD-2-Clause
+import ast
+import importlib.util
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+_SPEC = importlib.util.spec_from_file_location("dcfp_scan", os.path.join(HERE, "..", "..", "tools", "lib", "dcfp_scan.py"))
+S = importlib.util.module_from_spec(_SPEC)
+with open(os.path.join(HERE, "..", "..", "tools", "lib", "dcfp_scan.py"), encoding="utf-8") as _fh:
+    SCAN_SOURCE = _fh.read()
+_SPEC.loader.exec_module(S)
+
+TINY_BYTES = 5          # cvtsi2ss %edi, %xmm0 (4 bytes) and retq (1 byte)
+LAST_JMP_BYTES = 5      # jmp rel32: the relocation field is its last 4 bytes
+RELOC_FIELD_OFFSET = 1
+PCREL_ADDEND = -4
+IMM_ADDEND = -8         # an instruction with a trailing 32-bit immediate
+IMM_FIELD_TO_END = 8
+
+TINY_OFFSET = 0x20      # the target function does not start its section, and a decoy of another section sits at the same offset
+DISASM = """x.o:\tfile format elf64-x86-64
+
+Disassembly of section .text.tiny:
+
+0000000000000020 <tiny_local>:
+      20: f3 0f 2a c7                  \tcvtsi2ss\t%edi, %xmm0
+      24: c3                           \tretq
+
+Disassembly of section .text.decoy:
+
+0000000000000020 <decoy_local>:
+      20: c3                           \tretq
+
+Disassembly of section .text.last:
+
+0000000000000040 <lastcall>:
+      40: e9 00 00 00 00               \tjmp\t0x45 <lastcall+0x5>
+
+Disassembly of section .text.imm:
+
+0000000000000060 <immuse>:
+      60: 81 3d 00 00 00 00 78 56 34 12\tcmpl\t$0x12345678, (%rip)
+"""
+NO_RAW_BYTES = """x.o:\tfile format elf64-x86-64
+
+Disassembly of section .text:
+
+0000000000000000 <f>:
+       0:\tretq
+"""
+
+fails = 0
+
+
+def raises(fn):
+    try:
+        fn()
+    except ValueError:
+        return True
+    return False
+
+
+def check(name, got, want):
+    global fails
+    if got == want:
+        print("ok   %s" % name)
+    else:
+        print("FAIL %s (got %r, want %r)" % (name, got, want))
+        fails += 1
+
+
+obj = S.parse_disassembly("x.o", DISASM)
+S.index_names(obj)
+by = dict((f.name, f) for f in obj.funcs)
+check("the raw bytes do not become the mnemonic", by["lastcall"].insns[0].mnem, "jmp")
+check("an instruction's length is its raw bytes", getattr(by["lastcall"].insns[0], "length", None), LAST_JMP_BYTES)
+check("the last instruction ends the function exactly (no fifteen-byte guess)", S._extent(by["tiny_local"]), TINY_BYTES)
+check("a disassembly line with no raw bytes is refused with a ValueError", raises(lambda: S.parse_disassembly("x.o", NO_RAW_BYTES)), True)
+check("the instruction kinds are the constants the call graph uses", (S.INSN_CALL, S.INSN_JUMP, S.INSN_COND, S.INSN_RET, S.KIND_CALL, S.KIND_TAIL), ("call", "jump", "cond", "ret", "call", "tail"))
+# two of the three "ret" are the instruction mnemonic of the x86 and arm64 tables, not a kind
+check("the kind strings occur in dcfp_scan.py only in their definitions and the mnemonic tables",
+      sorted(n.value for n in ast.walk(ast.parse(SCAN_SOURCE)) if isinstance(n, ast.Constant) and n.value in ("call", "jump", "cond", "ret", "tail")),
+      ["call", "call", "cond", "jump", "ret", "ret", "ret", "tail"])
+check("a call classifies as the call constant and a ret as the ret constant", (S.classify(S.ARCH_X86_64, "callq", "0x10 <f>")[0], S.classify(S.ARCH_X86_64, "retq", "")[0]), (S.INSN_CALL, S.INSN_RET))
+
+JMP_FIELD = 0x40 + RELOC_FIELD_OFFSET
+IMM_FIELD = 0x60 + 2
+relocs = {".text.last": [(JMP_FIELD, "R_X86_64_PLT32", ".text.tiny", TINY_OFFSET + PCREL_ADDEND)],
+          ".text.imm": [(IMM_FIELD, "R_X86_64_PC32", ".text.tiny", TINY_OFFSET + IMM_ADDEND)]}
+S.attach_relocs(obj, relocs)
+last = by["lastcall"]
+check("the field of the last instruction is 4 bytes from its end",
+      S._field_to_end(last, last.insns[0], JMP_FIELD), 4)
+check("a relocation in the last instruction resolves its callee in the target section, not a decoy at the same offset", last.insns[0].sym, "tiny_local")
+imm = by["immuse"]
+check("a trailing immediate puts the field 8 bytes from the end",
+      S._field_to_end(imm, imm.insns[0], IMM_FIELD), IMM_FIELD_TO_END)
+check("the address taken by that instruction is the function it names", by["tiny_local"].addr_taken, True)
+check("a relocation outside any instruction has no adjustment", S._field_to_end(None, None, 0), 0)
+check("an adjustment of 4 lands on the function start", S._resolve(obj, ".text.tiny", TINY_OFFSET + PCREL_ADDEND, 4), "tiny_local")
+
+sys.exit(1 if fails else 0)
