@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
 # test-dcfpcheck.sh - dcfpcheck on fixture objects with known floating-point
 # entry inside and outside a DC_FP_START/DC_FP_END region, for amd64 and arm64.
 # usage: test-dcfpcheck.sh   (needs clang, llvm-objdump, python3; scratch under TMPDIR)
@@ -38,19 +39,39 @@ for a in amd64:x86_64:"-mno-sse -mno-mmx -msoft-float" arm64:aarch64:"-mgeneral-
 	expect "$arch json matches the schema" 0 python3 -I "$here/py/validate.py" "$root/docs/schemas/dcfpcheck.schema.json" "$d/$arch.json"
 	n=$(python3 -I -c 'import json,sys; print(len({v["function"] for v in json.load(open(sys.argv[1]))["violations"]}))' "$d/$arch.json")
 	if [ "$n" = "$VIOLATING_FUNCTIONS" ]; then ok "$arch json lists $VIOLATING_FUNCTIONS violating functions"; else bad "$arch json violating functions $n, want $VIOLATING_FUNCTIONS"; fi
-	printf '# audited entries\ncaller.o:unguarded checked by hand\n' > "$d/audit1.txt"
-	printf 'caller.o:unguarded x\ncaller.o:tail_unguarded x\ncaller.o:one_path_unguarded x\ncaller.o:switch_unguarded x\ncaller.o:bit_branch_unguarded x\n' > "$d/audit3.txt"
+	printf '# audited entries\ncaller.o:unguarded:dc_scale_int checked by hand\n' > "$d/audit1.txt"
+	printf 'caller.o:unguarded:dc_scale_int x\ncaller.o:tail_unguarded:dc_scale_int x\ncaller.o:one_path_unguarded:dc_scale_int x\ncaller.o:switch_unguarded:dc_scale_int x\ncaller.o:switch_unguarded:dc_other_int x\ncaller.o:switch_unguarded:dc_third_int x\ncaller.o:bit_branch_unguarded:dc_scale_int x\n' > "$d/audit3.txt"
 	expect "$arch partial audit still exits 2" 2 "$tool" --audited "$d/audit1.txt" "$o"
 	expect "$arch full audit exits 0" 0 "$tool" --audited "$d/audit3.txt" "$o"
 	expect "$arch missing audit file" 1 "$tool" --audited "$d/none.txt" "$o"
 	printf 'unguarded x\n' > "$d/audit-bare.txt"
+	printf 'caller.o:unguarded x\n' > "$d/audit-nocallee.txt"
+	expect "$arch an entry without the callee is refused" 1 "$tool" --audited "$d/audit-nocallee.txt" "$o"
 	expect "$arch an audited name without an object is refused" 1 "$tool" --audited "$d/audit-bare.txt" "$o"
-	printf '*:unguarded x\n' > "$d/audit-any.txt"
+	printf '*:unguarded:dc_scale_int x\n' > "$d/audit-any.txt"
 	expect "$arch an audited entry for any object (*) is refused" 1 "$tool" --audited "$d/audit-any.txt" "$o"
-	printf 'caller.o:unguarded x\n*:tail_unguarded x\n' > "$d/audit-mixed.txt"
+	printf 'caller.o:unguarded:dc_scale_int x\n*:tail_unguarded:dc_scale_int x\n' > "$d/audit-mixed.txt"
 	expect "$arch a * entry among exact entries is refused" 1 "$tool" --audited "$d/audit-mixed.txt" "$o"
-	printf 'other.o:unguarded x\ncaller.o:tail_unguarded x\ncaller.o:one_path_unguarded x\ncaller.o:switch_unguarded x\ncaller.o:bit_branch_unguarded x\n' > "$d/audit-other.txt"
+	printf 'other.o:unguarded:dc_scale_int x\ncaller.o:tail_unguarded:dc_scale_int x\ncaller.o:one_path_unguarded:dc_scale_int x\ncaller.o:switch_unguarded:dc_scale_int x\ncaller.o:bit_branch_unguarded:dc_scale_int x\n' > "$d/audit-other.txt"
 	expect "$arch an audit entry for another object does not waive" 2 "$tool" --audited "$d/audit-other.txt" "$o"
+	printf 'caller.o:no_such_function:dc_scale_int x\ncaller.o:unguarded:dc_scale_int x\n' > "$d/audit-stale.txt"
+	"$tool" --audited "$d/audit-stale.txt" "$o" > "$d/$arch.stale.txt" 2>&1
+	if grep -q "caller.o:no_such_function:dc_scale_int matched no violation" "$d/$arch.stale.txt"; then ok "$arch an entry whose object was scanned and that matches nothing is noted"; else bad "$arch no note for a stale entry: $(cat "$d/$arch.stale.txt")"; fi
+	if grep -q "caller.o:unguarded:dc_scale_int matched no violation" "$d/$arch.stale.txt"; then bad "$arch a note for an entry that matched"; else ok "$arch an entry that matched is not noted"; fi
+	"$tool" --audited "$d/audit-other.txt" "$o" > "$d/$arch.other.txt" 2>&1
+	if grep -q "other.o:unguarded:dc_scale_int matched no violation" "$d/$arch.other.txt"; then bad "$arch a note for an object that was not scanned"; else ok "$arch an entry for an object that was not scanned is not noted"; fi
+	printf 'caller.o:*:dc_scale_int x\n' > "$d/audit-fstar.txt"
+	expect "$arch an audited function of * is refused" 1 "$tool" --audited "$d/audit-fstar.txt" "$o"
+	printf 'caller.o:unguarded:* x\n' > "$d/audit-cstar.txt"
+	expect "$arch an audited callee of * is refused" 1 "$tool" --audited "$d/audit-cstar.txt" "$o"
+	printf 'caller.o:switch_unguarded:dc_scale_int x\n' > "$d/audit-onecallee.txt"
+	"$tool" --audited "$d/audit-onecallee.txt" "$o" > "$d/$arch.onecallee.txt" 2>&1; rc1=$?
+	unwaived=$(grep -Ev '^audited' "$d/$arch.onecallee.txt")
+	if [ $rc1 -eq 2 ] && printf '%s\n' "$unwaived" | grep -Eq "^$arch +caller.o +switch_unguarded +dc_other_int " \
+		&& ! printf '%s\n' "$unwaived" | grep -Eq "^$arch +caller.o +switch_unguarded +dc_scale_int " \
+		&& grep -Eq "^audited +$arch +caller.o +switch_unguarded +dc_scale_int " "$d/$arch.onecallee.txt"; then
+		ok "$arch a waiver covers its own callee only: another callee of the same function is still reported"
+	else bad "$arch a waiver hid another callee, or none: rc=$rc1"; fi
 	"$tool" --audited "$d/audit3.txt" "$o" > "$d/$arch.audited.txt" 2>&1
 	for f in unguarded tail_unguarded one_path_unguarded switch_unguarded bit_branch_unguarded; do
 		if grep -Eq "^audited +$arch +caller.o +$f " "$d/$arch.audited.txt"; then ok "$arch the table lists the waived $f"; else bad "$arch the table does not list the waived $f"; fi
@@ -94,7 +115,11 @@ if [ "$n" = 5 ]; then ok "the instruction and edge kinds are named constants"; e
 # the shipped list names the object that defines each function (read from the built amdgpu objects), never *
 AUDITED_LIST=$root/tools/dcfp-audited.list
 if awk '$1 !~ /^#/ && NF && $1 ~ /\*/ { found = 1 } END { exit !found }' "$AUDITED_LIST"; then bad "the shipped audited list still waives by *"; else ok "the shipped audited list has no * entry"; fi
-for e in dcn32_resource.o:dcn32_populate_dml_pipes_from_context dcn32_resource_helpers.o:dcn32_set_det_allocations dcn32_resource_helpers.o:dcn32_determine_det_override dml2_top_optimization.o:dml2_top_optimization_test_function_mcache; do
+for e in dcn32_resource.o:dcn32_populate_dml_pipes_from_context:dcn20_populate_dml_pipes_from_context dcn32_resource_helpers.o:dcn32_determine_det_override:dcn32_allow_subvp_high_refresh_rate dml2_top_optimization.o:dml2_top_optimization_test_function_mcache:dml2_top_mcache_validate_admissability; do
+	if awk -v e="$e" '$1 == e { found = 1 } END { exit !found }' "$AUDITED_LIST"; then ok "the shipped audited list has $e"; else bad "the shipped audited list lacks $e"; fi
+done
+if awk '$1 ~ /:dcn32_set_det_allocations:/ { found = 1 } END { exit !found }' "$AUDITED_LIST"; then bad "the shipped audited list still has the entry that matches nothing (dcn32_set_det_allocations)"; else ok "the shipped audited list has no entry that matches nothing"; fi
+for e in dcn20_resource.o:dcn20_fast_validate_bw:dml_get_voltage_level dcn21_resource.o:dcn21_fast_validate_bw:dml_get_voltage_level dcn30_resource.o:dcn30_internal_validate_bw:dml_get_voltage_level dcn315_resource.o:dcn315_populate_dml_pipes_from_context:dcn_get_max_non_odm_pix_rate_100hz dcn31_resource.o:dcn31x_populate_dml_pipes_from_context:dcn20_populate_dml_pipes_from_context; do
 	if awk -v e="$e" '$1 == e { found = 1 } END { exit !found }' "$AUDITED_LIST"; then ok "the shipped audited list has $e"; else bad "the shipped audited list lacks $e"; fi
 done
 expect "the shipped audited list is read without error (a refused entry would exit 1)" 0 "$tool" --audited "$AUDITED_LIST" "$d/amd64"
