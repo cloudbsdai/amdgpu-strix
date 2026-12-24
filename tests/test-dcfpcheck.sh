@@ -150,6 +150,20 @@ if cc x86_64 "$o/fp.o" "$here/fixtures/dcfp/fp.c" && cc x86_64 "$o/s.o" "$here/f
 	"$tool" "$o" > "$d/statesave.txt" 2>&1; r=$?
 	if [ "$r" -eq 2 ] && grep -Eq " caller_state +dc_scale_int " "$d/statesave.txt"; then ok "amd64 an integer object with one fxsave still reports its unguarded call"; else bad "amd64 fxsave (exit $r): $(head -3 "$d/statesave.txt")"; fi
 else bad "amd64 compile statesave.c"; fi
+# the copy of a 32-byte structure is vector code, not state handling: its caller needs a region
+o=$d/vcopy; mkdir -p "$o"
+if cc aarch64 "$o/c.o" "$here/fixtures/dcfp/vcopy.c" && cc aarch64 "$o/k.o" "$here/fixtures/dcfp/vcopy_caller.c" -mgeneral-regs-only; then
+	if ! llvm-objdump -d "$o/c.o" | grep -Eq 'ldp[[:space:]]+q'; then bad "arm64 vcopy.c did not compile to ldp q: the fixture no longer exercises the pair copy"
+	fi
+	"$tool" "$o" > "$d/vcopy.txt" 2>&1; r=$?
+	if [ "$r" -eq 2 ] && grep -Eq " caller_vcopy +copy_struct " "$d/vcopy.txt"; then ok "arm64 the call of a 32-byte structure copy (ldp q, stp q through x1 and x0) is reported"; else bad "arm64 vcopy (exit $r): $(head -3 "$d/vcopy.txt")"; fi
+else bad "arm64 compile vcopy.c"; fi
+# a directory whose name holds the words "file format x86-64": the architecture is the object's, not the path's
+o="$d/file format x86-64"; mkdir -p "$o"
+if cc aarch64 "$o/fp.o" "$here/fixtures/dcfp/fp.c" && cc aarch64 "$o/caller.o" "$here/fixtures/dcfp/caller.c" -mgeneral-regs-only; then
+	"$tool" "$o" > "$d/ffpath.txt" 2>&1; r=$?
+	if [ "$r" -eq 2 ] && grep -q "^arm64 " "$d/ffpath.txt"; then ok "arm64 objects in a directory called 'file format x86-64' are read as arm64"; else bad "path with the header words (exit $r): $(head -3 "$d/ffpath.txt")"; fi
+else bad "compile the objects for the path test"; fi
 # a relative directory whose name starts with a dash is a path for objdump too
 mkdir -p "$d/dashcwd/--json"
 cc x86_64 "$d/dashcwd/--json/fp.o" "$here/fixtures/dcfp/fp.c" && cc x86_64 "$d/dashcwd/--json/caller.o" "$here/fixtures/dcfp/caller.c" -mno-sse -mno-mmx -msoft-float || bad "compile the dash-directory objects"

@@ -41,9 +41,22 @@ ST_ROOT = "root"
 # Operand patterns that name a floating-point or SIMD register.
 _X86_REG = re.compile(r"%(?:[xyz]mm\d+|mm\d|st(?:\(\d\))?)\b")
 _A64_REG = re.compile(r"(?<![\w.#])[vqdshbz](?:\d|[12]\d|3[01])(?!\w)")
-_A64_SYSREG = re.compile(r"\b(?:fpcr|fpsr)\b")
-_X86_MNEM = re.compile(r"^(?:f[a-z]+|emms|ldmxcsr|stmxcsr|vzero[a-z]+)$")
-# one instruction that saves or restores the floating-point state is state handling, not floating-point code
+# an SVE predicate register (p0.s) or an SVE predicate instruction is SIMD, whatever the other operands are
+_A64_PRED = re.compile(r"(?<![\w.#])pn?(?:\d|1[0-5])\.[bhsd](?!\w)")
+# a store or load of a pair of vector registers is the save or restore of state in two shapes only: a push or a pop of the stack
+# pointer ([sp, #-32]! and [sp], #32), and a pair of callee-saved registers (d8 to d15, the low half of v8 to v15 that a callee keeps; never q8 to q15) at an offset
+# of the stack pointer; any other pair is a copy of data (a 32-byte structure copy, also between two locals) and needs a region
+# like every other vector instruction
+_A64_STATE_PAIR = re.compile(r"^(?:stp|ldp)$")
+_A64_SP_PUSH_POP = re.compile(r"\[sp(?:,[^\]]*\]!|\],)")
+_A64_SP_BASE = re.compile(r"\[sp(?:[,\]!]|$)")
+_A64_CALLEE_SAVED = re.compile(r"^d(?:[89]|1[0-5])$")
+# an SVE predicate register named without a suffix (a spill or a fill: str p4, [sp]), and the first-fault register instructions
+_A64_PRED_BARE = re.compile(r"(?<![\w.#])p(?:\d|1[0-5])(?![\w.])")
+_A64_SVE_MNEM = re.compile(r"^(?:ptrue|pfalse|setffr|rdffr|wrffr)$")
+_X86_MNEM = re.compile(r"^(?:f[a-z0-9]+|emms|ldmxcsr|stmxcsr|vzero[a-z]+)$")
+# one instruction that saves or restores the floating-point state, or reads or writes its control and status words, is state handling, not
+# floating-point code; one that resets or clears the state (fninit, fnclex, emms, vzeroupper, vzeroall) is floating-point code
 _X86_STATE_MNEM = re.compile(r"^(?:fxsave\w*|fxrstor\w*|fnsave|frstor|fnstenv|fldenv|fnstcw|fldcw|fnstsw|stmxcsr|ldmxcsr)$")
 # the disassembler's note of the symbol an address belongs to, <name+0x8>: a name is not a register
 _SYMBOL_NOTE = re.compile(r"<[^>]*>")
@@ -105,7 +118,7 @@ def object_arch(text):
     first = text.split("\n", 3)[:3]
     for line in first:
         if "file format" in line:
-            fmt = line.split("file format", 1)[1].lower()
+            fmt = line.rsplit("file format", 1)[1].lower()   # from the right: the path in front of it may hold the words
             for key, arch in FORMAT_ARCH:
                 if key in fmt:
                     return arch
@@ -116,7 +129,13 @@ def is_fp(arch, mnem, ops):
     ops = _SYMBOL_NOTE.sub("", ops)
     if arch == ARCH_X86_64:
         return bool((_X86_MNEM.match(mnem) and not _X86_STATE_MNEM.match(mnem)) or _X86_REG.search(ops))
-    return bool(_A64_REG.search(ops) or _A64_SYSREG.search(ops))
+    if _A64_PRED.search(ops) or _A64_PRED_BARE.search(ops) or _A64_SVE_MNEM.match(mnem):
+        return True
+    if _A64_STATE_PAIR.match(mnem) and _A64_REG.search(ops) and _A64_SP_BASE.search(ops):
+        regs = _A64_REG.findall(ops)
+        if _A64_SP_PUSH_POP.search(ops) or all(_A64_CALLEE_SAVED.match(r) for r in regs):
+            return False
+    return bool(_A64_REG.search(ops))
 
 
 _X86_RET = ("ret", "retq", "iretq", "ud2", "hlt")
