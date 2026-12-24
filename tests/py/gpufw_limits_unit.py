@@ -199,6 +199,16 @@ with tempfile.TemporaryDirectory() as t:
     check("only the first transfer of the run waited for IPv6", sum(1 for l in lines if " -4 " not in " %s " % l), 1)
     del G.IPV4_ONLY[:]
     G.FETCH_PROGRAM_ABSOLUTE = program
+    # an IPv6-only host: the first transfer waits and succeeds, IPv4 then fails: the next transfers go back to no flag
+    v6log = os.path.join(t, "v6log")
+    v6only = os.path.join(t, "v6only.sh")
+    script(v6only, 'echo "$@" >> "%s"\nfor a in "$@"; do [ "$prev" = -o ] && dest=$a; prev=$a; last=$a; done\ncase " $* " in *" -4 "*) exit 1 ;; esac\n[ -s "%s" ] && [ "$(wc -l < "%s")" -gt 1 ] || sleep 2.5\ncp "%s/${last##*/}" "$dest"\n' % (v6log, v6log, v6log, SOURCE_DIR))
+    G.FETCH_PROGRAM_ABSOLUTE = v6only
+    rc, out, err = run(["--manifest", FIXTURE_MANIFEST, "--config", two, "--set", "strix", "--json", "--root", os.path.join(t, "r15"), "fetch"])
+    check("an IPv6-only host: the run still succeeds after the flag failed", rc, G.EXIT_OK)
+    check("an IPv6-only host: every file was fetched", out.count('"action": "placed"'), FAILING_FILES)
+    del G.IPV4_ONLY[:]
+    G.FETCH_PROGRAM_ABSOLUTE = program
     conf = os.path.join(t, "seven.conf")
     open(conf, "w").write("timeout=7\n")
     script(program, 'echo "$@" > "%s/args7"\nexit 1\n' % t)

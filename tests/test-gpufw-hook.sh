@@ -411,6 +411,30 @@ t "a boot attach that fails leaves the mark too" exists "$ROOT/var/run/strix_amd
 newroot; XENV="FAKE_FETCH_LOG=$T/fetch.log FAKE_FETCH_FAIL_AFTER=2"; : > "$T/fetch.log"; run install
 t "the message for the failed transfer says the files fetched are kept" has "kept"
 
+# ---- review hold 6 on b3d60cf: the boot attach keeps the library's cleanup; the rc variable in every place rc reads ----
+echo "== the boot attach cleans up after itself; strix_amdgpu_enable wherever rc.conf.d keeps it"
+workdirs() { ls -d "$T/tmp"/strix-amdgpu.* 2>/dev/null | wc -l | tr -d ' '; }
+installed; rm -f "${ROOT:?}/var/run/strix_amdgpu.boot-done"; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; XENV="STRIX_NET_DOWN=1"; W0=$(workdirs); boot
+t "a failed boot attach (5)" rc 5
+t "a failed boot attach leaves no lock" absent "$ROOT/var/db/strix-amdgpu/lock"
+t "a failed boot attach leaves no work directory" same "$(workdirs)" "$W0"
+t "a failed boot attach records why for status" exists "$ROOT/var/db/strix-amdgpu/last_error"
+t "a failed boot attach leaves the mark" exists "$ROOT/var/run/strix_amdgpu.boot-done"
+installed; rm -f "${ROOT:?}/var/run/strix_amdgpu.boot-done"; W0=$(workdirs); boot
+t "a boot attach that loads (0)" rc 0
+t "a boot attach leaves no lock" absent "$ROOT/var/db/strix-amdgpu/lock"
+t "a boot attach leaves no work directory" same "$(workdirs)" "$W0"
+t "a boot attach leaves the mark" exists "$ROOT/var/run/strix_amdgpu.boot-done"
+off_in() { # off_in PATH: strix_amdgpu_enable=NO in PATH below the root, YES in rc.conf.d: the event does nothing
+	installed; mkdir -p "$(dirname "$ROOT/$1")"; printf 'strix_amdgpu_enable="NO"\n' > "$ROOT/$1"; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; run_event "$FX/devd-event-strix.txt"
+}
+off_in usr/local/etc/rc.conf.d/strix_amdgpu
+t "NO in /usr/local/etc/rc.conf.d/strix_amdgpu: nothing is loaded" same "$(loads)" 0
+installed; rm -f "$ROOT/etc/rc.conf.d/strix_amdgpu"; mkdir -p "$ROOT/etc/rc.conf.d/strix_amdgpu"; printf 'strix_amdgpu_enable="NO"\n' > "$ROOT/etc/rc.conf.d/strix_amdgpu/50-off"; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; run_event "$FX/devd-event-strix.txt"
+t "NO in a file below /etc/rc.conf.d/strix_amdgpu/: nothing is loaded" same "$(loads)" 0
+installed; mkdir -p "$ROOT/usr/local/etc/rc.conf.d"; printf 'strix_amdgpu_enable="YES"\n' > "$ROOT/usr/local/etc/rc.conf.d/strix_amdgpu"; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; run_event "$FX/devd-event-strix.txt"
+t "YES in /usr/local/etc/rc.conf.d/strix_amdgpu: the hook acts" same "$(loads)" 1
+
 echo "== headers and named exit numbers"
 for f in tests/test-net-route.sh tests/py/gpufw_limits_unit.py tests/providers/fetch.echo.sh tests/providers/fetch.fakesrc.sh tests/providers/kld.fake.sh tests/providers/net.fake.sh tests/providers/gpufw.delegated.sh tests/py/gpufw_bigsource.py tests/py/gpufw_delegated.py tests/py/gpufw_events.py tests/py/gpufw_fixture.py tests/py/gpufw_get.py tests/py/gpufw_mutate.py tests/test-package.sh tests/test-release-blockers.sh tools/build.sh tools/providers/net.route.sh tools/lib/gpufw-events.py; do
 	t "$f carries its SPDX line" sh -c "head -12 '$SRC/$f' | grep -q 'SPDX-License-Identifier: BSD-2-Clause'"
