@@ -259,7 +259,7 @@ fw_fetch_die() {
 	truncated) die $EXIT_INTEGRITY "firmware $1 is truncated (expected $3 bytes); refused" "run again; if it repeats the source is damaged" ;;
 	oversize) die $EXIT_INTEGRITY "firmware $1 is oversized, larger than the expected $3 bytes; refused" "report this; the source is not serving the pinned file" ;;
 	not-tried) die $EXIT_NETWORK "firmware $1 was not fetched, because the fetch stopped before it (a transfer failed or the time limit passed); the files already fetched are kept" "run the same command again: it goes on from the files already fetched" ;;
-	fetch-failed|source-missing) die $EXIT_NETWORK "cannot fetch firmware $1 from $(fw_url "$1")" "check the network, or copy the .bin files of the pinned firmware revision to a directory and run: strix-amdgpu firmware --from-dir DIR" ;;
+	fetch-failed|source-missing) die $EXIT_NETWORK "cannot fetch firmware $1 from $(fw_url "$1"); the files already fetched are kept" "check the network, or copy the .bin files of the pinned firmware revision to a directory and run: strix-amdgpu firmware --from-dir DIR" ;;
 	*) die $EXIT_ERROR "firmware $1 could not be placed ($2)" "run again" ;;
 	esac
 }
@@ -411,7 +411,18 @@ cmd_install() {
 }
 
 cmd_uninstall() {
-	[ -f "$STATE/files" ] || { note "nothing to uninstall"; return 0; }
+	if [ ! -f "$STATE/files" ]; then   # an install that was cut short leaves only the staged firmware
+		if [ -e "$STATE/fw-staging" ] || [ -L "$STATE/fw-staging" ]; then
+			if [ -n "$DRYRUN" ]; then note "dry run: would remove the firmware staged by an install that did not finish"; return 0; fi
+			need_root; lock_take   # an install that is still running holds the lock and keeps its staged files
+			rm -rf "${STATE:?}/fw-staging"; rm -f "$STATE/last_error" "$STATE/boot-guard" "$STATE/boot-guard.new" "$STATE/panel.evidence" "$BOOT_DONE"
+			lock_drop; rmdir "$STATE" 2>/dev/null
+			note "removed the firmware staged by an install that did not finish"
+		else
+			note "nothing to uninstall"
+		fi
+		return 0
+	fi
 	[ -n "$DRYRUN" ] || need_root
 	[ -n "$DRYRUN" ] || lock_take
 	man_check
@@ -435,6 +446,8 @@ cmd_uninstall() {
 	[ -n "$DRYRUN" ] && return 0
 	[ -L "$FWDIR" ] || rm -f "$FWDIR/.gpufw.lock"   # gpufw leaves its lock file beside the firmware
 	sort -r "$WORK/dirs.old" 2>/dev/null | while read _d; do rmdir "$_d" 2>/dev/null; done
+	rm -rf "${STATE:?}/fw-staging"   # what an install cut short kept, while this run still holds the lock
+	rm -f "$BOOT_DONE"
 	lock_drop
 	rm -f "$STATE/last_error" "$STATE/boot-guard" "$STATE/boot-guard.new" "$STATE/panel.evidence"; rmdir "$STATE" 2>/dev/null
 	note "uninstalled"
@@ -568,7 +581,11 @@ cmd_load() {
 	case $_ps in
 	lit) guard_clear; note "driver loaded; panel is lit"; [ -z "$_pw" ] || note "$_pw" ;;
 	nodisplay) guard_clear; note "driver loaded; ${_pw:-no display is connected}"; note "connect a display, then run: strix-amdgpu load   (it checks the display again)" ;;
-	unknown) if [ -n "${PM_RELOAD:-}" ]; then note "the driver was already loaded and the panel cannot tell: ${_pw:-no reason given}; nothing is recorded and the next boot is not affected"; return 0; fi
+	unknown) if [ -n "${PM_RELOAD:-}" ]; then
+	      if [ -f "$GUARD" ]; then note "the driver was already loaded and the panel cannot tell: ${_pw:-no reason given}; nothing new is recorded, and the boot guard of an earlier boot stays (strix-amdgpu load clears it once the panel can be confirmed)"
+	      else note "the driver was already loaded and the panel cannot tell: ${_pw:-no reason given}; nothing is recorded and the next boot is not affected"; fi
+	      return 0
+	   fi
 	   guard_mark unconfirmed "$_pw"
 	   feedback "the driver loaded but the panel could not be confirmed: ${_pw:-no reason given}" "if the screen is on, run: strix-amdgpu load (it confirms the panel and removes the boot guard); if it is dark, run: strix-amdgpu uninstall && shutdown -r now; until then the next boot will not load amdgpu"
 	   ;;
@@ -578,9 +595,18 @@ cmd_load() {
 	esac
 }
 
+boot_done() { mkdir -p "${BOOT_DONE%/*}" 2>/dev/null && : > "$BOOT_DONE"; }
 cmd_attach() { # boot: verify the device's firmware (fetching what is wrong, if the network is up), then load
 	FETCHFLAG=1
+	[ -n "$DRYRUN" ] || trap boot_done EXIT   # the hook leaves a boot to this command: it may act once this has ended, win or lose
 	cmd_load
+}
+# rc_enabled: strix_amdgpu_enable as the rc system reads it (rc.conf, rc.conf.local, then rc.conf.d), off when unset
+rc_enabled() {
+	_rv=$(for _rf in "$R/etc/rc.conf" "$R/etc/rc.conf.local" "$RCCONF"; do
+		[ -f "$_rf" ] && sed -n "s/^[[:space:]]*strix_amdgpu_enable=[\"']\{0,1\}\([A-Za-z0-9]*\).*/\1/p" "$_rf"
+	done | tail -n 1)
+	case $(printf '%s' "$_rv" | tr 'A-Z' 'a-z') in yes|true|on|1) return 0 ;; *) return 1 ;; esac
 }
 
 cmd_tunables() {
@@ -650,6 +676,13 @@ cmd_hook() { # devd: strix-amdgpu hook vendor VENDOR device DEVICE class 0x03000
 	_dev=$(hook_word device)
 	printf '%s\n' "$_dev" | grep -Eq '^0x[0-9a-fA-F]{1,4}$' || exit $EXIT_USAGE
 	HOOK_ID=$(printf '%s:%04x' "$AMD_VENDOR_ID" $((_dev)))
+	# one line per event the hook receives: the record of what devd delivered, at boot and later
+	_hl="hook event: vendor $(hook_word vendor) device $_dev class $(hook_word class), enable=$(rc_enabled && echo on || echo off), rc-done=$([ -f "$BOOT_DONE" ] && echo yes || echo no)"
+	note "$_hl"; [ -n "$R" ] || logger -t "$PROG" "$_hl" 2>/dev/null
+	# devd works through the attach events the kernel queued during boot before the network and the rc script: the rc
+	# script serves the boot, and the owner's strix_amdgpu_enable=NO is respected
+	rc_enabled || { note "strix_amdgpu_enable is off: the hook does nothing"; return 0; }
+	[ -f "$BOOT_DONE" ] || { note "the rc script has not finished in this boot: it serves the boot, the hook does nothing"; return 0; }
 	HOOK=1; AUTO=1; FETCHFLAG=1; [ "$WAIT" -gt 0 ] || WAIT=60
 	cmd_load
 }

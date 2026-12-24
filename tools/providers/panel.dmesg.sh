@@ -1,4 +1,6 @@
 # shellcheck shell=sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 REVYTECH, Inc.
 # panel provider (real): reads what the kernel says after amdgpu loaded and decides whether
 # the panel is lit. Evidence comes from the kernel message buffer, the sysctl tree and the
 # backlight device, using the patterns in panel.markers (kind and extended regex per line):
@@ -170,7 +172,7 @@ panel_state() {
 		[ -n "$_cn" ] || { _st=dark; _why="$_why no connector reports connected (waited ${_cw}s for one);"; }
 	elif [ "$_mode" = external ]; then
 		if [ "$_drv" = no ]; then
-			_st=dark; _pos=1
+			_st=dark   # no modeset line is a missing line, not proof: the driver prints it once, and the buffer may have lost it
 			_why="$_why$(printf '%s\n' "$_cn" | awk -v w="$_cw" '{ printf " %s is connected but nothing is driven on it (no picture was sent to it; no mode was set in %ss);", $1, w }')"
 		fi
 	elif [ "$_st" = lit ]; then

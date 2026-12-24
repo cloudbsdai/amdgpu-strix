@@ -226,8 +226,10 @@ The download is longer than the pinned size, or was stopped at the size limit.
 The transfer failed, for example with no network.
 The first failed transfer stops the fetch: a network that fails once fails
 for every file, and boot waits for this command.
-A transfer that waited out its whole timeout is asked once more for IPv4 only
-(a network with no IPv6 route to the internet); if that works, the rest of
+A transfer that waited out its whole timeout, whether it failed or fetch(1)
+fell back to IPv4 by itself and succeeded, tells that the network has no IPv6
+route to the internet: a failed one is asked once more for IPv4 only, and if
+that works, the rest of
 the run asks for IPv4 from the start.
 .Pp
 A file the fetch never started (after a failed transfer, or when the limit of

@@ -146,7 +146,15 @@ log, and exits non-zero (5 no network or a failed fetch, 4 a file or a link,
 A second run finds the driver loaded and does nothing.
 .It Cm hook Ar vendor V device D class C
 Run by devd when vgapci attaches an AMD display device (on a hot plug,
-or after devctl attach; at boot the rc script runs the same order).
+or after devctl attach).
+devd also works through the attach events the kernel queued during boot, before
+the network and the rc script: the hook does nothing while
+.Va strix_amdgpu_enable
+is off, and nothing until the rc script's
+.Cm attach
+has ended in this boot (it leaves
+.Pa /var/run/strix_amdgpu.boot-done ) ;
+the rc script serves the boot.
 Arguments are checked strictly; anything that is not an AMD display device is
 ignored.
 The vendor and device are taken from the event, never a bus address.
@@ -385,8 +393,18 @@ runs every check, so a refused load leaves no guard, then records
 as
 .Em loading
 and flushes the disk (sync(8)) so the record survives a hang.
-The panel check reads only the kernel messages printed after that point, so a
-failure from an earlier attempt in the same boot is not held against this one.
+For a load that this command makes, the panel check reads only the kernel
+messages printed after that point, so a failure from an earlier attempt in the
+same boot is not held against this one.
+When amdgpu is already loaded (a second load, or the event of a second card)
+the driver's
+.Dq initialised
+lines are not new, so the check reads the whole kernel buffer: a failure line
+printed by an earlier load in the same boot counts, and a line that the buffer
+has lost is missing evidence, never proof of a dark panel.
+A dark panel needs something positive, such as a failure line or a backlight at
+zero; otherwise the answer is that nothing can be told, nothing is written, and
+a guard of an earlier boot stays as it was.
 A lit panel removes the file.
 Otherwise it stays, as
 .Em failed

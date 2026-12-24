@@ -40,6 +40,7 @@ check_safe STRIX_FWDIR "$FWDIR"
 case $FWDIR in */amdgpu) ;; *) die $EXIT_USAGE "STRIX_FWDIR must name a directory called amdgpu (gpufw places a set in the manifest's install_dir under its root)" "unset STRIX_FWDIR" ;; esac
 if [ -n "$R" ]; then case $FWDIR in */../*|*/..) die $EXIT_USAGE "STRIX_FWDIR must not contain .. (it must stay inside STRIX_ROOT)" "use a plain path" ;; esac; case $FWDIR in "$R"/*) ;; *) die $EXIT_USAGE "STRIX_FWDIR must be inside STRIX_ROOT" "unset STRIX_FWDIR" ;; esac; fi
 RCCONF=$R/etc/rc.conf.d/strix_amdgpu
+BOOT_DONE=$R/var/run/strix_amdgpu.boot-done   # written when the boot attach has ended, win or lose; /var/run is empty at every boot
 LOADERCONF=$R/boot/loader.conf.d/strix-amdgpu.conf
 URL=${STRIX_URL:-@URL@}
 MANIFEST=$SHARE/devices.manifest

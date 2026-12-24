@@ -440,7 +440,12 @@ def run_fetcher(args, url, dest, cap):
     tail = ["-q", "-T", str(args.cfg[KNOB_TIMEOUT]), "-o", dest, url]
     started = time.monotonic()
     st = run_command(base + IPV4_ONLY + tail, args, dest, cap)
-    if st == 1 and not IPV4_ONLY and time.monotonic() - started >= args.cfg[KNOB_TIMEOUT]:
+    waited = time.monotonic() - started >= args.cfg[KNOB_TIMEOUT]
+    if IPV4_ONLY or not waited:
+        return st
+    if st == 0:   # fetch(1) tried IPv6, waited, and fell back to IPv4 by itself: the next file asks for IPv4 from the start
+        IPV4_ONLY.append(FETCH_IPV4_FLAG)
+    elif st == 1:
         st = run_command(base + [FETCH_IPV4_FLAG] + tail, args, dest, cap)
         if st == 0:
             IPV4_ONLY.append(FETCH_IPV4_FLAG)

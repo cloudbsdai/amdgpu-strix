@@ -9,8 +9,9 @@ One one-shot test boot environment answers what two branches still owe a real ru
 - agent/strix-gpufw-hook (#2611): `strix-amdgpu install`, the devd rule and `strix-amdgpu attach` (what rc.d runs) do
   their work as root on a real device, with the real kld provider, the real gpufw and the real network check.
 
-This is a plan. Nothing in it has been run. Whoever schedules the boot runs it; nobody loads a module or reboots by
-hand outside the steps below.
+This is a dry-run plan: nothing in it is armed or run. The boot comes after the basalt landing, when the coordinator
+says so, and a reviewer reads this plan first. Test boots and reboots are covered by the standing go, also while the
+owner is away; nobody loads a module or reboots by hand outside the steps below.
 
 ## What the boot can and cannot show
 
@@ -18,9 +19,21 @@ hand outside the steps below.
   package: every `strix-amdgpu` command below takes `--test-device`. No amd64 host has an RX 7600, so the amd64 patched
   module is not covered by this boot; that run needs such a host.
 - The RX 7600 takes the dcn32 path, which is the path the patches change.
-- Whether the mode set can be judged lit depends on a display on the card's output. Ask first: is a display connected?
-  Without one the tool reports `nodisplay` (a pass for attach, not a lit panel) and the evidence below (dmesg,
-  `/dev/dri`, connector status) is what is recorded for the modeset.
+- **No monitor is confirmed on the card.** The run therefore records what does not need one, and treats a lit panel as
+  not provable: the panel check answers `nodisplay` when every connector reads disconnected, or `unknown` when it cannot
+  tell, and that is a pass for attach and the guard; it is never reported as a lit panel. What is recorded:
+  1. the **devd attach event of vgapci** as the hook received it: the hook writes one line, `hook event: vendor V device D
+     class C, enable=on|off, rc-done=yes|no`, to syslog for every event it gets. The boot-time event (queued by the
+     kernel, worked through by devd before the network and the rc script) must show `rc-done=no` and do nothing; the
+     event of the detach and attach in step 04 must show `rc-done=yes` and act;
+  2. **the order of devd and the rc script**: the syslog lines of devd, of the hook, of the rc script's attach, and the
+     modification time of `/var/run/strix_amdgpu.boot-done`, in one listing sorted by time;
+  3. **which files were fetched**: the manifest file list with sha256 of `/boot/firmware/amdgpu` before and after each
+     step, and the transfer lines of the install and attach output;
+  4. **verify**: `gpufw --id 1002:7480 verify --json` before the install, after it, after the repair;
+  5. **the panel check's answer** and `/var/db/strix-amdgpu/panel.evidence` (connector names and states, modeset lines);
+  6. **a second load** (`strix-amdgpu load` with the driver loaded): nothing is loaded again, the answer is lit,
+     nodisplay or "cannot tell", and the boot guard is the same file as before.
 
 ## Before the boot (nothing is loaded and nothing is rebooted)
 
@@ -98,6 +111,8 @@ Everything runs under one scratch directory that belongs to the operator, never 
        doas sh $OUT/prot.sh prot_precheck /var/tmp/amdgpu-be     # exit 0, or do not arm
        doas bectl umount $BE
 
+   The files of `payloads/protection` belong to the testboot kit repository, which lands them; this plan names them and
+   does not copy or edit them. **Do not arm until the kit's repository has them** and `prot_precheck` passes.
    (`$OUT/prot.sh` only defines `die`, which the kit's functions call, and runs the function it is given; the kit's files are
    not copied or edited.) With the protection staged, a panic, a hung shutdown or a boot that never reaches the script ends in
    a reboot into the normal BE: the loader file sets the panic tunables, the supervisor starts the early dead-man before
@@ -110,12 +125,15 @@ Everything runs under one scratch directory that belongs to the operator, never 
 It runs once, as root, after the network is up. It refuses to do anything unless the root-owned marker names the running
 BE and the running kernel is the one this plan installed. Its results go to a directory the script creates as root
 (`/var/log/amdgpu-test`, mode 0700, in the BE) and are copied out after the boot. `step` runs one command, records the
-command line, its own exit status and the dmesg lines since the step began, and returns the command's status. After
-a failed `install` nothing deliberate is changed.
+command line, its own exit status and the dmesg lines since the step began, and returns the command's status.
+
+**Stop rule.** The first step that does not end as its table row says stops the run: no later step runs, the script writes
+`STOPPED-AT` with the step name and reboots (the kit's protection also reboots on a panic, a hang or a boot that never
+reaches the script). A stopped run is a finding; it is never retried by the script. A second attempt needs a reviewer.
 
     #!/bin/sh
     # PROVIDE: amdgpu_rx7600_test
-    # REQUIRE: NETWORKING devd
+    # REQUIRE: NETWORKING devd strix_amdgpu
     # KEYWORD: nojail
     . /etc/rc.subr
     name=amdgpu_rx7600_test
@@ -125,9 +143,11 @@ a failed `install` nothing deliberate is changed.
     R=/var/log/amdgpu-test
     REL=/var/tmp/amdgpu-release
     FW=/boot/firmware/amdgpu
+    DONE=/var/run/strix_amdgpu.boot-done
     SA="/usr/local/sbin/strix-amdgpu --test-device"
     ID="vendor=0x1002 device=0x7480"
     WAIT_LOAD_SECONDS=120
+    INSTALL_TRIES=3
     guard()
     {
     	[ -f /var/db/amdgpu-test-boot ] || { logger -t amdgpu_rx7600_test "no marker: not a test boot"; return 1; }
@@ -142,7 +162,15 @@ a failed `install` nothing deliberate is changed.
     	"$@" >> "$R/$_n.out" 2>&1; _rc=$?
     	echo "exit=$_rc" >> "$R/$_n.out"
     	dmesg > "$R/$_n.dmesg"; kldstat > "$R/$_n.kldstat"
+    	( cd $FW 2>/dev/null && sha256 -r * ) > "$R/$_n.files" 2>&1
     	return $_rc
+    }
+    stop_at()
+    {
+    	echo "$1" > "$R/STOPPED-AT"
+    	{ dmesg; kldstat; ls -l /dev/dri; } > "$R/99-final.out" 2>&1
+    	shutdown -r now
+    	return 1
     }
     wait_loaded()
     {
@@ -155,30 +183,30 @@ a failed `install` nothing deliberate is changed.
     	guard || return 1
     	mkdir -m 700 "$R" || return 1
     	{ date -u; uname -a; bectl list; kldstat; pciconf -lv; sysctl kern.bootfile kern.ident; dumpon -l; } > "$R/00-context.out" 2>&1
-    	step 01-check $SA check
-    	installed=1
-    	# the install keeps the firmware it fetched, so a slow link finishes over a few runs; /bin/sh does not export
-    	# assignments written before a function, so env sets the variables for the installer itself
-    	for _try in 1 2 3; do
-    		step 02-install-$_try env STRIX_PREBUILT_URL=file://$REL STRIX_PREBUILT_PUBKEY=$REL/test.pub \
-    			STRIX_PREBUILT_PUBKEY_OVERRIDE=1 $SA --url file://$REL install && { installed=0; break; }
+    	# what devd and the rc script did before this script: the hook's own lines, the order, the mark
+    	grep -E 'devd|strix-amdgpu|strix_amdgpu' /var/log/messages > "$R/00-boot-events.out" 2>&1
+    	ls -lT $DONE > "$R/00-boot-done.out" 2>&1
+    	step 01-check $SA check || { stop_at 01-check; return 1; }
+    	n=0
+    	until step 02-install-$n env STRIX_PREBUILT_URL=file://$REL STRIX_PREBUILT_PUBKEY=$REL/test.pub \
+    		STRIX_PREBUILT_PUBKEY_OVERRIDE=1 $SA --url file://$REL install; do
+    		n=$((n + 1)); [ $n -lt $INSTALL_TRIES ] || { stop_at 02-install; return 1; }
     	done
-    	if [ $installed = 0 ]; then
-    		step 03-status $SA --json status
-    		# a set that needs repair, then a real device event: a rescan sends none for a device that is already there,
-    		# so the card's own vgapci is detached and attached again, which is the event the rule matches
-    		rm -f $FW/gc_11_0_2_me.bin
-    		CARD=$(pciconf -l | awk -F@ -v id="$ID" 'index($0, id) {print $1; exit}')
-    		echo "card=$CARD" > "$R/04-card.out"
-    		grep -q '^attach' /usr/local/etc/devd/strix-amdgpu.conf && echo "rule ok" >> "$R/04-card.out"
-    		step 04-devd-attach sh -c "devctl detach $CARD && devctl attach $CARD"
-    		wait_loaded; step 05-loaded kldstat -m amdgpu
-    		step 06-attach-loaded $SA attach --auto --wait 60
-    		step 07-rc-attach service strix_amdgpu onestart
-    		printf 'X' >> $FW/gc_11_0_2_pfp.bin
-    		step 08-attach-repair $SA attach --auto --wait 60
-    		step 09-uninstall-dry $SA --dry-run uninstall
-    	fi
+    	step 03-verify gpufw --id 1002:7480 verify --json || { stop_at 03-verify; return 1; }
+    	# a set that needs repair, then a real device event: a rescan sends none for a device that is already there,
+    	# so the card's own vgapci is detached and attached again, which is the event the rule matches
+    	rm -f $FW/gc_11_0_2_me.bin
+    	CARD=$(pciconf -l | awk -F@ -v id="$ID" 'index($0, id) {print $1; exit}')
+    	echo "card=$CARD" > "$R/04-card.out"
+    	grep -q '^attach' /usr/local/etc/devd/strix-amdgpu.conf && echo "rule ok" >> "$R/04-card.out"
+    	step 04-devd-attach sh -c "devctl detach $CARD && devctl attach $CARD" || { stop_at 04-devd-attach; return 1; }
+    	wait_loaded; step 05-loaded kldstat -m amdgpu || { stop_at 05-loaded; return 1; }
+    	grep -E 'strix-amdgpu' /var/log/messages > "$R/05-hook-event.out" 2>&1
+    	step 06-load-again $SA load || { stop_at 06-load-again; return 1; }
+    	step 07-rc-attach service strix_amdgpu onestart || { stop_at 07-rc-attach; return 1; }
+    	printf 'X' >> $FW/gc_11_0_2_pfp.bin
+    	step 08-attach-repair $SA attach --auto --wait 60 || { stop_at 08-attach-repair; return 1; }
+    	step 09-uninstall-dry $SA --dry-run uninstall || { stop_at 09-uninstall-dry; return 1; }
     	{ dmesg; kldstat; ls -l /dev/dri; } > "$R/99-final.out" 2>&1
     	shutdown -r now
     }
@@ -186,32 +214,31 @@ a failed `install` nothing deliberate is changed.
     : ${amdgpu_rx7600_test_enable:=YES}
     run_rc_command "$1"
 
-The devd rule is the installed one: the real event of the detach and attach of vgapci runs the command the rule names, never a command read
-from a file the script wrote. The corruption of step 08 is made after the driver is loaded, so it exercises the
-repair path of an attach with the driver already loaded (verify, fetch, verify, then the panel check), which the real
-event of step 04 cannot, because that path loads the driver.
+The devd rule is the installed one: the real event of the detach and attach of vgapci runs the command the rule names,
+never a command read from a file the script wrote. The corruption of step 08 is made after the driver is loaded, so it
+exercises the repair path of an attach with the driver already loaded (verify, fetch, verify, then the panel check).
 
 ## What each step must show
 
-| Step | Pass |
+| Step | Expected |
 |---|---|
 | 00 context | the test kernel, the armed BE running (flag R), the dump device set |
+| 00 boot events | the hook line for the event that devd worked through at boot: `rc-done=no` and "the rc script has not finished in this boot", no kldload; devd started before the rc script of the package, which ends with the mark file |
 | 01 check | exit 0, the RX 7600 found as a test target |
 | 02 install | exit 0 within three runs (each run keeps what the one before fetched): "using the prebuilt modules ... sha256 verified" (no source build), the firmware fetched by gpufw and verified, the state written |
-| 03 status | `installed` true, the firmware verified |
-| 04 devd attach | exit 0, the rule in place, a syslog line from `strix-amdgpu hook`; the removed file is back with its pinned hash after the event |
+| 03 verify | exit 0, every file listed `placed` or `present` with its pinned hash |
+| 04 devd attach | exit 0, the rule in place, a hook line with `rc-done=yes` and the vendor, device and class of the card, the removed file back with its pinned hash |
 | 05 loaded | amdgpu is in `kldstat` within the wait |
-| 06 attach, driver loaded | exit 0, "amdgpu is already loaded", the panel result named (`lit`, `nodisplay`; never `dark`) |
+| 06 load again | exit 0, "amdgpu is already loaded", the panel answer (`nodisplay` or a "cannot tell"), nothing loaded twice, the boot guard file unchanged or absent |
 | 07 rc attach | exit 0, the same through the real rc script |
 | 08 attach, one file corrupt | exit 0: verify, one fetch, verify, the panel check; the file is back with its pinned hash |
-| 09 uninstall dry run | lists the fetched firmware files among those it would remove |
+| 09 uninstall dry run | lists the fetched firmware files among those it would remove; no staging directory is left by the install |
 | 99 final | `/dev/dri` has the card's nodes; dmesg has no panic and no firmware refusal |
 
-The modeset record is: the `lit`/`nodisplay`/`dark`/`unknown` word and its evidence from step 06, the lines of
-`dmesg | grep -iE 'amdgpu|drm'` since step 04, `ls -l /dev/dri`, and any framebuffer or console takeover line. A `dark`
-result, a panic, or a refused firmware is a failure of the patched module or of the hook, and is reported with the
-dmesg. A real event that does not arrive within the wait is also recorded as a failure; the rule's command is then
-run by hand in a second boot, never while a real event may still be running.
+A dark or lit panel cannot be told without a monitor: `dark` is reported only with a failure line, a display core failure
+or a backlight at zero, and any of them in dmesg is a finding. The record of the modeset is `panel.evidence`, the lines of
+`dmesg | grep -iE 'amdgpu|drm'` since step 04 and `ls -l /dev/dri`. If a monitor is connected before the boot, the
+panel row can say `lit`, and that is then recorded as such.
 
 ## After the boot: back to the normal environment
 
@@ -225,5 +252,5 @@ The rc script reboots; the one-shot flag is consumed by that reboot, so the next
    #2610 and #2611.
 4. Destroy the BE once the results are copied out: `doas bectl destroy -F $BE` (only the normal BE is kept).
 
-A hang or panic before the script finishes ends in the loader-set reboot (or the dead-man revert) into the normal BE;
-the BE then holds whatever steps finished, and the failure is the finding.
+A hang or panic before the script finishes ends in the protection's reboot (the loader tunables, the early watchdog or the
+early dead-man) into the normal BE; the BE then holds whatever steps finished, and the failure is the finding.
