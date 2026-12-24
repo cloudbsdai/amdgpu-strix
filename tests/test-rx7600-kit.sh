@@ -30,7 +30,7 @@ for w in /usr/local/sbin/gpufw /usr/local/share/gpufw/ /usr/local/etc/gpufw.conf
 	if grep -Fqx "writes $w" "$P/payload.conf"; then ok "payload.conf declares $w"; else bad "payload.conf does not declare $w"; fi
 done
 doc=$root/docs/test-boot-rx7600.md
-for t in 'Do not arm before the BMC' 'a status query has shown that they work' 'mv $OUT/fwroot $OUT/fwroot.old' 'private inventory' 'boot-guard.txt' 'Keep the recovery text' 'ARM-ID-PRINTED-BY-THE-ARM' 'bectl activate -T failed' 'a T is still set' 'testboot clear failed' 'keep_last 20' 'CHK=/path/to/checkout' 'bectl-before.txt' 'amdgpu load rc 0' 'Undo, in a new shell' 'inputs.sha256' 'bectl-names-before.txt' 'bectl activate -T "$BE"' 'BE=strix-amdgpu-test-NAME' 'clear "$ARMID" --yes' 'crash dump in progress' 'without checking them'; do
+for t in 'Do not arm before the BMC' 'a status query has shown that they work' 'mv "$OUT/$n" "$OUT/$n.old"' 'After the test boot (finished' 'private inventory' 'boot-guard.txt' 'Keep the recovery text' 'ARM-ID-PRINTED-BY-THE-ARM' 'bectl activate -T failed' 'a T is still set' 'testboot clear failed' 'keep_last 20' 'CHK=/path/to/checkout' 'bectl-before.txt' 'amdgpu load rc 0' 'Undo, in a new shell' 'inputs.sha256' 'bectl-names-before.txt' 'bectl activate -T "$BE"' 'BE=strix-protected-test-$ARMID' 'clear "$ARMID" --yes' 'crash dump in progress' 'without checking them'; do
 	if grep -Fq "$t" "$doc"; then ok "the plan names $t"; else bad "the plan does not name $t"; fi
 done
 kl=$(grep -n 'printf .*keep_last 20' "$doc" | head -n 1 | cut -d: -f1)
@@ -46,22 +46,35 @@ if grep -F 'echo "stop: the inputs changed' "$doc" | grep -Fq 'disarm'; then ok 
 if grep -Eq '(^|[^0-9.])[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}([^0-9]|$)|[0-9a-f]{0,4}::[0-9a-f]{1,4}' "$doc"; then bad "the plan holds an IPv4 or IPv6 address"; else ok "the plan holds no IP address (a host name is for the reader to keep out: it is not checked)"; fi
 chk=$(grep -n 'K check -P strix-protected' "$doc" | head -n 1 | cut -d: -f1)
 if [ -n "$chk" ] && [ "$chk" -lt "$(grep -n 'xargs sha256 > ' "$doc" | head -n 1 | cut -d: -f1)" ] && [ "$chk" -lt "$(grep -n 'doas test -f /var/db/testboot/testboot.conf' "$doc" | head -n 1 | cut -d: -f1)" ]; then ok "testboot check is the first command that touches the kit"; else bad "testboot check does not come first"; fi
+# the move-away snippet of the plan, run in a temporary OUT
+fa=$(grep -n '^      (' "$doc" | head -n 1 | cut -d: -f1)
+fb=$(grep -n '^      )' "$doc" | head -n 1 | cut -d: -f1)
+if [ -n "$fa" ] && [ -n "$fb" ] && [ "$fb" -gt "$fa" ]; then
+	sed -n "${fa},${fb}p" "$doc" > "$d/mvaway.sh"
+	run_mv() { mkdir -p "$d/mv/$1"; ( cd "$d/mv/$1" && for n in $2; do mkdir -p "$n"; done; env OUT="${3-$d/mv/$1}" sh "$d/mvaway.sh" 2>&1; echo "RC=$?"; ); }
+	if run_mv one "fwroot" | grep -q 'RC=0' && [ -d "$d/mv/one/fwroot.old" ] && [ ! -e "$d/mv/one/fwroot" ]; then ok "the move-away moves fwroot"; else bad "the move-away does not move fwroot"; fi
+	if run_mv both "fwroot fwroot.old" | grep -q 'RC=1' && [ -d "$d/mv/both/fwroot" ]; then ok "the move-away stops when fwroot.old exists and leaves fwroot"; else bad "the move-away does not stop when fwroot.old exists"; fi
+	if run_mv mods "modules" | grep -q 'RC=0' && [ -d "$d/mv/mods/modules.old" ]; then ok "the move-away moves modules too"; else bad "the move-away does not move modules"; fi
+	if run_mv noout "fwroot" "" | grep -q 'stop: OUT is not set'; then ok "the move-away refuses an unset OUT"; else bad "the move-away runs with OUT unset"; fi
+else bad "the move-away snippet was not found in the plan"; fi
 # the disarm lines of the plan, run against a stand-in bectl
-a=$(grep -n '^    \[ "\$BE" != strix-amdgpu-test-NAME \]' "$doc" | head -n 1 | cut -d: -f1)
+a=$(grep -n '^    \[ "\$ARMID" != ARM-ID-PRINTED-BY-THE-ARM \]' "$doc" | head -n 1 | cut -d: -f1)
 b=$(grep -n 'testboot clear failed' "$doc" | head -n 1 | cut -d: -f1)
 if [ -n "$a" ] && [ -n "$b" ]; then
 	sed -n "${a},${b}p" "$doc" > "$d/disarm.sh"
 	mkdir -p "$d/stub"
 	printf '#!/bin/sh\nexec "$@"\n' > "$d/stub/doas"
-	printf '#!/bin/sh\ncase "$1" in activate) exit 0 ;; list) case "$BECTL_MODE" in fail) exit 1 ;; armed) printf "x\\tNR\\n y\\tT\\n" ;; *) printf "x\\tNR\\n" ;; esac ;; esac\n' > "$d/stub/bectl"
-	printf '#!/bin/sh\necho cleared\n' > "$d/stub/testboot"
+	printf '#!/bin/sh\ncase "$1" in activate) [ "$BECTL_MODE" = activatefail ] && exit 1; exit 0 ;; list) case "$BECTL_MODE" in fail) exit 1 ;; armed) printf "x\\tNR\\n y\\tT\\n" ;; *) printf "x\\tNR\\n" ;; esac ;; esac\n' > "$d/stub/bectl"
+	printf '#!/bin/sh\n[ "$TESTBOOT_MODE" = fail ] && exit 1\necho cleared\n' > "$d/stub/testboot"
 	chmod +x "$d/stub/doas" "$d/stub/bectl" "$d/stub/testboot"
 	mkdir -p "$d/stubkit/kit/tools" && cp "$d/stub/testboot" "$d/stubkit/kit/tools/testboot"
-	run_disarm() { env PATH="$d/stub:$PATH" BECTL_MODE="$1" OUT="$d/stubkit" BE=strix-amdgpu-test-x ARMID=id1 sh -e "$d/disarm.sh" 2>&1; }
-	if run_disarm fail | grep -q 'could not check bectl list'; then ok "the disarm stops when bectl list fails"; else bad "the disarm does not stop when bectl list fails"; fi
-	if run_disarm armed | grep -q 'a T is still set'; then ok "the disarm stops when a T is still set"; else bad "the disarm does not stop when a T is still set"; fi
-	if run_disarm none | grep -q 'cleared'; then ok "the disarm clears when no T is left"; else bad "the disarm does not clear when no T is left"; fi
-	if env PATH="$d/stub:$PATH" BECTL_MODE=none OUT="$d/stubkit" BE=strix-amdgpu-test-NAME ARMID=id1 sh -e "$d/disarm.sh" 2>&1 | grep -q 'not edited'; then ok "the disarm refuses the unedited placeholders"; else bad "the disarm accepts the unedited placeholders"; fi
+	run_disarm() { env PATH="$d/stub:$PATH" BECTL_MODE="$1" TESTBOOT_MODE="${2:-}" OUT="$d/stubkit" ARMID=id1 sh -e "$d/disarm.sh" 2>&1; echo "RC=$?"; }
+	if run_disarm fail | grep -q 'could not check bectl list' && ! run_disarm fail | grep -q 'cleared' && run_disarm fail | grep -q 'RC=1'; then ok "the disarm stops when bectl list fails"; else bad "the disarm does not stop when bectl list fails"; fi
+	if run_disarm armed | grep -q 'a T is still set' && ! run_disarm armed | grep -q 'cleared' && run_disarm armed | grep -q 'RC=1'; then ok "the disarm stops when a T is still set"; else bad "the disarm does not stop when a T is still set"; fi
+	if run_disarm activatefail | grep -q 'bectl activate -T failed' && ! run_disarm activatefail | grep -q 'cleared' && run_disarm activatefail | grep -q 'RC=1'; then ok "the disarm stops when bectl activate -T fails"; else bad "the disarm does not stop when bectl activate -T fails"; fi
+	if run_disarm none fail | grep -q 'testboot clear failed' && run_disarm none fail | grep -q 'RC=1'; then ok "the disarm stops when testboot clear fails"; else bad "the disarm does not stop when testboot clear fails"; fi
+	if run_disarm none | grep -q 'cleared' && run_disarm none | grep -q 'RC=0'; then ok "the disarm clears when no T is left"; else bad "the disarm does not clear when no T is left"; fi
+	if env PATH="$d/stub:$PATH" BECTL_MODE=none OUT="$d/stubkit" ARMID=ARM-ID-PRINTED-BY-THE-ARM sh -e "$d/disarm.sh" 2>&1 | grep -q 'not edited'; then ok "the disarm refuses the unedited placeholders"; else bad "the disarm accepts the unedited placeholders"; fi
 else bad "the disarm block was not found in the plan"; fi
 if grep -Eq '/home/[a-z]|/Users/' "$doc"; then bad "the plan holds an absolute home path"; else ok "the plan holds no absolute home path"; fi
 early=$(sed -n 's/^EARLY_SECONDS=//p' "$d/out/kit/payloads/protection/rc.deadman" | head -n 1 | tr -d "\"'")
