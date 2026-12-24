@@ -16,6 +16,7 @@ Run them from the repository root as `sh tools/<name>`; the tests are in
 | `arch.sh` | print the architecture to build and test for (`amd64` or `arm64`): the one definition behind `make arch`, `make build` and `make test` |
 | `kmod-symbols.sh` | check that a kernel module's undefined symbols all resolve; diff two modules |
 | `strix-objects.sh` | check that a build holds the objects the Strix Point IP blocks need |
+| `dcfpcheck` | check that floating-point and SIMD code in built objects is entered only inside DC_FP_START/DC_FP_END (`--json`; amd64 and arm64; see `man dcfpcheck`) |
 | `summarize-build-log.sh` | reduce a build log to its exit status, modules and diagnostics |
 | `strix-delta-scan.sh` | rank the scoped amdgpu files that differ between two source trees |
 | `fetch-scope-commits.sh` | list upstream commit subjects touching the scope in a date window |
@@ -253,3 +254,22 @@ tree, missing `gh`, API failure leaving the old output untouched, unresolved
 or missing objects) is driven and its documented status checked. Scratch
 space is a `mktemp -d` directory, so `TMPDIR` decides where it goes.
 `tests/test-provider.sh` builds a scratch copy of the shared `gpuprobe` package (path in `GPUPROBE_DIR`, default the sibling `intel-xe` checkout), adds the AMD provider with the one import line, and checks claim, classify and the refusals (missing or malformed manifest, double registration); it says "skipped" when the shared package is absent.
+
+## dcfpcheck
+
+    python3 tools/dcfpcheck [--json] [--all] [--arch amd64|arm64] [--audited FILE] OBJECT-OR-DIR...    # or: make dcfpcheck OBJDIR=dir
+
+Reads the disassembly (`llvm-objdump`) of the built amdgpu objects of one architecture, finds every function that executes
+floating-point or SIMD instructions, and reports each call into such code made outside a DC_FP_START/DC_FP_END region by an object
+built without floating-point code. Region depth is followed along every path of a function. Exit status: 0 clean, 1 usage or tool
+error, 2 violations. Run it on every base bump, on the amd64 and the arm64 build. Calls through function pointers cannot be
+followed; a function whose address is taken in its own object is listed as `indirect` with `--all` (an address another object takes is not seen). `--audited FILE` names calls (one `OBJECT:FUNCTION:CALLEE` per line followed by its reason; the format and the stale-entry note are in `man dcfpcheck`; the table lists them as `audited`) whose callers were checked by hand to hold a region; `tools/dcfp-audited.list` is the list kept for the amdgpu tree. The tests are `tests/test-dcfpcheck.sh`.
+
+What the scan reports on the amdgpu objects of this tree as it stands, before the guard patches for the floating-point calls of dcn32, dcn35 and dcn351 are applied: the scan exits 2 on both architectures, because these are real faults and none of them is waived in the audited list.
+
+| Architecture | Reported | Waived by the audited list | Calls |
+|---|---|---|---|
+| amd64 | 1 | 11 | `dcn32_get_memclk_states_from_smu` in `dcn32_clk_mgr.o` calls `dcn32_patch_dpm_table` |
+| arm64 | 13 | 10 | `dml_init_instance` and `dcn_bw_notify_pplib_of_wm_ranges` in `dcn10_hwseq.o`, `dcn10_resource.o`, `dcn201_resource.o`, `dcn20_resource.o`, `dcn21_resource.o`, `dcn301_resource.o`, `dcn302_resource.o` and `dcn303_resource.o`; `dcn401_prepare_mcache_programming` in `dcn401_resource.o`; and the `dml_init_instance` calls of `dcn35_resource_construct` in `dcn35_resource.o` and `dcn351_resource_construct` in `dcn351_resource.o` |
+
+The amd64 call and the two dcn35 and dcn351 calls are faults, not audited calls: applying the guard patches for them makes amd64 exit 0 (no violation, 11 audited) and leaves the 11 other arm64 calls reported.

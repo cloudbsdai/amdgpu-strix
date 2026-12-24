@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "dcfpcheck --json",
+  "type": "object",
+  "required": [
+    "schema",
+    "version",
+    "arch",
+    "objects",
+    "region_begin",
+    "region_end",
+    "violations",
+    "audited",
+    "functions"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "version": {
+      "$ref": "#/$defs/version"
+    },
+    "arch": {
+      "type": "string"
+    },
+    "objects": {
+      "type": "integer"
+    },
+    "region_begin": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "region_end": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "violations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/violation"
+      }
+    },
+    "audited": {
+      "type": "array",
+      "description": "The calls that an entry of the audited list waived. They are not violations; each is recorded in the shape of a violation. Entries of the list that waived nothing are not here.",
+      "items": {
+        "$ref": "#/$defs/violation"
+      }
+    },
+    "functions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "arch",
+          "object",
+          "function",
+          "fp_unguarded",
+          "fp_guarded",
+          "status"
+        ],
+        "properties": {
+          "arch": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string"
+          },
+          "function": {
+            "type": "string"
+          },
+          "fp_unguarded": {
+            "type": "integer"
+          },
+          "fp_guarded": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "indirect",
+              "root"
+            ]
+          }
+        }
+      },
+      "description": "Every function that holds floating-point code, with its status; the integer-only functions of the objects are not listed."
+    }
+  },
+  "$defs": {
+    "version": {
+      "type": "object",
+      "required": [
+        "string",
+        "major",
+        "minor",
+        "patch"
+      ],
+      "properties": {
+        "string": {
+          "type": "string"
+        },
+        "major": {
+          "type": "integer"
+        },
+        "minor": {
+          "type": "integer"
+        },
+        "patch": {
+          "type": "integer"
+        }
+      }
+    },
+    "violation": {
+      "type": "object",
+      "required": [
+        "arch",
+        "object",
+        "function",
+        "callee",
+        "callee_object",
+        "offset",
+        "kind"
+      ],
+      "properties": {
+        "arch": {
+          "type": "string"
+        },
+        "object": {
+          "type": "string"
+        },
+        "function": {
+          "type": "string"
+        },
+        "callee": {
+          "type": "string"
+        },
+        "callee_object": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

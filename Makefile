@@ -13,7 +13,7 @@ BUILD = build
 SH = sh
 STAGE = $(BUILD)/stage/usr/local
 
-.PHONY: help purpose arch preflight install-deps build dist test manifest sign-index install uninstall clean
+.PHONY: help purpose arch preflight install-deps build dist test manifest sign-index dcfpcheck install uninstall clean
 
 help:
 	@printf "%s\n" "purpose: $(REPO_PURPOSE)"
@@ -28,6 +28,7 @@ help:
 	@printf "%s\n" "  make uninstall      remove what install put in place"
 	@printf "%s\n" "  make manifest COMMIT=SHA  regenerate firmware/devices.manifest from the real files at that linux-firmware revision"
 	@printf "%s\n" "  make sign-index INDEX_DIR=dir   sign dir/index into dir/index.sig with the Strix signing key (through doas; the key never leaves its root-only store)"
+	@printf "%s\n" "  make dcfpcheck OBJDIR=dir   check the built objects in dir for floating-point code entered outside DC_FP_START/DC_FP_END (JSON=1 for machines)"
 	@printf "%s\n" "  make dist           the release directory in build/server (install.sh, package)"
 	@printf "%s\n" "  make clean"
 
@@ -55,6 +56,12 @@ INDEX_DIR =
 sign-index:
 	@[ -n "$(INDEX_DIR)" ] || { printf "%s\n" "make sign-index needs INDEX_DIR=dir (the directory that holds the prebuilt index)"; exit 2; }
 	@doas $(SH) tools/sign-index.sh "$(INDEX_DIR)"
+
+OBJDIR ?=
+JSON ?=
+dcfpcheck:
+	@[ -n "$$OBJDIR" ] || { printf "%s\n" "make dcfpcheck needs OBJDIR=dir (the directory that holds the built amdgpu objects)"; exit 2; }
+	@python3 -I tools/dcfpcheck --audited tools/dcfp-audited.list $${JSON:+--json} -- "$$OBJDIR"
 
 test:
 	@a=`$(SH) tools/arch.sh "$(ARCH)"` || exit 1; MOCK=1 $(SH) tools/build.sh "$(VERSION)" "$(BUILD)/mock" "$(STRIX_URL)" "$$a:1600030:GENERIC" || exit 1; ARCH=$$a $(SH) tests/run.sh "$(BUILD)/mock"
