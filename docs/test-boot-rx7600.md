@@ -1,266 +1,200 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 <!-- Copyright (c) 2026 REVYTECH, Inc. -->
-# One test boot of the patched amdgpu on an RX 7600
+# One test boot of the package on an RX 7600
 
-One one-shot test boot environment answers what two branches still owe a real run:
+Status: prepared, not armed, nothing run. The boot comes after the readers of this plan have given their GO and when the machine
+is quiet; the coordinator gives the word. A test boot is covered by the standing go, also while the owner is away.
 
-- agent/strix-dcfp (#2610): the patched module (the DC_FP guards of the overlay series, including the dcn32 clock-table
-  guard) attaches to the RX 7600 and sets a mode.
-- agent/strix-gpufw-hook (#2611): `strix-amdgpu install`, the devd rule and `strix-amdgpu attach` (what rc.d runs) do
-  their work as root on a real device, with the real kld provider, the real gpufw and the real network check.
+What the boot is for: two branches owe a real run on a real card. agent/strix-gpufw-hook: `strix-amdgpu install`, the devd rule on
+vgapci's attach event, the boot-done mark, the rc script and a repair, as root, with the real kld provider, the real gpufw and the
+real network check. The card is a Radeon RX 7600 (Navi 33, 1002:7480) in the arm64 test machine. It is a *test device* of the package.
 
-This is a dry-run plan: nothing in it is armed or run. The boot comes after the basalt landing, when the coordinator
-says so, and a reviewer reads this plan first. Test boots and reboots are covered by the standing go, also while the
-owner is away; nobody loads a module or reboots by hand outside the steps below.
+Why the hook and the rc script accept it: only `gate_hardware` (install and firmware) wants `--test-device`; `cmd_load`, which `attach`
+and `hook` run, takes a listed test chip through `hw_resolve`. `tests/test-package.sh` shows it ("load on Navi 33 needs no flag once
+installed", "devd hook for Navi 33 loads"). Nothing needs a knob, and the normal system gets no change.
 
-## What the boot can and cannot show
+What the boot cannot show: no amd64 host has an RX 7600, so the amd64 module of agent/strix-dcfp-guards needs another machine; on
+this one the dcn32 guard is in the arm64 series already. **No monitor is confirmed on the card now** (one was connected on 2026-12-15): with none the panel check answers
+`nodisplay` (every connector disconnected) or "cannot tell" and the run never calls that a lit panel; with one it can say `lit`.
 
-- The host is the arm64 test machine that holds the card, a Radeon RX 7600 (Navi 33, 1002:7480), a test target of the
-  package: every `strix-amdgpu` command below takes `--test-device`. No amd64 host has an RX 7600, so the amd64 patched
-  module is not covered by this boot; that run needs such a host.
-- The RX 7600 takes the dcn32 path, which is the path the patches change.
-- **No monitor is confirmed on the card.** The run therefore records what does not need one, and treats a lit panel as
-  not provable: the panel check answers `nodisplay` when every connector reads disconnected, or `unknown` when it cannot
-  tell, and that is a pass for attach and the guard; it is never reported as a lit panel. What is recorded:
-  1. the **devd attach event of vgapci** as the hook received it: the hook writes one line, `hook event: vendor V device D
-     class C, enable=on|off, rc-done=yes|no`, to syslog for every event it gets. The boot-time event (queued by the
-     kernel, worked through by devd before the network and the rc script) must show `rc-done=no` and do nothing; the
-     event of the detach and attach in step 04 must show `rc-done=yes` and act;
-  2. **the order of devd and the rc script**: the syslog lines of devd, of the hook, of the rc script's attach, and the
-     modification time of `/var/run/strix_amdgpu.boot-done`, in one listing sorted by time;
-  3. **which files were fetched**: the manifest file list with sha256 of `/boot/firmware/amdgpu` before and after each
-     step, and the transfer lines of the install and attach output;
-  4. **verify**: `gpufw --id 1002:7480 verify --json` before the install, after it, after the repair;
-  5. **the panel check's answer** and `/var/db/strix-amdgpu/panel.evidence` (connector names and states, modeset lines);
-  6. **a second load** (`strix-amdgpu load` with the driver loaded): nothing is loaded again, the answer is lit,
-     nodisplay or "cannot tell", and the boot guard is the same file as before.
+## The kit: exactly one commit of the test-boot kit
 
-## Before the boot (nothing is loaded and nothing is rebooted)
+The kit is the testboot repository at commit **df30e62** (`#2433 testboot: read the messages of an arm64 crash dump, judge the modules after the probe`), the tip that holds the protection payload and `tools/vmcore-msgbuf`,
+made into a directory of its own with checksum lists, so that what runs is the commit and not a moving branch. The reviewers of the protection
+files found no fault in their code; the kit merges after its own live boots, which this plan does not wait for. The kit's own tool
+`tools/vmcore-msgbuf` reads a crash dump of this machine (`dmesg -M` cannot): wherever this plan reads a dump it uses that tool.
 
-Everything runs under one scratch directory that belongs to the operator, never under `/tmp`:
+    OUT=$HOME/work/gpu/tmp/strix-rx7600-boot
+    TESTBOOT_REPO=PATH-OF-A-CLONE-OF-THE-TESTBOOT-REPOSITORY sh docs/rx7600-boot/make-kit.sh $OUT    # refuses when $OUT/kit exists; move it aside to make it again
 
-    DATE=$(date +%Y%m%d)                       # the day of the boot
-    OUT=$HOME/work/gpu/tmp/amdgpu-testboot-$DATE
-    mkdir -p "$OUT" && test -d "$OUT" && echo "$OUT"     # a non-empty path, or stop
+It writes `$OUT/kit` (the files of the commit and `COMMIT`), `$OUT/commit.sha256` (sha256 of every file taken from the commit,
+before anything is added), `$OUT/own.sha256` (the three files of the payload added here) and `$OUT/kit.sha256` (all). It checks that
+the nine files of `payloads/protection` are the ones pinned in `tests/fixtures/protection.sha256`.
 
-1. **A committed and pushed tree of both branches.** Use a disposable branch, so the worktree checks of step 4 pass:
+The commit's files are not edited. The one thing added is the payload `strix-protected`, a directory beside them
+(`docs/rx7600-boot/strix-protected`, `docs/rx7600-boot/hook-steps.sh`):
 
-       git -C <amdgpu-strix clone> worktree add -b boot/rx7600-$DATE $OUT/tree origin/agent/strix-gpufw-hook
-       git -C $OUT/tree merge --no-ff origin/agent/strix-dcfp      # resolve any conflict, then it is committed
-       git -C $OUT/tree push origin boot/rx7600-$DATE
-       cd $OUT/tree && make test && make build     # every suite passes; build/stage is the package tree, build/server the release dir
+- `payload.conf`: the declarations of the kit's payload `strix` (the card must be 1002:7480, refuse amdgpu loaded, keep sddm and seatd out,
+  dead-man 40 minutes, the paths the install writes) and the one extra path `/var/run/strix_amdgpu.boot-done`;
+- `prefetch.sh`: runs the kit's `strix` prefetch (build, firmware, signed prebuilt index) and the kit's protection copy, stage and precheck;
+- `run.sh`: the `run.sh` of the kit's `strix`, with three lines put in by `make-kit.sh` (the guard of the protection at the start, `hook_steps`
+  before the load, `hook_repair` after the last step) and the functions of `hook-steps.sh`.
 
-2. **The modules** the boot loads: amdgpu.ko, drm.ko, ttm.ko, dmabuf.ko, built for the exact kernel the test BE boots,
-   with the overlay patch series applied, linked by LLD (a GNU-linked module will not unload):
+The checksum lists are made from the tree that was read, so they alone cannot tell a kit of another tree: **`sha256 -q $OUT/commit.sha256` must be
+`7c924bc39d6a2093909342f7b854fed8a9646ffeac8d217a264dc37f36a40e43`**, the digest of the list of the files of commit df30e62 as it is on 2026-12-24;
+any other digest is another kit and nothing is armed. (`own.sha256` and `kit.sha256` are read out at the same time and kept with the results.)
 
-       build/stage/usr/local/sbin/strix-amdgpu build --out $OUT/modules
-       sha256 $OUT/modules/*.ko > $OUT/modules.sha256
+Before arming, and again on the day: `cat $OUT/kit/COMMIT` names df30e6246b27ac7a57216c098311c718b9059bad, the commit's files match
+`$OUT/commit.sha256` (`cd $OUT/kit && sha256 -c`-style check: `while read -r h f; do [ "$(sha256 -q "$f")" = "$h" ] || echo "$f"; done < ../commit.sha256`
+prints nothing), the files of the payload match `$OUT/own.sha256`, and the protection files match the pinned list (`make-kit.sh` did; run
+`cd $OUT/kit/payloads/protection && for f in *; do echo "$(sha256 -q $f)  $f"; done | cmp - ../../tests/fixtures/protection.sha256`).
 
-   The test BE must boot a kernel with the same `uname -K` and ident as the running one (`uname -K; uname -i`), because
-   the tool refuses a module built for another. `testbootctl arm` installs a kernel into the BE: use the source tree
-   that built the running kernel (the revision is in `uname -v`) and its objdir, so no kernel is rebuilt for this
-   boot. If no tree has that revision, stop and say so: the module and the kernel must not change in the same boot.
+## What this boot builds on, and what was rehearsed
 
-3. **A local prebuilt directory**, so that `install` in the boot installs these modules and builds nothing. The index
-   is signed with a throwaway key, named to the tool with `STRIX_PREBUILT_PUBKEY` and
-   `STRIX_PREBUILT_PUBKEY_OVERRIDE=1` (the console records that):
+The kit's own payload `strix` ran on this card on 2026-12-15 (`testboot-results/20261215T184014Z-1`, kernel AMP001): install, load, panel `lit`
+(HDMI-A-1 connected and driven then, so this boot's panel row may say `lit` too), 0 `*ERROR*` lines, no panic, back on `cloudbsd-base`,
+hygiene pass. `strix-protected` is that payload, unchanged, plus the protection and the hook checks; what it adds is what has never run.
 
-       K=$(uname -K); I=$(uname -i); A=$(uname -p)
-       mkdir $OUT/release && cp -R build/server/. $OUT/release/
-       tar -cf $OUT/release/modules-$I-$K.tar -C $OUT/modules amdgpu.ko dmabuf.ko drm.ko ttm.ko
-       printf 'module %s %s %s %s %s modules-%s-%s.tar\n' "$A" "$K" "$I" "$(wc -c < $OUT/release/modules-$I-$K.tar)" \
-           "$(sha256 -q $OUT/release/modules-$I-$K.tar)" "$I" "$K" > $OUT/release/index
-       openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out $OUT/test.key
-       openssl pkey -in $OUT/test.key -pubout -out $OUT/test.pub
-       openssl dgst -sha256 -sign $OUT/test.key -out $OUT/release/index.sig $OUT/release/index
-       cp $OUT/test.pub $OUT/release/test.pub
+Why the plan has the shape it has (points of the readers of an earlier plan, each met by using the kit as it is):
 
-   (`uname -p` names the architecture the way the index wants it only on hosts where it prints `arm64` or `amd64`;
-   otherwise take the name from `strix-amdgpu --test-device check`.)
+- **Protection first, arming last.** `testboot arm` clones, stages the payload (the protection included), runs the payload's precheck on the
+  mounted clone, and only then sets the one-shot boot; a failed precheck refuses before anything is activated, so a reboot in between cannot
+  land in an unprotected environment.
+- **The kernel is the running one.** The clone is a clone of `cloudbsd-base`: it boots the kernel that is running (ident AMP001), and the modules and
+  the prebuilt index are made for `uname -K` and `uname -i` by the kit's prefetch (`strix-amdgpu build`); no kernel is installed.
+- **No `/var/tmp` and no `/var/log` for the payload.** Both are datasets of their own, outside the boot environment. The payload's data is in
+  `/usr/local/share/testboot/payload/data` and the results are under `/var/db/testboot` of the clone; `/var/log/messages` is only read, for the
+  hook's lines, and the lines are scoped to each event by comparing the lines before and after it.
+- **`/etc/rc` has no `/usr/local` in its PATH:** the steps call `/usr/local/sbin/gpufw`, and the kit's own steps call the tool by full path.
+- **The hook's lock.** After the event the steps wait for the hook to release its lock (`hook-idle`, up to 120 s) before the next command loads
+  or judges anything, and for the module to be listed up to 300 s (the fetch may wait 60 s for IPv6 here).
+- **The protection's copied files.** `prefetch.sh` of `strix-protected` runs the kit's `prot_copy`, so the precheck finds `tunables`, `watchdog.flags`
+  and `guard.sh` in the data.
+- **The tunables.** The install writes the loader file after the loader has run; the kit's `strix` steps put `amdgpu_dcdebugmask` into the
+  kernel environment before the load, and `hook_steps` run after that point, so the hook loads with the setting a user has.
 
-4. **The kit's preconditions**, all of them, from `testbootctl check`: load, no Fable agent, no build running, a dump
-   device (`dumpon -l`), every worktree committed and pushed, the dead-man marker, the normal BE running and active.
-   Also check Jenkins (`ci_overview`: no build on this host), query Honcho for "panic reboot test boot", and tell every
-   other agent. If the check refuses, those clear before the boot; this plan does not work around it.
+Rehearsed here without arming (all of it is in `tests/test-rx7600-kit.sh` except the first two lines):
 
-5. **The rc script** is written to `$OUT/amdgpu_rx7600_test` (the text is under "In the boot" below) and made
-   executable: `chmod 755 $OUT/amdgpu_rx7600_test && test -x $OUT/amdgpu_rx7600_test`.
+1. `testboot check -P strix-protected` on this host: ten lines, all `ok`.
+2. The payload's own check with the built package: `device accepted: chip navi33 (1002:7480)`.
+3. `make-kit.sh` makes the kit from the commit, the checksum lists agree with the files, the kit's payload `strix` equals the commit's, the made
+   scripts parse and carry the guard and both hook calls; a second make and a missing repository are refused.
+4. The kit's protection copy, stage and precheck, run on a throwaway directory with the files a clone needs and a fake root: the stage works, the
+   precheck passes, and it refuses, one at a time: no `loader.conf.local`, a changed supervisor, no dead-man, no `tunables`, no `guard.sh`, no
+   `watchdogd`, no `/etc/rc`, a watchdog that is not enabled, a loader file that changes the last file read, an `init_path`; and a second stage is refused.
+5. The cleanup of `attach` under TERM and the hook's behaviour with the rc variable in every place rc reads it are in the hook tests of the package.
 
-6. **Arm the one-shot BE.** The name says what it tests: `BE=amdgpu-rx7600-test-$DATE-1`.
+Not rehearsed: the dry run of `testboot arm` (it clones and removes a boot environment; it is the first item after the word is given), and the real
+`devctl detach` and `attach`, `strix-amdgpu load` and the boot itself.
 
-       testbootctl arm --src <kernel source tree> --be $BE --kernel amdgpu-rx7600 --kernconf GENERIC --objdir <objdir> \
-           --rc-script $OUT/amdgpu_rx7600_test --sysrc strix_amdgpu_enable=YES
+## The test environment
 
-   The package's own rc script is **enabled** in the test BE: that is the path a user has. At the boot of the BE the package
-   files are in place but nothing is installed yet (no module, no state), so the boot attach refuses ("not installed"),
-   and it leaves the boot-done mark all the same. With the rc variable off the rc script would never run attach, no mark
-   would be made and the hook would ignore every event, so the plan would stop at step 05 with a false finding.
-   `arm` clones the normal BE into `$BE`, installs the kernel as `/boot/amdgpu-rx7600`, installs the rc script into
-   `/usr/local/etc/rc.d`, sets rc.conf, and activates `$BE` for the next boot only (`bectl activate -t`).
+`testboot arm` clones the safe boot environment (`cloudbsd-base`, property `org.cloudbsd.testboot:role=safe`) into a throwaway one,
+stages the payload into the clone and sets a one-shot boot of it. The safe environment is never written. The clone gets:
 
-7. **Stage the package and the marker into the BE** (mount it again, change nothing else, unmount). The marker is what
-   the rc script checks before it touches anything:
+1. the protection of the kit, unchanged: loader panic tunables (`kern.panic_reboot_wait_time=0`, `debug.debugger_on_panic=0`, `debug.trace_on_panic=1`,
+   `kern.powercycle_on_panic=1`), the `init_rc` supervisor that reboots when `/etc/rc` fails, the early dead-man (35 minutes, `reboot -fnq`), and
+   `watchdogd` with `--softtimeout-action panic,printf --pretimeout-action panic,printf -s 10 -t 180`, stopped with KILL, so that a hang ends in a panic;
+2. the package: the tool, the rc script, the devd rule, the man page, built from `-s CHECKOUT` (the branch under review, `make build` done), the four
+   modules built for the running kernel (`strix-amdgpu build`), the pinned firmware (size and sha256 checked), a prebuilt index signed with a key
+   made for this arm alone (only its public half travels), all in the payload's data;
+3. nothing of the package is installed in the clone when it boots: the boot installs it (`strix-amdgpu --test-device install`, from the data), so the
+   boot-time attach of the package's rc script does not exist yet, and the first event is the one of the detach and attach below.
 
-       doas bectl mount $BE /var/tmp/amdgpu-be
-       doas make -C $OUT/tree install DESTDIR=/var/tmp/amdgpu-be YES=1
-       doas cp -R $OUT/release /var/tmp/amdgpu-be/var/tmp/amdgpu-release
-       echo "$BE" | doas tee /var/tmp/amdgpu-be/var/db/amdgpu-test-boot > /dev/null   # root-owned marker: the BE this plan armed
-       test "$(cat /var/tmp/amdgpu-be/var/db/amdgpu-test-boot)" = "$BE"
-       doas sysrc -f /var/tmp/amdgpu-be/etc/rc.conf devd_enable=YES
-       # the test-boot protection, from the kit's own files and unchanged (testboot, payloads/protection): the panic tunables
-       # and the supervisor that starts the early dead-man, watchdogd with its pretimeout panic and the KILL stop signal
-       printf '%s\n' 'PROT=<testboot kit>/payloads/protection' 'die() { echo "protection: $1" >&2; exit 1; }' \
-           '. $PROT/protect.sh' '"$@"' > $OUT/prot.sh
-       doas sh $OUT/prot.sh prot_stage /var/tmp/amdgpu-be
-       doas sh $OUT/prot.sh prot_precheck /var/tmp/amdgpu-be     # exit 0, or do not arm
-       doas bectl umount $BE
+The kit's recorder runs in the test boot, after the dead-man is armed and the card matched, and records every step as a row. It compares what the
+payload changed with what `payload.conf` declared (hygiene). The normal system is not touched, and **no knob or setting of the package is set on
+it**: before and after, `grep strix_amdgpu /etc/rc.conf /etc/rc.conf.d/* /usr/local/etc/rc.conf.d/*` and `ls /var/db/strix-amdgpu /var/run/strix_amdgpu.boot-done`
+show nothing on `cloudbsd-base`.
 
-   The files of `payloads/protection` belong to the testboot kit repository, which lands them; this plan names them and
-   does not copy or edit them. The protection payload is on the testboot repository's branch `agent/2433-protection-payload` (commit 4441779) and is
-   being reviewed. **Do not arm until it has landed** and `prot_precheck` passes.
-   (`$OUT/prot.sh` only defines `die`, which the kit's functions call, and runs the function it is given; the kit's files are
-   not copied or edited.) With the protection staged, a panic, a hung shutdown or a boot that never reaches the script ends in
-   a reboot into the normal BE: the loader file sets the panic tunables, the supervisor starts the early dead-man before
-   `/etc/rc`, and watchdogd runs with `--softtimeout-action panic,printf --pretimeout-action panic,printf -s 10 -t 180`
-   and is stopped with KILL, so nothing disarms the timer. The kit's checks (`testbootctl check` and the payload's own
-   precheck) must pass; if either does not, do not arm.
+### What each part covers (the paths)
 
-## In the boot: the rc script
-
-It runs once, as root, after the network is up. It refuses to do anything unless the root-owned marker names the running
-BE and the running kernel is the one this plan installed. Its results go to a directory the script creates as root
-(`/var/log/amdgpu-test`, mode 0700, in the BE) and are copied out after the boot. `step` runs one command, records the
-command line, its own exit status and the dmesg lines since the step began, and returns the command's status.
-
-**Stop rule.** The first step that does not end as its table row says stops the run: no later step runs, the script writes
-`STOPPED-AT` with the step name and reboots (the kit's protection also reboots on a panic, a hang or a boot that never
-reaches the script). A stopped run is a finding; it is never retried by the script. A second attempt needs a reviewer.
-
-    #!/bin/sh
-    # PROVIDE: amdgpu_rx7600_test
-    # REQUIRE: NETWORKING devd strix_amdgpu
-    # KEYWORD: nojail
-    . /etc/rc.subr
-    name=amdgpu_rx7600_test
-    rcvar=amdgpu_rx7600_test_enable
-    start_cmd="${name}_start"
-    stop_cmd=":"
-    R=/var/log/amdgpu-test
-    REL=/var/tmp/amdgpu-release
-    FW=/boot/firmware/amdgpu
-    DONE=/var/run/strix_amdgpu.boot-done
-    SA="/usr/local/sbin/strix-amdgpu --test-device"
-    ID="vendor=0x1002 device=0x7480"
-    WAIT_LOAD_SECONDS=120
-    INSTALL_TRIES=3
-    guard()
-    {
-    	[ -f /var/db/amdgpu-test-boot ] || { logger -t amdgpu_rx7600_test "no marker: not a test boot"; return 1; }
-    	[ "$(sysctl -n kern.bootfile)" = /boot/amdgpu-rx7600/kernel ] || { logger -t amdgpu_rx7600_test "not the test kernel"; return 1; }
-    	[ "$(bectl list -H | awk '$2 ~ /R/ {print $1}')" = "$(cat /var/db/amdgpu-test-boot)" ] || { logger -t amdgpu_rx7600_test "not the armed BE"; return 1; }
-    }
-    step() # step NAME COMMAND...: record the command, run it, keep its status
-    {
-    	_n=$1; shift
-    	dmesg | tail -n 1 > "$R/$_n.mark"
-    	echo "command: $*" > "$R/$_n.out"
-    	"$@" >> "$R/$_n.out" 2>&1; _rc=$?
-    	echo "exit=$_rc" >> "$R/$_n.out"
-    	dmesg > "$R/$_n.dmesg"; kldstat > "$R/$_n.kldstat"
-    	( cd $FW 2>/dev/null && sha256 -r * ) > "$R/$_n.files" 2>&1
-    	return $_rc
-    }
-    stop_at()
-    {
-    	echo "$1" > "$R/STOPPED-AT"
-    	{ dmesg; kldstat; ls -l /dev/dri; } > "$R/99-final.out" 2>&1
-    	shutdown -r now
-    	return 1
-    }
-    wait_loaded()
-    {
-    	_i=0
-    	while [ $_i -lt $WAIT_LOAD_SECONDS ]; do kldstat -q -m amdgpu && return 0; sleep 1; _i=$((_i + 1)); done
-    	return 1
-    }
-    amdgpu_rx7600_test_start()
-    {
-    	guard || return 1
-    	mkdir -m 700 "$R" || return 1
-    	{ date -u; uname -a; bectl list; kldstat; pciconf -lv; sysctl kern.bootfile kern.ident; dumpon -l; } > "$R/00-context.out" 2>&1
-    	# what devd and the rc script did before this script: the hook's own lines, the order, the mark
-    	# devd starts before syslogd: the hook's line for the boot-time event is in the kernel message buffer, the later ones in the log
-    	{ dmesg -a; cat /var/log/messages; } 2>&1 | grep -E 'devd|strix-amdgpu|strix_amdgpu' > "$R/00-boot-events.out"
-    	ls -lT $DONE > "$R/00-boot-done.out" 2>&1
-    	step 01-check $SA check || { stop_at 01-check; return 1; }
-    	n=0
-    	until step 02-install-$n env STRIX_PREBUILT_URL=file://$REL STRIX_PREBUILT_PUBKEY=$REL/test.pub \
-    		STRIX_PREBUILT_PUBKEY_OVERRIDE=1 $SA --url file://$REL install; do
-    		n=$((n + 1)); [ $n -lt $INSTALL_TRIES ] || { stop_at 02-install; return 1; }
-    	done
-    	step 03-verify gpufw --id 1002:7480 verify --json || { stop_at 03-verify; return 1; }
-    	# a set that needs repair, then a real device event: a rescan sends none for a device that is already there,
-    	# so the card's own vgapci is detached and attached again, which is the event the rule matches
-    	rm -f $FW/gc_11_0_2_me.bin
-    	CARD=$(pciconf -l | awk -F@ -v id="$ID" 'index($0, id) {print $1; exit}')
-    	echo "card=$CARD" > "$R/04-card.out"
-    	grep -q '^attach' /usr/local/etc/devd/strix-amdgpu.conf && echo "rule ok" >> "$R/04-card.out"
-    	step 04-devd-attach sh -c "devctl detach $CARD && devctl attach $CARD" || { stop_at 04-devd-attach; return 1; }
-    	wait_loaded; step 05-loaded kldstat -m amdgpu || { stop_at 05-loaded; return 1; }
-    	{ dmesg -a; cat /var/log/messages; } 2>&1 | grep -E 'strix-amdgpu' > "$R/05-hook-event.out"
-    	step 06-load-again $SA load || { stop_at 06-load-again; return 1; }
-    	step 07-rc-attach service strix_amdgpu onestart || { stop_at 07-rc-attach; return 1; }
-    	printf 'X' >> $FW/gc_11_0_2_pfp.bin
-    	step 08-attach-repair $SA attach --auto --wait 60 || { stop_at 08-attach-repair; return 1; }
-    	step 09-uninstall-dry $SA --dry-run uninstall || { stop_at 09-uninstall-dry; return 1; }
-    	{ dmesg; kldstat; ls -l /dev/dri; } > "$R/99-final.out" 2>&1
-    	shutdown -r now
-    }
-    load_rc_config $name
-    : ${amdgpu_rx7600_test_enable:=YES}
-    run_rc_command "$1"
-
-The devd rule is the installed one: the real event of the detach and attach of vgapci runs the command the rule names,
-never a command read from a file the script wrote. The corruption of step 08 is made after the driver is loaded, so it
-exercises the repair path of an attach with the driver already loaded (verify, fetch, verify, then the panel check).
-
-## What each step must show
-
-Each step covers one of three paths, named in its row: **boot** (the package's rc script attach at boot, and the hook's
-event before it), **hook** (devd's attach event of vgapci after the rc script has ended, the driver not loaded) and
-**loaded** (the driver already loaded: a second load or a second card).
-
-| Step | Expected |
+| Path | Where |
 |---|---|
-| 00 context | the test kernel, the armed BE running (flag R), the dump device set |
-| 00 boot events (boot) | the hook line for the event that devd worked through at boot: `rc-done=no` and "the rc script has not finished in this boot", no kldload; devd started before the rc script of the package, whose boot attach refused "not installed" (nothing is installed in the BE yet) and ended with the mark file |
-| 01 check | exit 0, the RX 7600 found as a test target |
-| 02 install | exit 0 within three runs (each run keeps what the one before fetched): "using the prebuilt modules ... sha256 verified" (no source build), the firmware fetched by gpufw and verified, the state written |
-| 03 verify | exit 0, every file listed `placed` or `present` with its pinned hash |
-| 04 devd attach (hook) | exit 0, the rule in place, a hook line with `rc-done=yes` and the vendor, device and class of the card, the removed file back with its pinned hash |
-| 05 loaded (hook) | amdgpu is in `kldstat` within the wait |
-| 06 load again (loaded) | exit 0, "amdgpu is already loaded", the panel answer (`nodisplay` or a "cannot tell"), nothing loaded twice, the boot guard file unchanged or absent |
-| 07 rc attach (loaded) | exit 0, the same through the real rc script: an attach that finds the driver loaded |
-| 08 attach, one file corrupt (loaded) | exit 0: verify, one fetch, verify, the panel check; the file is back with its pinned hash |
-| 09 uninstall dry run | lists the fetched firmware files among those it would remove; no staging directory is left by the install |
-| 99 final | `/dev/dri` has the card's nodes; dmesg has no panic and no firmware refusal |
+| **boot**: the event that arrives with no boot-done mark | row `hook-before-rc`: detach and attach of the card's vgapci with the mark removed; the hook's line says `rc-done=no`; amdgpu stays unloaded |
+| **hook**: devd's attach event after the rc script has ended, driver not loaded | rows `hook-after-rc`, `hook-event-record`, `hook-verify`: the mark is made (a stand-in for the rc script of this boot, which was not installed at boot); the event fetches if needed, verifies and loads |
+| **loaded**: the driver already loaded | the kit's `amdgpu-load` step runs `strix-amdgpu load` with the driver loaded (second load, panel judged); row `rc-repair` runs the real rc script (`service strix_amdgpu onestart`) with one firmware file removed |
 
-A dark or lit panel cannot be told without a monitor: `dark` is reported only with a failure line, a display core failure
-or a backlight at zero, and any of them in dmesg is a finding. The record of the modeset is `panel.evidence`, the lines of
-`dmesg | grep -iE 'amdgpu|drm'` since step 04 and `ls -l /dev/dri`. If a monitor is connected before the boot, the
-panel row can say `lit`, and that is then recorded as such.
+The first event of a real boot, before the network and the rc script, is the one case this boot cannot make: the clone boots with nothing installed.
+It is covered by tests and stays open for a boot of an installed environment.
 
-## After the boot: back to the normal environment
+## Which card carries the console (read on 2026-12-24, check again on the day)
 
-The rc script reboots; the one-shot flag is consumed by that reboot, so the next boot is the normal BE again.
+The rows `hook-before-rc` and `hook-after-rc` detach and attach the vgapci of the RX 7600, so it must not be the console or the framebuffer in use. Read now: `kern.console` is
+`ttyv0,ttyu0,gdb` (the vt console and the serial line), `/var/run/dmesg.boot` says `VT(efifb): resolution 1024x768` and `Dual Console: Video Primary,
+Serial Secondary`, and the three display devices are vgapci0 (the RX 7600, 1002:7480, children drmn0), vgapci1 (the NVIDIA card) and vgapci2 (the
+BMC's ASPEED VGA, 1a03:2000), whose 16 MB BAR at 0x20000000 is the framebuffer of a 1024x768 firmware console; the RX 7600's BARs start at
+0x300000000000. (On 2026-12-15 an HDMI display was connected to the RX 7600 and `VT: Replacing driver "efifb" with new "drmfb"` moved the console to it when amdgpu loaded; that is the end of the test, not the state before it.) So the RX 7600 is neither console nor framebuffer here. On the day, read the same three things (and that `pciconf -lb` still lists
+those BARs); if the efifb base is a BAR of the RX 7600, or the console is not as above, the card is not detached: before the arm the two calls of `hook_cycle` in `docs/rx7600-boot/hook-steps.sh` are left out of the kit by hand (the file is
+part of the checksummed payload, so `own.sha256` is made again and read out), the two rows are not expected, and the table is read without them. The serial console stays the way back.
 
-1. `bectl list` shows the normal BE **NR** and `$BE` neither active nor running; `sysctl kern.bootfile` is the normal
-   kernel. If not, `bectl activate <normal BE>` and reboot (a test-boot action: no Fable agent running).
-2. `testbootctl verify` marks the record verified.
-3. Copy the results out of the BE (`doas bectl mount $BE /var/tmp/amdgpu-be`, copy `var/log/amdgpu-test` to
-   `$OUT/results`, `doas bectl umount $BE`), put the filled table into the status page and post it as comments on
-   #2610 and #2611.
-4. Destroy the BE once the results are copied out: `doas bectl destroy -F $BE` (only the normal BE is kept).
+## Before arming (the person at the machine)
 
-A hang or panic before the script finishes ends in the protection's reboot (the loader tunables, the early watchdog or the
-early dead-man) into the normal BE; the BE then holds whatever steps finished, and the failure is the finding.
+The protection has not been proven in a real boot yet (`docs/protection.md` of the kit, state 2026-12-24): somebody must be able to power cycle the
+machine, now and for the whole run.
+
+- [ ] The coordinator has given the word, and both readers of this plan have given their GO.
+- [ ] The machine is quiet: no other agent works on it, builds and VMs are stopped, load is below the limit, `sync` has run.
+- [ ] `cat KIT/COMMIT` is df30e6246b27ac7a57216c098311c718b9059bad and the checksum lists above are clean (KIT is `$OUT/kit`).
+- [ ] `/boot/loader.conf.local` does not exist; `dumpon -l` says `gpt/dump0`; `bectl list` shows `cloudbsd-base` as `NR` and no line with `T`.
+- [ ] The package checkout is the pushed tip of agent/strix-gpufw-hook, clean, `make build` done, `make test` passed.
+- [ ] No monitor is needed; if one is connected to the card the panel row can say `lit`.
+
+Commands (`K=$OUT/kit/tools/testboot`, `CHECKOUT` the checkout):
+
+    doas /bin/sh $K check -P strix-protected                          # ten lines, all ok (done once: all ten were ok on 2026-12-24)
+    doas /bin/sh $K arm -P strix-protected -s CHECKOUT --dry-run      # everything up to the one-shot, then removes what it made
+    doas /bin/sh $K arm -P strix-protected -s CHECKOUT                # prints the arm id; bectl list now shows T on the new BE and NR on cloudbsd-base
+    doas shutdown -r now
+
+Note the arm id and the time.
+
+## What the console shows, how long to wait
+
+The recorder writes to a file, so quiet periods are normal; do not press keys. A normal boot, then a few minutes of driver messages when the
+card's driver loads (the step `amdgpu-load`), then an orderly reboot into `cloudbsd-base`. About 10 to 15 minutes from the reboot command to a
+login prompt of the safe environment (the firmware alone is about 4 minutes); at most **50 minutes**, then power cycle from the BMC. The timers:
+the early dead-man reboots 35 minutes after the test system starts when the boot never reaches the recorder; the kit's dead-man, 40 minutes
+after the test starts, covers a hang of the run; so the last automatic reboot is at about 40 minutes, and the rest is the firmware, the dump and the boot.
+
+## What counts as passed
+
+The kit says two things, and a pass needs both: the payload's verdict and hygiene (nothing undeclared changed, the safe environment was not
+written, the outside state is the same). Read them with `testboot results ARMID`. After the boot one of the two readers of this plan reads the evidence against this table, row by row, from
+the files of `results/ARMID` (and `kit.sha256`, `own.sha256`); a passed boot on the kit's word alone is not enough. For the payload, these rows, each `pass` or as stated:
+
+| Row | Pass |
+|---|---|
+| `protection`, `test-environment`, `panic-tunables`, `early-deadman`, `watchdog`, `dump-device` | all pass (a failure here means nothing was loaded) |
+| `hook-card`, `hook-rule` | the card is found, the installed rule is an `attach` rule |
+| `hook-before-rc` | the hook's own line says `rc-done=no`; amdgpu stayed unloaded |
+| `hook-after-rc`, `hook-idle`, `hook-event-record` | amdgpu loaded within 300 s of the event, the hook's lock released within 120 s after it; the hook's line says `rc-done=yes`, with vendor 0x1002, device 0x7480 and class 0x030000 |
+| `hook-verify` | `gpufw verify` exit 0 (the files are the pinned ones) |
+| `loader-conf`, `dcdebugmask`, `tunables-kenv`, `amdgpu-load`, `load-order` | pass (the kit's own checks of the load) |
+| `rc-repair`, `rc-mark`, `rc-no-lock` | the removed file is back with its hash, the rc script's attach exited 0, the mark exists, no lock is left |
+| `panel` | `lit`, or `unconfirmed`/`nodisplay` with no monitor; **`dark` fails** |
+| `ip-errors` | 0 lines (an `*ERROR*` line from an IP block fails) |
+| `bars-0x10de`, `bars-0x1002` | the NVIDIA card's BARs unchanged; the AMD card's recorded |
+
+Also required: no panic and no new crash dump from this boot (`ls -l /var/crash/info.last` has the same target as before the boot; if a dump
+is there anyway, read its messages with `doas dd if=/var/crash/vmcore.last bs=1m count=4 | $OUT/kit/tools/vmcore-msgbuf`, and a panic is a finding), the return to `cloudbsd-base` verified by the kit (`testboot results` shows the
+verify), and no `*ERROR*` or firmware refusal in `dmesg-amdgpu.txt`. A `fail` or `running` last row, a missing row, a hygiene finding or a return
+that needed the BMC is not a pass. A stopped boot is a finding: nothing is retried by the kit; a second attempt needs a reader of the findings.
+
+## Rollback
+
+Everything below is automatic or one command; the safe environment `cloudbsd-base` is never written.
+
+- A one-shot boot falls back by itself: the next boot is `cloudbsd-base` again.
+- A hang is ended by the protection (the loader's panic tunables, the supervisor, the early dead-man, the software watchdog) and by the kit's dead-man
+  (40 minutes), each into `cloudbsd-base`.
+- By hand, in this order: `bectl activate cloudbsd-base` and `shutdown -r now`; the loader menu (key 8) picks any boot environment; the BMC power
+  cycle; `docs/recovery.md` of the kit has the console steps; `testboot status` shows what the kit thinks is pending.
+- After the boot: `bectl list` shows `cloudbsd-base` as `NR` and the test environment neither active nor running, `sysctl kern.bootfile` is the
+  normal kernel, and the normal system has no strix files or settings (the grep above). The kit's verifier removes old test environments beyond
+  `keep_last`; the results are under `results/ARMID` in the kit's state directory and readable without root.
+- Copy the rows and the files of the results into the status page, post them as comments on #2610 and #2611, and keep the checksum lists with them.
+
+## Stop rule
+
+Any unticked box above stops the run: nothing is armed. A dry run that fails stops the run. After the arm nothing is changed by hand until the
+machine is back; if it is not back after 50 minutes, power cycle it and read the results before anything else is tried.

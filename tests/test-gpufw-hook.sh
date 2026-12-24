@@ -430,7 +430,18 @@ off_in() { # off_in PATH: strix_amdgpu_enable=NO in PATH below the root, YES in 
 }
 off_in usr/local/etc/rc.conf.d/strix_amdgpu
 t "NO in /usr/local/etc/rc.conf.d/strix_amdgpu: nothing is loaded" same "$(loads)" 0
-installed; rm -f "$ROOT/etc/rc.conf.d/strix_amdgpu"; mkdir -p "$ROOT/etc/rc.conf.d/strix_amdgpu"; printf 'strix_amdgpu_enable="NO"\n' > "$ROOT/etc/rc.conf.d/strix_amdgpu/50-off"; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; run_event "$FX/devd-event-strix.txt"
+# a signal ends an attach as an exit does: no lock, no work directory, the mark
+installed; rm -f "${ROOT:?}/var/run/strix_amdgpu.boot-done"; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; W0=$(workdirs)
+env $BASEENV STRIX_PROVIDER_FETCH=slow STRIX_SLOW_SECS=30 STRIX_ROOT=$ROOT "$TOOL" attach --auto --wait 60 > "$T/term.out" 2>&1 &
+TP=$!
+sleep 4; kill -0 "$TP" 2> /dev/null && RUNNING=1 || RUNNING=0
+kill -TERM "$TP" 2> /dev/null; wait "$TP" 2> /dev/null; TRC=$?
+t "the attach was still running when TERM came" same "$RUNNING" 1
+t "the attach ended by TERM did not exit 0" not same "$TRC" 0
+t "an attach ended by TERM leaves no lock" absent "$ROOT/var/db/strix-amdgpu/lock"
+t "an attach ended by TERM leaves no work directory" same "$(workdirs)" "$W0"
+t "an attach ended by TERM leaves the mark" exists "$ROOT/var/run/strix_amdgpu.boot-done"
+installed; rm -f "$ROOT/etc/rc.conf.d/strix_amdgpu"; printf 'strix_amdgpu_enable="YES"\n' > "$ROOT/etc/rc.conf"; mkdir -p "$ROOT/etc/rc.conf.d/strix_amdgpu"; printf 'strix_amdgpu_enable="NO"\n' > "$ROOT/etc/rc.conf.d/strix_amdgpu/50-off"; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; run_event "$FX/devd-event-strix.txt"
 t "NO in a file below /etc/rc.conf.d/strix_amdgpu/: nothing is loaded" same "$(loads)" 0
 installed; mkdir -p "$ROOT/usr/local/etc/rc.conf.d"; printf 'strix_amdgpu_enable="YES"\n' > "$ROOT/usr/local/etc/rc.conf.d/strix_amdgpu"; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; run_event "$FX/devd-event-strix.txt"
 t "YES in /usr/local/etc/rc.conf.d/strix_amdgpu: the hook acts" same "$(loads)" 1

@@ -6,7 +6,7 @@
 | [base-update.md](base-update.md) | Moving the drm-kmod pin to drm_v6.12.110_2 and building the Strix IP blocks on amd64 and arm64 |
 | [backports.md](backports.md) | The delta from 6.12.110 to 6.14 and current upstream, the backport candidates and the base decision |
 | [licence-audit.md](licence-audit.md) | The licence header of every source file read for the backport list |
-| [test-boot-rx7600.md](test-boot-rx7600.md) | The one-shot test boot plan for the RX 7600 on the arm64 test host: patched module attach and modeset, `install`, devd and attach (written, not run) |
+| [test-boot-rx7600.md](test-boot-rx7600.md) | The one-shot test boot plan for the RX 7600 on the arm64 test host, made on one commit of the test-boot kit (`rx7600-boot/make-kit.sh`, the payload `rx7600-boot/strix-protected`): the devd event, the boot-done mark, the rc script and a repair, the rows that count as passed, the rollback (prepared, not run) |
 | [power.md](power.md) | Power-save design and test matrix for every power mode |
 | [build-evidence/](build-evidence/) | Build summaries and scoped-delta logs behind the two documents above |
 
