@@ -41,10 +41,13 @@ ST_ROOT = "root"
 # Operand patterns that name a floating-point or SIMD register.
 _X86_REG = re.compile(r"%(?:[xyz]mm\d+|mm\d|st(?:\(\d\))?)\b")
 _A64_REG = re.compile(r"(?<![\w.#])[vqdshbz](?:\d|[12]\d|3[01])(?!\w)")
-_A64_SYSREG = re.compile(r"\b(?:fpcr|fpsr)\b")
-_X86_MNEM = re.compile(r"^(?:f[a-z]+|emms|ldmxcsr|stmxcsr|vzero[a-z]+)$")
+# an SVE predicate register (p0.s) or an SVE predicate instruction is SIMD, whatever the other operands are
+_A64_PRED = re.compile(r"(?<![\w.#])p(?:\d|1[0-5])\.[bhsd](?!\w)")
+# a store or load of a pair of vector registers is the save or restore of state, not computation
+_A64_STATE_PAIR = re.compile(r"^(?:stp|ldp)$")
+_X86_MNEM = re.compile(r"^(?:f[a-z0-9]+|emms|ldmxcsr|stmxcsr|vzero[a-z]+)$")
 # one instruction that saves or restores the floating-point state is state handling, not floating-point code
-_X86_STATE_MNEM = re.compile(r"^(?:fxsave\w*|fxrstor\w*|fnsave|frstor|fnstenv|fldenv|fnstcw|fldcw|fnstsw|stmxcsr|ldmxcsr)$")
+_X86_STATE_MNEM = re.compile(r"^(?:fxsave\w*|fxrstor\w*|fnsave|frstor|fnstenv|fldenv|fnstcw|fldcw|fnstsw|stmxcsr|ldmxcsr|fninit|fnclex|emms|vzeroupper|vzeroall)$")
 # the disassembler's note of the symbol an address belongs to, <name+0x8>: a name is not a register
 _SYMBOL_NOTE = re.compile(r"<[^>]*>")
 
@@ -105,7 +108,7 @@ def object_arch(text):
     first = text.split("\n", 3)[:3]
     for line in first:
         if "file format" in line:
-            fmt = line.split("file format", 1)[1].lower()
+            fmt = line.rsplit("file format", 1)[1].lower()   # from the right: the path in front of it may hold the words
             for key, arch in FORMAT_ARCH:
                 if key in fmt:
                     return arch
@@ -116,7 +119,11 @@ def is_fp(arch, mnem, ops):
     ops = _SYMBOL_NOTE.sub("", ops)
     if arch == ARCH_X86_64:
         return bool((_X86_MNEM.match(mnem) and not _X86_STATE_MNEM.match(mnem)) or _X86_REG.search(ops))
-    return bool(_A64_REG.search(ops) or _A64_SYSREG.search(ops))
+    if _A64_PRED.search(ops) or mnem in ("ptrue", "pfalse"):
+        return True
+    if _A64_STATE_PAIR.match(mnem) and _A64_REG.search(ops):
+        return False
+    return bool(_A64_REG.search(ops))
 
 
 _X86_RET = ("ret", "retq", "iretq", "ud2", "hlt")

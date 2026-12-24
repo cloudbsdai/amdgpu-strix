@@ -94,7 +94,15 @@ check("no comparison in dcfp_scan.py names a kind by its text", bare, [])
 check("a symbol note in the operands is not a register", (S.is_fp(S.ARCH_AARCH64, "bl", "0x30 <s0>"), S.is_fp(S.ARCH_AARCH64, "cbnz", "w9, 0x8 <s0+0x8>"), S.is_fp(S.ARCH_AARCH64, "fmul", "s0, s1, s2")), (False, False, True))
 STATE_MNEMS = ("fxsave", "fxsave64", "fxrstor", "fxrstor64", "fnsave", "frstor", "fnstenv", "fldenv", "fnstcw", "fldcw", "fnstsw", "stmxcsr", "ldmxcsr", "xsave", "xrstor")
 check("saving or loading the floating-point state is not floating-point code", [m for m in STATE_MNEMS if S.is_fp(S.ARCH_X86_64, m, "(%rax)")], [])
-check("an operation on floating-point data still is", [S.is_fp(S.ARCH_X86_64, m, o) for m, o in (("fadd", "%st(1)"), ("faddp", "%st, %st(1)"), ("addss", "%xmm0, %xmm1"), ("emms", ""))], [True, True, True, True])
+X, A = S.ARCH_X86_64, S.ARCH_AARCH64
+check("the x87 constants are floating point", [S.is_fp(X, m, "") for m in ("fld1", "fldl2e", "fldl2t", "fldlg2", "fldln2", "fldz", "fldpi")], [True] * 7)
+check("state handling of x86 is not floating-point code", [m for m in ("fninit", "fnclex", "emms", "vzeroupper", "vzeroall") if S.is_fp(X, m, "")], [])
+check("reading or writing FPCR or FPSR is state handling, not floating-point code", [S.is_fp(A, "mrs", "x0, FPCR"), S.is_fp(A, "msr", "FPSR, x1"), S.is_fp(A, "mrs", "x0, fpcr")], [False, False, False])
+check("saving or restoring a pair of vector registers is state handling", [S.is_fp(A, "stp", "q0, q1, [sp, #32]"), S.is_fp(A, "ldp", "q2, q3, [sp, #64]"), S.is_fp(A, "stp", "d8, d9, [sp, #16]")], [False, False, False])
+check("a load of a vector register for use still is floating point", [S.is_fp(A, "ldr", "q0, [x0]"), S.is_fp(A, "fmul", "s0, s1, s2")], [True, True])
+check("an SVE predicate is SIMD", [S.is_fp(A, "ptrue", "p0.s"), S.is_fp(A, "whilelo", "p1.b, x0, x1"), S.is_fp(A, "add", "x0, x1, x2")], [True, True, False])
+check("the architecture is read from the right of the header: a path with the words in it", [S.object_arch("objs/file format x86-64/a.o:\tfile format elf64-littleaarch64\n\n"), S.object_arch("objs/file format elf64-littleaarch64/a.o:\tfile format elf64-x86-64\n")], [A, X])
+check("an operation on floating-point data still is", [S.is_fp(S.ARCH_X86_64, m, o) for m, o in (("fadd", "%st(1)"), ("faddp", "%st, %st(1)"), ("addss", "%xmm0, %xmm1"), ("fmul", "%st, %st(2)"))], [True, True, True, True])
 check("a call classifies as the call constant and a ret as the ret constant", (S.classify(S.ARCH_X86_64, "callq", "0x10 <f>")[0], S.classify(S.ARCH_X86_64, "retq", "")[0]), (S.INSN_CALL, S.INSN_RET))
 
 JMP_FIELD = 0x40 + RELOC_FIELD_OFFSET
