@@ -44,13 +44,18 @@ Give object files, or directories that hold
 .Pa *.o
 files; all objects must be for one architecture, so that callers and callees
 are all known.
-Calls through function pointers cannot be followed: a floating-point function
-whose address is taken is listed as
-.Sy indirect
-and a floating-point function nothing calls as
-.Sy root
-(shown with
-.Fl -all ) .
+Calls through function pointers cannot be followed.
+With
+.Fl -all
+every floating-point function is listed with a status:
+.Bl -tag -width indirect
+.It Li ok
+a function that other code in the objects calls directly;
+.It Li indirect
+a function whose address is taken: its callers are not known;
+.It Li root
+a function nothing in the objects calls.
+.El
 .Pp
 The table has one row per violation: the architecture, the object file and
 function that make the call, the callee that holds floating-point code, the
@@ -106,13 +111,14 @@ are comments.
 .Sh EXIT STATUS
 .Bl -tag -width Ds
 .It 0
-No unguarded entry was found.
+No unwaived violation was found (a call waived by the audited list is not a
+violation).
 .It 1
 A usage or tool error: an unreadable object, a missing
 .Xr llvm-objdump 1 ,
 or mixed architectures.
 .It 2
-At least one unguarded entry was found.
+At least one unwaived violation was found.
 .El
 .Sh EXAMPLES
 Check an amd64 build, then the arm64 build:

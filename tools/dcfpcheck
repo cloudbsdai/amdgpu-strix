@@ -23,6 +23,20 @@ VERSION = (1, 0, 0)
 SCHEMA = 1
 EXIT_OK, EXIT_ERROR, EXIT_VIOLATIONS = 0, 1, 2
 USAGE = "usage: dcfpcheck [--json] [--all] [--arch amd64|arm64] [--audited FILE] OBJECT-OR-DIRECTORY..."
+HELP = USAGE + """
+
+Reports each call, made outside a DC_FP_START/DC_FP_END region by an object built without floating-point code,
+into code that executes floating-point or SIMD instructions.
+
+  --json           the report as JSON (docs/schemas/dcfpcheck.schema.json)
+  --all            also list every function that holds floating-point code, with its status
+  --arch ARCH      use only the objects of that architecture
+  --audited FILE   calls a person verified are made inside a region, one per line: OBJECT:FUNCTION:CALLEE then the reason,
+                   for example   caller.o:unguarded:dc_scale_int  the caller of unguarded holds the region
+  --               what follows is a path, even if it starts with a dash
+
+exit status: 0 no unwaived violation, 1 usage or tool error, 2 at least one unwaived violation
+See: man dcfpcheck"""
 
 
 def die(msg):
@@ -34,7 +48,10 @@ def gather(paths):
     files = []
     for p in paths:
         if os.path.isdir(p):
-            names = sorted(n for n in os.listdir(p) if n.endswith(".o"))
+            try:
+                names = sorted(n for n in os.listdir(p) if n.endswith(".o"))
+            except OSError as e:
+                die("cannot read directory %s: %s; pass a readable directory or the object files" % (p, e.strerror))
             files += [os.path.join(p, n) for n in names]
         elif os.path.isfile(p):
             files.append(p)
@@ -190,8 +207,11 @@ def main(argv):
     args = list(argv)
     while args:
         a = args.pop(0)
+        if a == "--":   # what follows is a path, whatever it looks like
+            paths += args
+            break
         if a in ("-h", "--help"):
-            print(USAGE)
+            print(HELP)
             return EXIT_OK
         if a == "--json":
             as_json = True
@@ -206,7 +226,7 @@ def main(argv):
                 die("--audited needs a file")
             audited |= read_audited(args.pop(0))
         elif a.startswith("-"):
-            die("unknown option: %s" % a)
+            die("unknown option: %s (try: dcfpcheck --help)" % a)
         else:
             paths.append(a)
     if not paths:
@@ -224,6 +244,16 @@ def main(argv):
         die("no object of the requested architecture")
     if len({o.arch for o in objs}) > 1:
         die("objects of more than one architecture; pass --arch")
+    unique = {}
+    for o in objs:   # one object given twice is one object
+        unique.setdefault(os.path.realpath(o.path), o)
+    objs = list(unique.values())
+    named = {e[0] for e in audited}   # an audit entry names an object by its file name: two objects with one name cannot be told apart
+    seen = {}
+    for o in objs:
+        if o.name in seen and o.name in named:
+            die("two objects have the same name %s (%s and %s) and an audit entry names it: an entry names an object by its file name; scan them one directory at a time" % (o.name, seen[o.name], o.path))
+        seen[o.name] = o.path
     found, rows = analyse(objs)
     violations = [v for v in found if not is_audited(audited, v)]
     waived = [v for v in found if is_audited(audited, v)]

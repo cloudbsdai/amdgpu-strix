@@ -57,10 +57,11 @@ sign-index:
 	@[ -n "$(INDEX_DIR)" ] || { printf "%s\n" "make sign-index needs INDEX_DIR=dir (the directory that holds the prebuilt index)"; exit 2; }
 	@doas $(SH) tools/sign-index.sh "$(INDEX_DIR)"
 
-OBJDIR =
+OBJDIR ?=
+JSON ?=
 dcfpcheck:
-	@[ -n "$(OBJDIR)" ] || { printf "%s\n" "make dcfpcheck needs OBJDIR=dir (the directory that holds the built amdgpu objects)"; exit 2; }
-	@python3 -I tools/dcfpcheck --audited tools/dcfp-audited.list `[ -n "$(JSON)" ] && echo --json` "$(OBJDIR)"
+	@[ -n "$$OBJDIR" ] || { printf "%s\n" "make dcfpcheck needs OBJDIR=dir (the directory that holds the built amdgpu objects)"; exit 2; }
+	@python3 -I tools/dcfpcheck --audited tools/dcfp-audited.list $${JSON:+--json} -- "$$OBJDIR"
 
 test:
 	@a=`$(SH) tools/arch.sh "$(ARCH)"` || exit 1; MOCK=1 $(SH) tools/build.sh "$(VERSION)" "$(BUILD)/mock" "$(STRIX_URL)" "$$a:1600030:GENERIC" || exit 1; ARCH=$$a $(SH) tests/run.sh "$(BUILD)/mock"

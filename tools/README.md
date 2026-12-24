@@ -265,11 +265,11 @@ built without floating-point code. Region depth is followed along every path of 
 error, 2 violations. Run it on every base bump, on the amd64 and the arm64 build. Calls through function pointers cannot be
 followed; those functions are listed as `indirect` with `--all`. `--audited FILE` names calls (one `OBJECT:FUNCTION:CALLEE` per line followed by its reason; the format and the stale-entry note are in `man dcfpcheck`; the table lists them as `audited`) whose callers were checked by hand to hold a region; `tools/dcfp-audited.list` is the list kept for the amdgpu tree. The tests are `tests/test-dcfpcheck.sh`.
 
-What the scan reports on the objects of this tree's base (the amdgpu build without the DC_FP guard patches of `agent/strix-dcfp-guards`), with `tools/dcfp-audited.list`; the exit status is 2 on both architectures, because these are real faults and none is waived:
+What the scan reports on the amdgpu objects of this tree as it stands, before the guard patches for the floating-point calls of dcn32, dcn35 and dcn351 are applied: the scan exits 2 on both architectures, because these are real faults and none of them is waived in the audited list.
 
-| Architecture | Violations | Calls |
-|---|---|---|
-| amd64 | 1 | `dcn32_get_memclk_states_from_smu` in `dcn32_clk_mgr.o` calls `dcn32_patch_dpm_table` |
-| arm64 | 13 | 11 are the calls of Track #2930 (`dml_init_instance` and `dcn_bw_notify_pplib_of_wm_ranges` in dcn10, dcn201, dcn20, dcn21, dcn301, dcn302 and dcn303, and `dcn401_prepare_mcache_programming`), and 2 are the `dml_init_instance` calls of `dcn35_resource_construct` and `dcn351_resource_construct` |
+| Architecture | Reported | Waived by the audited list | Calls |
+|---|---|---|---|
+| amd64 | 1 | 11 | `dcn32_get_memclk_states_from_smu` in `dcn32_clk_mgr.o` calls `dcn32_patch_dpm_table` |
+| arm64 | 13 | 10 | `dml_init_instance` and `dcn_bw_notify_pplib_of_wm_ranges` in `dcn10_hwseq.o`, `dcn10_resource.o`, `dcn201_resource.o`, `dcn20_resource.o`, `dcn21_resource.o`, `dcn301_resource.o`, `dcn302_resource.o` and `dcn303_resource.o`; `dcn401_prepare_mcache_programming` in `dcn401_resource.o`; and the `dml_init_instance` calls of `dcn35_resource_construct` in `dcn35_resource.o` and `dcn351_resource_construct` in `dcn351_resource.o` |
 
-The amd64 call and the two `dml_init_instance` calls of dcn35 and dcn351 are fixed by `agent/strix-dcfp-guards` (they are faults, not audited calls); the other 11 are tracked in #2930. After the guards branch amd64 exits 0 (0 violations, 11 audited) and arm64 reports the 11.
+The amd64 call and the two dcn35 and dcn351 calls are faults, not audited calls: applying the guard patches for them makes amd64 exit 0 (no violation, 11 audited) and leaves the 11 other arm64 calls reported.
