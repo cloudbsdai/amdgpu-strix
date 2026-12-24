@@ -153,7 +153,7 @@ machine, now and for the whole run.
 - [ ] `/boot/loader.conf.local` does not exist; `dumpon -l` says `gpt/dump0`; `bectl list` shows `cloudbsd-base` as `NR` and no line with `T`.
 - [ ] The package checkout is the pushed tip of agent/strix-gpufw-hook, clean, `make build` done, `make test` passed.
 - [ ] The BMC's address and the power-cycle command are in this host's record in the private inventory (put them there first if the record does not hold them), a status query of the BMC has been run and answered, and the record is open. No address or host name goes into this repository.
-- [ ] `mv -n $OUT/fwroot $OUT/fwroot.old` (a trial fetch left it there; the Commands stop at their own guard while `$OUT/fwroot` or `$OUT/modules` exists; if `fwroot.old` is there already, move that away first).
+- [ ] `[ ! -e $OUT/fwroot ] || { [ ! -e $OUT/fwroot.old ] && mv $OUT/fwroot $OUT/fwroot.old || echo "stop: $OUT/fwroot.old exists, move it away"; }` (a trial fetch left `$OUT/fwroot`; the Commands stop at their own guard while `$OUT/fwroot` or `$OUT/modules` exists).
 - [ ] Keep the recovery text that `testboot arm` prints at its end: the kit directory has no `docs/`, and that text has the real names.
 - [ ] No monitor is needed; if one is connected to the card the panel row can say `lit`.
 
@@ -196,7 +196,8 @@ next reboot would still run the test); `ARMID` is the id the arm printed:
     ARMID=ARM-ID-PRINTED-BY-THE-ARM     # edit this: the id the arm printed (testboot status shows it)
     [ "$BE" != strix-amdgpu-test-NAME ] && [ "$ARMID" != ARM-ID-PRINTED-BY-THE-ARM ] || { echo "stop: BE and ARMID are not edited"; exit 1; }
     doas bectl activate -T "$BE" || { echo "stop: bectl activate -T failed, the one-shot is still armed: do not reboot, ask"; exit 1; }
-    bectl list -H | cut -f2 | grep -q 'T' && { echo "stop: a T is still set on an environment (bectl list), do not reboot, ask"; exit 1; }
+    L=$(bectl list -H) || { echo "stop: could not check bectl list: treat the one-shot as armed, do not reboot, ask"; exit 1; }
+    ! printf '%s\n' "$L" | cut -f2 | grep -q T || { echo "stop: a T is still set on an environment (bectl list), do not reboot, ask"; exit 1; }
     doas /bin/sh "$OUT/kit/tools/testboot" clear "$ARMID" --yes || { echo "stop: testboot clear failed, read testboot status"; exit 1; }
 
 Undo, in a new shell after the run is read, and also when the run is stopped or fails at any line from the `keep_last` line on:
@@ -247,7 +248,7 @@ Everything below is automatic or one command; the safe environment `cloudbsd-bas
 - A hang is ended by the protection (the loader's panic tunables, the supervisor, the early dead-man, the software watchdog) and by the kit's dead-man
   (30 minutes), each into `cloudbsd-base`.
 - By hand, in this order: `bectl activate cloudbsd-base` and `shutdown -r now`; the loader menu (key 8) picks any boot environment; the BMC power
-  cycle; `docs/recovery.md` of the testboot repository (`/home/mlapointe/work/gpu/testboot`, at the kit's commit df30e62) has the console steps (the arm prints the same text with the real names; keep it); `testboot status` shows what the kit thinks is pending.
+  cycle; `docs/recovery.md` of the testboot repository (`$HOME/work/gpu/testboot`, at the kit's commit df30e62) has the console steps (the arm prints the same text with the real names; keep it); `testboot status` shows what the kit thinks is pending.
 - After the boot: `bectl list` shows `cloudbsd-base` as `NR` and the test environment neither active nor running, `sysctl kern.bootfile` is the
   normal kernel, and the normal system has no strix files or settings (the grep above). The kit's verifier removes old test environments beyond
   `keep_last`; a finished run's results are under `results/ARMID` in the kit's state directory `/var/db/testboot/results/ARMID` (mode 0700, root) and as a copy in `~/work/testboot-results/ARMID`, readable

@@ -30,7 +30,7 @@ for w in /usr/local/sbin/gpufw /usr/local/share/gpufw/ /usr/local/etc/gpufw.conf
 	if grep -Fqx "writes $w" "$P/payload.conf"; then ok "payload.conf declares $w"; else bad "payload.conf does not declare $w"; fi
 done
 doc=$root/docs/test-boot-rx7600.md
-for t in 'Do not arm before the BMC' 'a status query has shown that they work' 'mv -n $OUT/fwroot $OUT/fwroot.old' 'private inventory' 'boot-guard.txt' 'Keep the recovery text' 'ARM-ID-PRINTED-BY-THE-ARM' 'bectl activate -T failed' 'a T is still set' 'testboot clear failed' 'keep_last 20' 'CHK=/path/to/checkout' 'bectl-before.txt' 'amdgpu load rc 0' 'Undo, in a new shell' 'inputs.sha256' 'bectl-names-before.txt' 'bectl activate -T "$BE"' 'BE=strix-amdgpu-test-NAME' 'clear "$ARMID" --yes' 'crash dump in progress' 'without checking them'; do
+for t in 'Do not arm before the BMC' 'a status query has shown that they work' 'mv $OUT/fwroot $OUT/fwroot.old' 'private inventory' 'boot-guard.txt' 'Keep the recovery text' 'ARM-ID-PRINTED-BY-THE-ARM' 'bectl activate -T failed' 'a T is still set' 'testboot clear failed' 'keep_last 20' 'CHK=/path/to/checkout' 'bectl-before.txt' 'amdgpu load rc 0' 'Undo, in a new shell' 'inputs.sha256' 'bectl-names-before.txt' 'bectl activate -T "$BE"' 'BE=strix-amdgpu-test-NAME' 'clear "$ARMID" --yes' 'crash dump in progress' 'without checking them'; do
 	if grep -Fq "$t" "$doc"; then ok "the plan names $t"; else bad "the plan does not name $t"; fi
 done
 kl=$(grep -n 'printf .*keep_last 20' "$doc" | head -n 1 | cut -d: -f1)
@@ -46,6 +46,24 @@ if grep -F 'echo "stop: the inputs changed' "$doc" | grep -Fq 'disarm'; then ok 
 if grep -Eq '(^|[^0-9.])[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}([^0-9]|$)|[0-9a-f]{0,4}::[0-9a-f]{1,4}' "$doc"; then bad "the plan holds an IPv4 or IPv6 address"; else ok "the plan holds no IP address (a host name is for the reader to keep out: it is not checked)"; fi
 chk=$(grep -n 'K check -P strix-protected' "$doc" | head -n 1 | cut -d: -f1)
 if [ -n "$chk" ] && [ "$chk" -lt "$(grep -n 'xargs sha256 > ' "$doc" | head -n 1 | cut -d: -f1)" ] && [ "$chk" -lt "$(grep -n 'doas test -f /var/db/testboot/testboot.conf' "$doc" | head -n 1 | cut -d: -f1)" ]; then ok "testboot check is the first command that touches the kit"; else bad "testboot check does not come first"; fi
+# the disarm lines of the plan, run against a stand-in bectl
+a=$(grep -n '^    \[ "\$BE" != strix-amdgpu-test-NAME \]' "$doc" | head -n 1 | cut -d: -f1)
+b=$(grep -n 'testboot clear failed' "$doc" | head -n 1 | cut -d: -f1)
+if [ -n "$a" ] && [ -n "$b" ]; then
+	sed -n "${a},${b}p" "$doc" > "$d/disarm.sh"
+	mkdir -p "$d/stub"
+	printf '#!/bin/sh\nexec "$@"\n' > "$d/stub/doas"
+	printf '#!/bin/sh\ncase "$1" in activate) exit 0 ;; list) case "$BECTL_MODE" in fail) exit 1 ;; armed) printf "x\\tNR\\n y\\tT\\n" ;; *) printf "x\\tNR\\n" ;; esac ;; esac\n' > "$d/stub/bectl"
+	printf '#!/bin/sh\necho cleared\n' > "$d/stub/testboot"
+	chmod +x "$d/stub/doas" "$d/stub/bectl" "$d/stub/testboot"
+	mkdir -p "$d/stubkit/kit/tools" && cp "$d/stub/testboot" "$d/stubkit/kit/tools/testboot"
+	run_disarm() { env PATH="$d/stub:$PATH" BECTL_MODE="$1" OUT="$d/stubkit" BE=strix-amdgpu-test-x ARMID=id1 sh -e "$d/disarm.sh" 2>&1; }
+	if run_disarm fail | grep -q 'could not check bectl list'; then ok "the disarm stops when bectl list fails"; else bad "the disarm does not stop when bectl list fails"; fi
+	if run_disarm armed | grep -q 'a T is still set'; then ok "the disarm stops when a T is still set"; else bad "the disarm does not stop when a T is still set"; fi
+	if run_disarm none | grep -q 'cleared'; then ok "the disarm clears when no T is left"; else bad "the disarm does not clear when no T is left"; fi
+	if env PATH="$d/stub:$PATH" BECTL_MODE=none OUT="$d/stubkit" BE=strix-amdgpu-test-NAME ARMID=id1 sh -e "$d/disarm.sh" 2>&1 | grep -q 'not edited'; then ok "the disarm refuses the unedited placeholders"; else bad "the disarm accepts the unedited placeholders"; fi
+else bad "the disarm block was not found in the plan"; fi
+if grep -Eq '/home/[a-z]|/Users/' "$doc"; then bad "the plan holds an absolute home path"; else ok "the plan holds no absolute home path"; fi
 early=$(sed -n 's/^EARLY_SECONDS=//p' "$d/out/kit/payloads/protection/rc.deadman" | head -n 1 | tr -d "\"'")
 run=$(sed -n 's/^deadman //p' "$P/payload.conf" | head -n 1)
 okv=1
