@@ -38,6 +38,7 @@ installed() { # a fresh root with the package installed; the logs start empty
 	newroot; run install
 	[ "$RC" = 0 ] || { echo "setup failed (install rc=$RC): $OUT" >&2; exit 2; }
 	: > "$T/seq.log"; rm -f "${T:?}/kld.log" "${T:?}/kld.state"
+	mkdir -p "$ROOT/var/run"; : > "$ROOT/var/run/strix_amdgpu.boot-done"   # a booted system: the rc script has run
 }
 seqhas() { grep -qE -- "$1" "$T/seq.log"; }
 seqnot() { ! seqhas "$1"; }
@@ -374,6 +375,41 @@ t "install asks gpufw for the stall limit" grep -q -- '--fetch-limit stall' "$T/
 installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; : > "$T/seq.log"; boot
 t "the boot attach ran a fetch" grep -q '^gpufw .* fetch' "$T/seq.log"
 t "the boot attach keeps the total limit (no stall flag)" not grep -q -- '--fetch-limit stall' "$T/seq.log"
+
+# ---- review hold 5 on a67dff5: uninstall removes the staging directory, the README says what a slow link needs ----
+echo "== uninstall after an install that was cut short, and a slow link"
+STATE_DIR=var/db/strix-amdgpu
+newroot; XENV="FAKE_FETCH_LOG=$T/fetch.log FAKE_FETCH_FAIL_AFTER=2"; : > "$T/fetch.log"; run install
+t "an install cut short keeps staged files (setup)" exists "$ROOT/$STATE_DIR/fw-staging/amdgpu"
+XENV=; run uninstall
+t "uninstall after a cut-short install: rc 0" rc 0
+t "uninstall removes the staged firmware" absent "$ROOT/$STATE_DIR/fw-staging"
+t "uninstall after a cut-short install leaves no state directory" absent "$ROOT/$STATE_DIR"
+installed; mkdir -p "$ROOT/$STATE_DIR/fw-staging/amdgpu"; : > "$ROOT/$STATE_DIR/fw-staging/amdgpu/left.bin"; run uninstall
+t "uninstall of a complete install also removes a staging directory" absent "$ROOT/$STATE_DIR"
+t "the README says a slow link needs several boots and what to do" sh -c "tr '\\n' ' ' < '$SRC/README.md' | grep -q 'several boots' && grep -q 'fetch-limit stall' '$SRC/README.md'"
+t "panel.dmesg.sh carries its licence lines" sh -c "head -12 '$SRC/tools/providers/panel.dmesg.sh' | grep -q 'SPDX-License-Identifier: BSD-2-Clause' && head -12 '$SRC/tools/providers/panel.dmesg.sh' | grep -q 'Copyright (c) 2026 REVYTECH, Inc.'"
+
+# ---- review hold 5: the hook leaves boot to the rc script and respects strix_amdgpu_enable ----
+echo "== the hook at boot: the rc variable, and the event that comes before the rc script"
+installed; printf 'strix_amdgpu_enable="NO"\n' > "$ROOT/etc/rc.conf.d/strix_amdgpu"; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; run_event "$FX/devd-event-strix.txt"
+t "with strix_amdgpu_enable=NO the hook does nothing (0)" rc 0
+t "with strix_amdgpu_enable=NO nothing is loaded" same "$(loads)" 0
+t "with strix_amdgpu_enable=NO no firmware is fetched or checked" seqnot '^gpufw '
+t "with strix_amdgpu_enable=NO the hook says why" has "strix_amdgpu_enable"
+t "the hook records the event it received" has "hook event: vendor 0x1002 device 0x150e class 0x030000, enable=off, rc-done=yes"
+installed; rm -f "${ROOT:?}/var/run/strix_amdgpu.boot-done"; run_event "$FX/devd-event-strix.txt"
+t "an event before the rc script of this boot has run: the hook does nothing (0)" rc 0
+t "an event before the rc script: nothing is loaded" same "$(loads)" 0
+t "an event before the rc script: the hook says the rc script serves this boot" has "rc script"
+boot
+t "the rc script's attach loads the driver (setup)" same "$(loads)" 1
+t "the rc script's attach leaves the mark that boot is done" exists "$ROOT/var/run/strix_amdgpu.boot-done"
+installed; rm -f "${ROOT:?}/var/run/strix_amdgpu.boot-done"; XENV="STRIX_NET_DOWN=1"; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; boot
+t "a boot attach that fails leaves the mark too" exists "$ROOT/var/run/strix_amdgpu.boot-done"
+# an install that was cut short names the files it kept
+newroot; XENV="FAKE_FETCH_LOG=$T/fetch.log FAKE_FETCH_FAIL_AFTER=2"; : > "$T/fetch.log"; run install
+t "the message for the failed transfer says the files fetched are kept" has "kept"
 
 echo "== headers and named exit numbers"
 for f in tests/test-net-route.sh tests/py/gpufw_limits_unit.py tests/providers/fetch.echo.sh tests/providers/fetch.fakesrc.sh tests/providers/kld.fake.sh tests/providers/net.fake.sh tests/providers/gpufw.delegated.sh tests/py/gpufw_bigsource.py tests/py/gpufw_delegated.py tests/py/gpufw_events.py tests/py/gpufw_fixture.py tests/py/gpufw_get.py tests/py/gpufw_mutate.py tests/test-package.sh tests/test-release-blockers.sh tools/build.sh tools/providers/net.route.sh tools/lib/gpufw-events.py; do

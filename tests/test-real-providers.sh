@@ -1112,6 +1112,21 @@ t "loaded driver, lit panel clears an old guard" absent "$ROOT/var/db/strix-amdg
 inst; XENV="PM_RELOAD=1 FAKE_DMESG=$T/dm.other2"; echo "nothing about the gpu here" > "$T/dm.other2"; run load
 t "PM_RELOAD from the environment does not soften a first load (1)" rc 1
 t "the first load still writes its guard" grep -q "state=dark" "$ROOT/var/db/strix-amdgpu/$GUARD"
+# an external display that is lit, the driver loaded earlier and the buffer wrapped (no modeset line left): cannot tell, never dark
+inst; XENV="$EXT FAKE_LOADED=amdgpu FAKE_DMESG=$T/dm.notdriven FAKE_SYSCTL=$PX/hdmi-connected.sysctl"; run load
+t "loaded driver, HDMI display, modeset line gone from the buffer: rc 0" rc 0
+t "loaded driver, HDMI display, modeset line gone: it cannot tell" has "cannot tell"
+t "loaded driver, HDMI display, modeset line gone: no boot guard" absent "$ROOT/var/db/strix-amdgpu/$GUARD"
+# the same buffer on a first load is a dark panel: the modeset line must be there after the load the check watched
+inst; XENV="$EXT FAKE_DMESG=$T/dm.notdriven FAKE_SYSCTL=$PX/hdmi-connected.sysctl"; run load
+t "first load, HDMI display, no modeset line: dark (1)" rc 1
+# an older guard stays when the check cannot tell, and the message says so
+inst; printf 'state=unconfirmed\nreason=earlier\ntime=2026-12-23T00:00:00Z\n' > "$ROOT/var/db/strix-amdgpu/$GUARD"; XENV="FAKE_LOADED=amdgpu FAKE_DMESG=$T/dm.other2"; run load
+t "cannot tell with an older guard: rc 0" rc 0
+t "cannot tell with an older guard: the older guard stays" grep -q "state=unconfirmed" "$ROOT/var/db/strix-amdgpu/$GUARD"
+t "cannot tell with an older guard: the message names it" has "boot guard of an earlier boot stays"
+inst; XENV="FAKE_LOADED=amdgpu FAKE_DMESG=$T/dm.other2"; run load
+t "cannot tell without a guard: the message says the next boot is not affected" has "the next boot is not affected"
 
 echo
 echo "real providers: passed $PASS, failed $FAILN"

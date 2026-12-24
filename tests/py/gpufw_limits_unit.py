@@ -185,6 +185,19 @@ with tempfile.TemporaryDirectory() as t:
     check("every later transfer asked for IPv4", sum(1 for l in lines if " -4 " in " %s " % l), FAILING_FILES)
     G.FETCH_PROGRAM_ABSOLUTE = START_PROGRAM
     del G.IPV4_ONLY[:]
+    # the real fetch(1) does the fallback itself: after the wait it succeeds over IPv4. The first transfer of the run
+    # took the whole timeout, so the rest ask for IPv4 from the start and do not wait again
+    selflog = os.path.join(t, "selflog")
+    selfv4 = os.path.join(t, "selfv4.sh")
+    script(selfv4, 'echo "$@" >> "%s"\nfor a in "$@"; do [ "$prev" = -o ] && dest=$a; prev=$a; last=$a; done\ncase " $* " in *" -4 "*) ;; *) sleep 2.5 ;; esac\ncp "%s/${last##*/}" "$dest"\n' % (selflog, SOURCE_DIR))
+    G.FETCH_PROGRAM_ABSOLUTE = selfv4
+    two = os.path.join(t, "two.conf")
+    open(two, "w").write("timeout=2\n")   # the stand-in waits 2.5 s: longer than the timeout, within the run limit of fetch(1)
+    rc, out, err = run(["--manifest", FIXTURE_MANIFEST, "--config", two, "--set", "strix", "--json", "--root", os.path.join(t, "r14"), "fetch"])
+    lines = open(selflog).read().splitlines()
+    check("a fetch(1) that falls back by itself and succeeds: the run succeeds", rc, G.EXIT_OK)
+    check("only the first transfer of the run waited for IPv6", sum(1 for l in lines if " -4 " not in " %s " % l), 1)
+    del G.IPV4_ONLY[:]
     G.FETCH_PROGRAM_ABSOLUTE = program
     conf = os.path.join(t, "seven.conf")
     open(conf, "w").write("timeout=7\n")

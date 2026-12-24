@@ -154,6 +154,7 @@ t "no kldload happened on that refusal" hasnt "would kldload"
 run load --fetch
 t "load --fetch fetches then loads" rc 0
 t "load --fetch restored the file" exists "$ROOT/$FW/gc_11_5_0_me.bin"
+mkdir -p "$ROOT/var/run"; : > "$ROOT/var/run/strix_amdgpu.boot-done"   # the rc script of this boot has run
 run hook vendor 0x1002 device 0x150e class 0x030000
 t "devd hook on the AMD display device loads" has "panel is lit"
 run hook vendor 0x10de device 0x2d04 class 0x030200
@@ -264,6 +265,7 @@ t "Navi 33 rerun changes nothing" same "$SNAPN" "$(snap "$ROOT")"
 run load
 t "load on Navi 33 needs no flag once installed" rc 0
 t "load on Navi 33 reports a lit panel" has "panel is lit"
+mkdir -p "$ROOT/var/run"; : > "$ROOT/var/run/strix_amdgpu.boot-done"
 run hook vendor 0x1002 device 0x7480 class 0x030000
 t "devd hook for Navi 33 loads" has "panel is lit"
 printf 'X' | dd of="$ROOT/$FW/vcn_4_0_4.bin" bs=1 seek=2 conv=notrunc 2>/dev/null
