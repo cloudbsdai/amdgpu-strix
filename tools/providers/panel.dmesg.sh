@@ -158,9 +158,10 @@ panel_state() {
 	rm -rf "${_t:?}"
 	_st=lit
 	_why=
-	if [ -n "$_af" ]; then _st=dark; _why="$_why the driver reported a failure: $(printf '%s' "$_af" | sed -n 1p);"; fi
+	_pos=   # positive evidence of a dark panel: something the driver or the connectors said, not something missing
+	if [ -n "$_af" ]; then _st=dark; _pos=1; _why="$_why the driver reported a failure: $(printf '%s' "$_af" | sed -n 1p);"; fi
 	if [ -z "$_ao" ]; then _st=dark; _why="$_why amdgpu never reported that it registered (waited ${_w}s);"; fi
-	if [ -n "$_df" ]; then _st=dark; _why="$_why the display core failed: $(printf '%s' "$_df" | sed -n 1p);"; fi
+	if [ -n "$_df" ]; then _st=dark; _pos=1; _why="$_why the display core failed: $(printf '%s' "$_df" | sed -n 1p);"; fi
 	if [ -z "$_do" ]; then _st=dark; _why="$_why the display core did not report initialising;"; fi
 	if [ -n "$_sunk" ]; then
 		[ "$_st" = dark ] || _st=unknown
@@ -169,7 +170,7 @@ panel_state() {
 		[ -n "$_cn" ] || { _st=dark; _why="$_why no connector reports connected (waited ${_cw}s for one);"; }
 	elif [ "$_mode" = external ]; then
 		if [ "$_drv" = no ]; then
-			_st=dark
+			_st=dark; _pos=1
 			_why="$_why$(printf '%s\n' "$_cn" | awk -v w="$_cw" '{ printf " %s is connected but nothing is driven on it (no picture was sent to it; no mode was set in %ss);", $1, w }')"
 		fi
 	elif [ "$_st" = lit ]; then
@@ -180,10 +181,13 @@ panel_state() {
 	if [ "$_mode" = internal ]; then
 		case $_bl in
 		none) _st=dark; _why="$_why no backlight device exists (waited ${_cw}s);" ;;
-		zero*) _st=dark; _why="$_why the backlight ${_bl#zero } reads brightness 0;" ;;
+		zero*) _st=dark; _pos=1; _why="$_why the backlight ${_bl#zero } reads brightness 0;" ;;
 		unreadable*) [ "$_st" = dark ] || _st=unknown; _why="$_why the backlight ${_bl#unreadable } cannot be read;" ;;
 		esac
 	fi
+	# a driver that was loaded earlier has printed its "initialised" lines once, and the buffer may have lost them: with
+	# nothing positive against the panel, the answer is that nothing can be told, never dark
+	if [ "${PM_RELOAD:-}" = 1 ] && [ "$_st" = dark ] && [ -z "$_pos" ]; then _st=unknown; _why="$_why cannot tell from the evidence left;"; fi
 	printf '%s\n' "$_st"
 	if [ "$_st" = lit ]; then
 		printf '%s\n' "$_cn" | awk -v d="$_drv" 'NF { print "connector: " $1 " " $2 (d == "yes" ? " driven" : d == "shared" ? " driven (one mode set for several connectors; the kernel messages name none)" : "") }'

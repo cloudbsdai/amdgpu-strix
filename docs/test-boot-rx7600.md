@@ -89,13 +89,21 @@ Everything runs under one scratch directory that belongs to the operator, never 
        doas cp -R $OUT/release /var/tmp/amdgpu-be/var/tmp/amdgpu-release
        echo "$BE" | doas tee /var/tmp/amdgpu-be/var/db/amdgpu-test-boot > /dev/null   # root-owned marker: the BE this plan armed
        test "$(cat /var/tmp/amdgpu-be/var/db/amdgpu-test-boot)" = "$BE"
-       doas sysrc -f /var/tmp/amdgpu-be/boot/loader.conf debug.debugger_on_panic=0 debug.trace_on_panic=1 kern.panic_reboot_wait_time=5
        doas sysrc -f /var/tmp/amdgpu-be/etc/rc.conf devd_enable=YES
-       grep -E 'panic' /var/tmp/amdgpu-be/boot/loader.conf        # the three panic lines are there
+       # the test-boot protection, from the kit's own files and unchanged (testboot, payloads/protection): the panic tunables
+       # and the supervisor that starts the early dead-man, watchdogd with its pretimeout panic and the KILL stop signal
+       printf '%s\n' 'PROT=<testboot kit>/payloads/protection' 'die() { echo "protection: $1" >&2; exit 1; }' \
+           '. $PROT/protect.sh' '"$@"' > $OUT/prot.sh
+       doas sh $OUT/prot.sh prot_stage /var/tmp/amdgpu-be
+       doas sh $OUT/prot.sh prot_precheck /var/tmp/amdgpu-be     # exit 0, or do not arm
        doas bectl umount $BE
 
-   A panic or hang then reboots by itself from the loader on. The hardware watchdog must be armed from boot (the
-   kit's check for the BE) and the dead-man pending; if either is not, do not arm.
+   (`$OUT/prot.sh` only defines `die`, which the kit's functions call, and runs the function it is given; the kit's files are
+   not copied or edited.) With the protection staged, a panic, a hung shutdown or a boot that never reaches the script ends in
+   a reboot into the normal BE: the loader file sets the panic tunables, the supervisor starts the early dead-man before
+   `/etc/rc`, and watchdogd runs with `--softtimeout-action panic,printf --pretimeout-action panic,printf -s 10 -t 180`
+   and is stopped with KILL, so nothing disarms the timer. The kit's checks (`testbootctl check` and the payload's own
+   precheck) must pass; if either does not, do not arm.
 
 ## In the boot: the rc script
 
@@ -148,16 +156,22 @@ a failed `install` nothing deliberate is changed.
     	mkdir -m 700 "$R" || return 1
     	{ date -u; uname -a; bectl list; kldstat; pciconf -lv; sysctl kern.bootfile kern.ident; dumpon -l; } > "$R/00-context.out" 2>&1
     	step 01-check $SA check
-    	if STRIX_PREBUILT_URL=file://$REL STRIX_PREBUILT_PUBKEY=$REL/test.pub STRIX_PREBUILT_PUBKEY_OVERRIDE=1 \
-    		step 02-install $SA --url file://$REL install; then
+    	installed=1
+    	# the install keeps the firmware it fetched, so a slow link finishes over a few runs; /bin/sh does not export
+    	# assignments written before a function, so env sets the variables for the installer itself
+    	for _try in 1 2 3; do
+    		step 02-install-$_try env STRIX_PREBUILT_URL=file://$REL STRIX_PREBUILT_PUBKEY=$REL/test.pub \
+    			STRIX_PREBUILT_PUBKEY_OVERRIDE=1 $SA --url file://$REL install && { installed=0; break; }
+    	done
+    	if [ $installed = 0 ]; then
     		step 03-status $SA --json status
-    		# a set that needs repair, then a real device event: the card's parent bus is found from the device list
+    		# a set that needs repair, then a real device event: a rescan sends none for a device that is already there,
+    		# so the card's own vgapci is detached and attached again, which is the event the rule matches
     		rm -f $FW/gc_11_0_2_me.bin
     		CARD=$(pciconf -l | awk -F@ -v id="$ID" 'index($0, id) {print $1; exit}')
-    		BUS=$(devinfo -p "$CARD" | awk 'NR == 1 {print $2}')
-    		echo "card=$CARD bus=$BUS" > "$R/04-card.out"
-    		grep -q 'strix-amdgpu hook vendor' /usr/local/etc/devd/strix-amdgpu.conf && echo "rule ok" >> "$R/04-card.out"
-    		step 04-devd-rescan devctl rescan "$BUS"
+    		echo "card=$CARD" > "$R/04-card.out"
+    		grep -q '^attach' /usr/local/etc/devd/strix-amdgpu.conf && echo "rule ok" >> "$R/04-card.out"
+    		step 04-devd-attach sh -c "devctl detach $CARD && devctl attach $CARD"
     		wait_loaded; step 05-loaded kldstat -m amdgpu
     		step 06-attach-loaded $SA attach --auto --wait 60
     		step 07-rc-attach service strix_amdgpu onestart
@@ -172,7 +186,7 @@ a failed `install` nothing deliberate is changed.
     : ${amdgpu_rx7600_test_enable:=YES}
     run_rc_command "$1"
 
-The devd rule is the installed one: the real event for the rescan runs the command the rule names, never a command read
+The devd rule is the installed one: the real event of the detach and attach of vgapci runs the command the rule names, never a command read
 from a file the script wrote. The corruption of step 08 is made after the driver is loaded, so it exercises the
 repair path of an attach with the driver already loaded (verify, fetch, verify, then the panel check), which the real
 event of step 04 cannot, because that path loads the driver.
@@ -183,9 +197,9 @@ event of step 04 cannot, because that path loads the driver.
 |---|---|
 | 00 context | the test kernel, the armed BE running (flag R), the dump device set |
 | 01 check | exit 0, the RX 7600 found as a test target |
-| 02 install | exit 0: "using the prebuilt modules ... sha256 verified" (no source build), the firmware fetched by gpufw and verified, the state written |
+| 02 install | exit 0 within three runs (each run keeps what the one before fetched): "using the prebuilt modules ... sha256 verified" (no source build), the firmware fetched by gpufw and verified, the state written |
 | 03 status | `installed` true, the firmware verified |
-| 04 devd rescan | exit 0, the rule in place, a syslog line from `strix-amdgpu hook`; the removed file is back with its pinned hash after the event |
+| 04 devd attach | exit 0, the rule in place, a syslog line from `strix-amdgpu hook`; the removed file is back with its pinned hash after the event |
 | 05 loaded | amdgpu is in `kldstat` within the wait |
 | 06 attach, driver loaded | exit 0, "amdgpu is already loaded", the panel result named (`lit`, `nodisplay`; never `dark`) |
 | 07 rc attach | exit 0, the same through the real rc script |

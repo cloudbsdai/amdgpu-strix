@@ -14,6 +14,7 @@
 .Op Fl -set Ar name | Fl -id Ar vendor:device
 .Op Fl -from Ar dir
 .Op Fl -fetcher Ar command
+.Op Fl -fetch-limit Cm total Ns | Ns Cm stall
 .Op Fl -config Ar file
 .Cm fetch | verify | status | list | config
 .Nm
@@ -121,6 +122,18 @@ gpufw.conf(5).
 Take the files from
 .Ar dir
 instead of fetching them.
+A symbolic link in
+.Ar dir
+is not followed: it answers as a file that is not there
+.Pq Li source-missing .
+.It Fl -fetch-limit Cm total Ns | Ns Cm stall
+How long a fetch may go on.
+.Cm total
+(the default, for the boot and devd paths that wait for this command) allows
+300 seconds for the whole fetch.
+.Cm stall
+(for an install, which keeps what it fetched and finishes over several runs)
+allows 300 seconds without a file placed.
 .It Fl -fetcher Ar command
 Fetch with
 .Ar command url dest
@@ -212,13 +225,20 @@ The download is longer than the pinned size, or was stopped at the size limit.
 .It Li fetch-failed
 The transfer failed, for example with no network.
 The first failed transfer stops the fetch: a network that fails once fails
-for every file, and boot waits for this command, so the files not yet
-fetched are not tried and are reported with this reason too, after a note on
-standard error.
-The same happens when the whole fetch has run for 300 seconds: the file in
-progress finishes, no further file is started, and the rest are reported
-.Li fetch-failed
-with a note naming the time limit.
+for every file, and boot waits for this command.
+A transfer that waited out its whole timeout is asked once more for IPv4 only
+(a network with no IPv6 route to the internet); if that works, the rest of
+the run asks for IPv4 from the start.
+.Pp
+A file the fetch never started (after a failed transfer, or when the limit of
+.Fl -fetch-limit
+passed; the file in progress finishes, no further file is started) is reported
+with this reason as well, and with
+.Li \&"tried": false
+in the JSON and
+.Dq not tried
+in the text.
+A note on standard error names the cause.
 A file the source does not have
 .Pq Li source-missing
 does not stop the fetch.

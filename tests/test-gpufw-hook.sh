@@ -75,6 +75,9 @@ t "the rule matches the display class" grep -Eq 'match "class" "0x03' "$RULE"
 t "the rule is an attach rule (the kernel's event when vgapci attaches), not a nomatch" grep -q '^attach' "$RULE"
 t "the rule has no nomatch: vgapci attaches to every display device, so a nomatch never comes" not grep -q '^nomatch' "$RULE"
 t "the rule names the vgapci device" grep -q 'device-name "vgapci' "$RULE"
+t "the tool names the AMD vendor ID" sh -c "grep -q '^AMD_VENDOR_ID=1002 AMD_VENDOR_HEX=0x1002' '$SRC/tools/lib/lib.sh'"
+t "the rule's vendor is the AMD vendor ID the tool names once" same "$(sed -n 's/^[[:space:]]*match "vendor" "\(.*\)";$/\1/p' "$RULE")" "$(sed -n 's/^AMD_VENDOR_ID=[0-9a-f]* AMD_VENDOR_HEX=\(0x[0-9a-f]*\).*/\1/p' "$SRC/tools/lib/lib.sh")"
+t "no bare AMD vendor ID in strix-amdgpu" not grep -q '1002' "$SRC/tools/strix-amdgpu"
 t "the attach event recorded from a real host (devinfo -v) matches the rule" rule_matches "$(sed -n 's/^vendor=//p' "$FX/devd-attach-vgapci.txt")" "$(sed -n 's/^class=//p' "$FX/devd-attach-vgapci.txt")" "$(sed -n 's/^device-name=//p' "$FX/devd-attach-vgapci.txt")"
 t "a display device of another vendor does not match" not rule_matches 0x10de 0x030000 vgapci0
 t "an AMD audio function does not match" not rule_matches 0x1002 0x040300 vgapci0
@@ -368,7 +371,7 @@ t "a kept file that no longer verifies is fetched again" same "$(wc -l < "$T/fet
 t "after a bad kept file the install is complete (0)" rc 0
 newroot; XENV=; run install
 t "install asks gpufw for the stall limit" grep -q -- '--fetch-limit stall' "$T/seq.log"
-installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; XENV="STRIX_NET_DOWN=1"; : > "$T/seq.log"; boot
+installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; : > "$T/seq.log"; boot
 t "the boot attach ran a fetch" grep -q '^gpufw .* fetch' "$T/seq.log"
 t "the boot attach keeps the total limit (no stall flag)" not grep -q -- '--fetch-limit stall' "$T/seq.log"
 

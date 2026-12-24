@@ -1108,6 +1108,10 @@ t "loaded driver, a failure line: the guard says dark" grep -q "state=dark" "$RO
 # a guard from an earlier boot is cleared by a lit panel on a second load
 inst; printf 'state=unconfirmed\nreason=earlier\ntime=2026-12-23T00:00:00Z\n' > "$ROOT/var/db/strix-amdgpu/$GUARD"; XENV="FAKE_LOADED=amdgpu"; run load
 t "loaded driver, lit panel clears an old guard" absent "$ROOT/var/db/strix-amdgpu/$GUARD"
+# a variable in the caller's environment does not turn a first load into a reload: a buffer without the lines is dark
+inst; XENV="PM_RELOAD=1 FAKE_DMESG=$T/dm.other2"; echo "nothing about the gpu here" > "$T/dm.other2"; run load
+t "PM_RELOAD from the environment does not soften a first load (1)" rc 1
+t "the first load still writes its guard" grep -q "state=dark" "$ROOT/var/db/strix-amdgpu/$GUARD"
 
 echo
 echo "real providers: passed $PASS, failed $FAILN"

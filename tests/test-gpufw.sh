@@ -186,7 +186,7 @@ restore; newroot
 if [ $rc -eq 3 ] && [ "$(reason "$W/net.json" gc_a.bin)" = "failed fetch-failed" ]; then ok network-failure-exit-3-named; else bad "network-failure-exit-3-named $rc $(reason "$W/net.json" gc_a.bin)"; fi
 [ ! -e "$W/r/amdgpu/gc_a.bin" ] && ok network-failure-nothing-installed || bad network-failure-nothing-installed
 check network-failure-no-temp-leftovers leftovers "$W/r"
-[ "$(reason "$W/net.json" opt_c.bin)" = "failed not-tried" ] && ok network-failure-later-files-not-tried || bad network-failure-later-files-not-tried
+[ "$(reason "$W/net.json" opt_c.bin)" = "failed fetch-failed" ] && grep -q '"tried": false' "$W/net.json" && ok network-failure-later-files-not-tried || bad network-failure-later-files-not-tried
 newroot; gp "$W/r" fetch --set strix --fetcher "$W/no-such-fetcher" >"$W/o" 2>&1; rc=$?
 [ $rc -eq 3 ] && ok missing-fetcher-exit-3 || bad "missing-fetcher-exit-3 $rc"
 

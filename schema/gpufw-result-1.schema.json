@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "gpufw-result-1",
-  "version": "1.0",
+  "$id": "gpufw-result-1.1",
+  "version": "1.1",
   "title": "gpufw --json output, schema 1",
   "type": "object",
   "required": ["schema", "tool", "command", "dry_run", "ok", "exit", "root", "install_dir", "revision", "files", "counts"],
@@ -31,7 +31,7 @@
         "name": {"type": "string"},
         "action": {"type": "string", "enum": ["placed", "replaced", "present", "would-place", "would-replace", "skipped-optional", "missing", "bad", "failed"]},
         "ok": {"type": "boolean"},
-        "reason": {"type": "string", "enum": ["", "bad-sha256", "truncated", "oversize", "fetch-failed", "source-missing", "write-failed", "missing", "optional-absent"]},
+        "reason": {"type": "string", "enum": ["", "bad-sha256", "truncated", "oversize", "fetch-failed", "source-missing", "write-failed", "missing", "optional-absent"]}, "tried": {"type": "boolean", "description": "false when the fetch never started this file (an earlier transfer failed or a time limit passed); absent otherwise"},
         "size": {"type": "integer"},
         "sha256": {"type": "string"}
       }}

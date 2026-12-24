@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as t:
     n = len(open(calls).read().split()) if os.path.exists(calls) else 0
     check("a transfer failure stops the fetch: the fetcher ran once", n, 1)
     check("a transfer failure ends with status 3 (could not be had)", rc, G.EXIT_UNAVAILABLE)
-    check("the file that failed is named fetch-failed and the rest not-tried", (out.count('"reason": "fetch-failed"'), out.count('"reason": "not-tried"')), (1, FAILING_FILES - 1))
+    check("the file that failed is fetch-failed and the rest were not tried", (out.count('"reason": "fetch-failed"'), out.count('"tried": false')), (FAILING_FILES, FAILING_FILES - 1))
 
     # a file the source does not have is not a transfer failure: the next one is tried
     if os.path.exists(calls):
@@ -86,7 +86,7 @@ with tempfile.TemporaryDirectory() as t:
     rc, out, err = run(base + ["--root", os.path.join(t, "r3"), "--fetcher", slow, "fetch"])
     n = len(open(calls).read().split())
     check("the total time limit stops the fetch after the file in progress", n, 1)
-    check("the files not tried are reported not-tried, not fetch-failed", (out.count('"reason": "not-tried"'), out.count('"reason": "fetch-failed"')), (FAILING_FILES - 1, 0))
+    check("the files not started are marked tried false", (out.count('"tried": false'), out.count('"reason": "fetch-failed"')), (FAILING_FILES - 1, FAILING_FILES - 1))
     check("the limit is named in the message", "time limit" in err, True)
     check("the limit ends with status 3", rc, G.EXIT_UNAVAILABLE)
 

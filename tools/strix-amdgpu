@@ -177,7 +177,14 @@ EOT
 # (a URL template with @COMMIT@ and @NAME@), else the release server's firmware directory.
 # The manifest's size and sha256 decide whether the file is used, whatever the source.
 man_fwsource() { awk -v k="$1" '$1=="fwsource" && $2==k { $1=$2=""; sub(/^ +/,""); print; exit }' "$MANIFEST"; }
-fw_src_check() { _t=${STRIX_FW_URL:-$(man_fwsource url)}; printf "%s\n" "$_t" | grep -Eq "^((https|file)://[A-Za-z0-9._/+:@-]*)?\$" || die 2 "the firmware URL template has characters outside A-Za-z0-9._/+:@-" "unset STRIX_FW_URL"; }
+fw_src_check() { _t=${STRIX_FW_URL:-$(man_fwsource url)}; printf "%s\n" "$_t" | grep -Eq "^((https|file)://[A-Za-z0-9._/+:@-]*)?\$" || die 2 "the firmware URL template has characters outside A-Za-z0-9._/+:@-" "unset STRIX_FW_URL"
+	# a root run for another user takes a mirror of the operator's choice only as https with a file name in it: no file:// (root would read a local file for a caller) and no fixed name
+	if [ -n "${STRIX_FW_URL:-}" ] && { [ -n "${DOAS_USER:-}" ] || [ -n "${SUDO_USER:-}" ]; }; then
+		case $_t in file://*) die $EXIT_USAGE "STRIX_FW_URL: a run for another user takes an https:// mirror only, not file://" "use an https:// mirror, or --from-dir DIR" ;; esac
+		case $_t in https://*) ;; *) die $EXIT_USAGE "STRIX_FW_URL: a run for another user takes an https:// mirror" "use an https:// mirror" ;; esac
+		case $_t in *@NAME@*) ;; *) die $EXIT_USAGE "STRIX_FW_URL: a run for another user needs @NAME@ in the template, so each file has its own name" "write the template as https://host/path/@NAME@" ;; esac
+	fi
+}
 fw_url() { # fw_url NAME
 	if [ -n "$FROMDIR" ]; then echo "file://$(cd "$FROMDIR" && pwd)/$1"; return; fi
 	_t=${STRIX_FW_URL:-$(man_fwsource url)}
@@ -196,15 +203,24 @@ FW_NEW=
 FW_STAGE=
 fw_fetch_missing() {
 	fw_src_check; [ -n "$WORK" ] || mkwork
-	FW_STAGE=$WORK/fwroot/amdgpu; mkdir -p "$FW_STAGE"; FW_NEW=
+	# the staging root outlives the run: what was fetched and checked stays, so a slow link finishes the install over
+	# several runs. gpufw checks every kept file against its pinned size and sha256 again before it counts it as there.
+	if [ -n "$DRYRUN" ]; then FW_STAGEROOT=$WORK/fwroot   # a dry run writes nothing outside its work directory
+	else
+		FW_STAGEROOT=$STATE/fw-staging
+		[ ! -L "$FW_STAGEROOT" ] || die $EXIT_ERROR "$FW_STAGEROOT is a symbolic link; refusing to stage firmware through it" "remove it"
+		mkdir -p "$STATE" && { [ -d "$FW_STAGEROOT" ] || mkdir -m 700 "$FW_STAGEROOT"; } || die $EXIT_ERROR "cannot create $FW_STAGEROOT" "check permissions and free space"
+		[ "$(stat -f %u "$FW_STAGEROOT")" = "$(id -u)" ] || die $EXIT_ERROR "$FW_STAGEROOT is not owned by the user running the installer; refusing to use what is in it" "remove it"
+	fi
+	FW_STAGE=$FW_STAGEROOT/amdgpu; mkdir -p "$FW_STAGE"; FW_NEW=
 	while read _kind _n _s _h; do
 		_f=$FWDIR/$_n
 		if [ -f "$_f" ] && [ ! -L "$_f" ] && [ "$(size_of "$_f")" = "$_s" ] && [ "$(sha_of "$_f")" = "$_h" ]; then cp "$_f" "$FW_STAGE/$_n"; fi
 	done <<EOT
 $(man_files)
 EOT
-	_sr=$GPUFW_ROOT; GPUFW_ROOT=$WORK/fwroot; GPUFW_TRUSTED=1
-	gpufw_call "$HW_VENDOR:$HW_DEVICE" fetch --jsonl || :
+	_sr=$GPUFW_ROOT; GPUFW_ROOT=$FW_STAGEROOT; GPUFW_TRUSTED=1
+	gpufw_call "$HW_VENDOR:$HW_DEVICE" --fetch-limit stall fetch --jsonl || :
 	GPUFW_ROOT=$_sr; GPUFW_TRUSTED=
 	# each failed file, in manifest order: a required one stops the run with its own message; an optional one
 	# that cannot be had is skipped, unless the installed copy is wrong (then it is refused)
@@ -242,6 +258,7 @@ fw_fetch_die() {
 	bad-sha256) die $EXIT_INTEGRITY "firmware $1 failed its sha256 check; refused" "run again; if it repeats the source is not serving the pinned file" ;;
 	truncated) die $EXIT_INTEGRITY "firmware $1 is truncated (expected $3 bytes); refused" "run again; if it repeats the source is damaged" ;;
 	oversize) die $EXIT_INTEGRITY "firmware $1 is oversized, larger than the expected $3 bytes; refused" "report this; the source is not serving the pinned file" ;;
+	not-tried) die $EXIT_NETWORK "firmware $1 was not fetched, because the fetch stopped before it (a transfer failed or the time limit passed); the files already fetched are kept" "run the same command again: it goes on from the files already fetched" ;;
 	fetch-failed|source-missing) die $EXIT_NETWORK "cannot fetch firmware $1 from $(fw_url "$1")" "check the network, or copy the .bin files of the pinned firmware revision to a directory and run: strix-amdgpu firmware --from-dir DIR" ;;
 	*) die $EXIT_ERROR "firmware $1 could not be placed ($2)" "run again" ;;
 	esac
@@ -249,6 +266,7 @@ fw_fetch_die() {
 fw_place() {
 	[ -L "$FWDIR" ] && die 1 "$FWDIR is a symbolic link; refusing to write firmware through it" "replace it with a real directory"
 	for _n in $FW_NEW; do place "$FW_STAGE/$_n" "$FWDIR/$_n" 644; done
+	rm -rf "${FW_STAGEROOT:?}"   # everything is placed: nothing to keep
 }
 
 # ---- state -----------------------------------------------------------
@@ -515,24 +533,25 @@ guard_skip() { # true (after saying why) when --auto finds a guard
 
 cmd_load() {
 	man_check; [ -n "$DRYRUN" ] || need_root
+	unset PM_RELOAD   # set below, for a driver that is already loaded, and never taken from the caller
 	hw_resolve || { [ -n "${HOOK:-}" ] && { note "not a supported device; ignoring"; return 0; }; gate_hardware; }
 	[ -n "$DRYRUN" ] || lock_take "$WAIT"
-	[ -f "$STATE/state" ] && [ "$(st_get mode)" = full ] || { feedback "the display driver is not set up." "run the installer again: strix-amdgpu install"; die 3 "not installed" "strix-amdgpu install"; }
-	[ "$HW_CHIP" = "$(st_get chip)" ] || { feedback "the GPU is not the one the driver was installed for ($(st_get chip))." "strix-amdgpu install"; die 3 "device differs from install" "strix-amdgpu install"; }
+	[ -f "$STATE/state" ] && [ "$(st_get mode)" = full ] || { feedback "the display driver is not set up." "run the installer again: strix-amdgpu install"; die $EXIT_REFUSED "not installed" "strix-amdgpu install"; }
+	[ "$HW_CHIP" = "$(st_get chip)" ] || { feedback "the GPU is not the one the driver was installed for ($(st_get chip))." "strix-amdgpu install"; die $EXIT_REFUSED "device differs from install" "strix-amdgpu install"; }
 	if guard_skip; then return 0; fi
 	kernel_key
 	if ! skip_checks; then
 	if [ "$(st_get kernel_k)" != "$K_K" ] || [ "$(st_get kernel_ident)" != "$K_IDENT" ] || [ "$(st_get kernel_arch)" != "$K_ARCH" ]; then
 		feedback "this kernel changed since the driver was installed ($(st_get kernel_k) to $K_K); the module must match exactly." "strix-amdgpu install"
-		die 3 "kernel changed since install" "strix-amdgpu install"
+		die $EXIT_REFUSED "kernel changed since install" "strix-amdgpu install"
 	fi
 	_mk=$(st_get kmod_path)
-	[ -f "$_mk" ] && [ "$(sha_of "$_mk")" = "$(st_get kmod_sha256)" ] || { feedback "the installed module is missing or changed." "strix-amdgpu install"; die 4 "module differs from install" "strix-amdgpu install"; }
+	[ -f "$_mk" ] && [ "$(sha_of "$_mk")" = "$(st_get kmod_sha256)" ] || { feedback "the installed module is missing or changed." "strix-amdgpu install"; die $EXIT_INTEGRITY "module differs from install" "strix-amdgpu install"; }
 	fw_attach
 	fi
 	if [ -z "$DRYRUN" ] && kld_loaded amdgpu; then
 		note "amdgpu is already loaded"   # a second card is served and nothing is loaded twice, but the panel is still judged
-		PM_DMESG_MARK=$(dmesg 2>/dev/null | tail -n 1); export PM_DMESG_MARK   # only evidence from now on counts, not the lines of an earlier load
+		PM_RELOAD=1; export PM_RELOAD   # the whole buffer is read: the driver prints its "initialised" lines once, at load; absence proves nothing
 	else
 		[ -n "$DRYRUN" ] || kld_check   # a refusal here must not leave a "loading" guard behind
 		if [ -z "$DRYRUN" ] && ! guard_set loading "amdgpu was being loaded"; then
@@ -549,12 +568,13 @@ cmd_load() {
 	case $_ps in
 	lit) guard_clear; note "driver loaded; panel is lit"; [ -z "$_pw" ] || note "$_pw" ;;
 	nodisplay) guard_clear; note "driver loaded; ${_pw:-no display is connected}"; note "connect a display, then run: strix-amdgpu load   (it checks the display again)" ;;
-	unknown) guard_mark unconfirmed "$_pw"
+	unknown) if [ -n "${PM_RELOAD:-}" ]; then note "the driver was already loaded and the panel cannot tell: ${_pw:-no reason given}; nothing is recorded and the next boot is not affected"; return 0; fi
+	   guard_mark unconfirmed "$_pw"
 	   feedback "the driver loaded but the panel could not be confirmed: ${_pw:-no reason given}" "if the screen is on, run: strix-amdgpu load (it confirms the panel and removes the boot guard); if it is dark, run: strix-amdgpu uninstall && shutdown -r now; until then the next boot will not load amdgpu"
 	   ;;
 	*) guard_mark dark "${_pw:-no reason given}"
 	   feedback "the driver loaded but the panel did not light: ${_pw:-no reason given}" "the next boot will not load amdgpu; to remove the driver: strix-amdgpu uninstall && shutdown -r now   (details: dmesg | grep -i amdgpu)"
-	   die 1 "driver loaded but the panel stays dark: ${_pw:-no reason given}" "strix-amdgpu uninstall && shutdown -r now" ;;
+	   die $EXIT_ERROR "driver loaded but the panel stays dark: ${_pw:-no reason given}" "strix-amdgpu uninstall && shutdown -r now" ;;
 	esac
 }
 
@@ -621,15 +641,15 @@ hook_word() { # hook_word NAME: the word after NAME in the devd arguments
 	done
 	return $EXIT_ERROR
 }
-cmd_hook() { # devd: strix-amdgpu hook vendor 0x1002 device 0x150e class 0x030000
+cmd_hook() { # devd: strix-amdgpu hook vendor VENDOR device DEVICE class 0x030000
 	for _a in $HOOKARGS; do printf '%s\n' "$_a" | grep -Eq '^(vendor|device|class|0x[0-9a-fA-F]{1,8})$' || exit $EXIT_USAGE; done
 	case " $HOOKARGS " in
-	*" vendor 0x1002 "*) ;;
+	*" vendor $AMD_VENDOR_HEX "*) ;;
 	*) note "not an AMD device; ignoring"; return 0 ;;
 	esac
 	_dev=$(hook_word device)
 	printf '%s\n' "$_dev" | grep -Eq '^0x[0-9a-fA-F]{1,4}$' || exit $EXIT_USAGE
-	HOOK_ID=$(printf '1002:%04x' $((_dev)))
+	HOOK_ID=$(printf '%s:%04x' "$AMD_VENDOR_ID" $((_dev)))
 	HOOK=1; AUTO=1; FETCHFLAG=1; [ "$WAIT" -gt 0 ] || WAIT=60
 	cmd_load
 }

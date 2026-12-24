@@ -7,6 +7,7 @@ export PATH
 
 # Exit codes: 1 error, 2 usage, 3 refused (hardware, kernel, not root),
 # 4 integrity (size or hash), 5 network, 6 another run holds the lock.
+AMD_VENDOR_ID=1002 AMD_VENDOR_HEX=0x1002   # the PCI vendor of the cards the hook serves; devd/strix-amdgpu.conf names the same value
 EXIT_ERROR=1 EXIT_USAGE=2 EXIT_REFUSED=3 EXIT_INTEGRITY=4 EXIT_NETWORK=5 EXIT_LOCK=6
 . "$LIBEXEC/archive.sh"   # archive_listing_ok, capped_fetch
 safe_re='^[A-Za-z0-9._/+-]*$'

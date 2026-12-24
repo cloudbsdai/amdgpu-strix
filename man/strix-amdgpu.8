@@ -145,7 +145,8 @@ log, and exits non-zero (5 no network or a failed fetch, 4 a file or a link,
 3 no firmware set for the card or not root).
 A second run finds the driver loaded and does nothing.
 .It Cm hook Ar vendor V device D class C
-Run by devd for an AMD display device without a driver.
+Run by devd when vgapci attaches an AMD display device (on a hot plug,
+or after devctl attach; at boot the rc script runs the same order).
 Arguments are checked strictly; anything that is not an AMD display device is
 ignored.
 The vendor and device are taken from the event, never a bus address.
@@ -437,8 +438,7 @@ Install under this directory instead of /; no root needed.
 A value made only of slashes
 means the real system, not a scratch root.
 .It Ev STRIX_FWDIR
-Firmware directory.
-It must end in
+Firmware directory; it must end in
 .Pa /amdgpu :
 gpufw places each set in the directory its manifest names (here
 .Pa amdgpu )
@@ -557,7 +557,10 @@ owner is never taken.
 .It Pa /usr/local/etc/devd/strix-amdgpu.conf
 Runs
 .Nm Cm hook
-for an AMD display device without a driver.
+when vgapci attaches an AMD display device.
+vgapci attaches to every display-class device, so devd's
+.Dq attach
+event is the one that comes, not a nomatch.
 .It Pa /usr/local/etc/rc.d/strix_amdgpu
 Fetches missing firmware, checks it and loads the driver at boot.
 .It Pa /etc/rc.conf.d/strix_amdgpu
