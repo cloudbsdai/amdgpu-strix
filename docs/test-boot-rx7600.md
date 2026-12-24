@@ -35,7 +35,7 @@ The commit's files are not edited. The one thing added is the payload `strix-pro
 (`docs/rx7600-boot/strix-protected`, `docs/rx7600-boot/hook-steps.sh`):
 
 - `payload.conf`: the declarations of the kit's payload `strix` (the card must be 1002:7480, refuse amdgpu loaded, keep sddm and seatd out,
-  dead-man 40 minutes, the paths the install writes) and the one extra path `/var/run/strix_amdgpu.boot-done`;
+  dead-man 30 minutes, the paths the install writes, the gpufw files among them) and the one extra path `/var/run/strix_amdgpu.boot-done`;
 - `prefetch.sh`: runs the kit's `strix` prefetch (build, firmware, signed prebuilt index) and the kit's protection copy, stage and precheck;
 - `run.sh`: the `run.sh` of the kit's `strix`, with three lines put in by `make-kit.sh` (the guard of the protection at the start, `hook_steps`
   before the load, `hook_repair` after the last step) and the functions of `hook-steps.sh`.
@@ -127,6 +127,19 @@ BMC's ASPEED VGA, 1a03:2000), whose 16 MB BAR at 0x20000000 is the framebuffer o
 those BARs); if the efifb base is a BAR of the RX 7600, or the console is not as above, the card is not detached: before the arm the two calls of `hook_cycle` in `docs/rx7600-boot/hook-steps.sh` are left out of the kit by hand (the file is
 part of the checksummed payload, so `own.sha256` is made again and read out), the two rows are not expected, and the table is read without them. The serial console stays the way back.
 
+## What the boot changes outside the test environment
+
+No file of `cloudbsd-base` changes (the kit proves it with `written@test-start` and a diff at the return), and nothing of the package is set on it. What does
+change, and is expected:
+
+- two snapshots on the dataset of `cloudbsd-base`, `@arm-ARMID` and `@test-start-ARMID` (earlier runs left theirs there);
+- the shared datasets: `/var/log` (the messages of the test boot), `/var/tmp`, `/var/crash` (a dump after a panic), `/var/db/testboot` (the arm record, the
+  results, the ledger) and the copy of the results in `~/work/testboot-results/ARMID`;
+- **a verified return destroys old test environments beyond `keep_last`** (the kit's setting, 3 unless the file says otherwise); `bectl list` names the
+  oldest environment that would go on the day. A test must not delete anything on the way: the Commands below put `keep_last 20` into the kit's
+  `/var/db/testboot/testboot.conf` (`testboot values` shows the setting, 0 to 20, and checks the file) before the dry run and take that line out
+  again after the run is read; `bectl list` before and after shows the same environments plus the new one.
+
 ## Before arming (the person at the machine)
 
 The protection has not been proven in a real boot yet (`docs/protection.md` of the kit, state 2026-12-24): somebody must be able to power cycle the
@@ -139,22 +152,51 @@ machine, now and for the whole run.
 - [ ] The package checkout is the pushed tip of agent/strix-gpufw-hook, clean, `make build` done, `make test` passed.
 - [ ] No monitor is needed; if one is connected to the card the panel row can say `lit`.
 
-Commands (`K=$OUT/kit/tools/testboot`, `CHECKOUT` the checkout):
+Commands. Run them as a script (`sh -e plan-commands.sh`, the block up to the `arm` line saved to a file); every guard message ends with `stop:` and what to do. Every `doas`
+line needs root, the others do not (`build` and `fetch` write only under `$OUT`):
 
+    OUT=$HOME/work/gpu/tmp/strix-rx7600-boot       # the directory the kit was made in
+    CHK=/path/to/checkout                          # edit this: the clean, built checkout of the pushed tip
+    K=$OUT/kit/tools/testboot
+    [ -x "$CHK/build/stage/usr/local/sbin/gpufw" ] || { echo "stop: CHK=$CHK is not the built checkout, set CHK and run again from the top"; exit 1; }
+    doas test -f /var/db/testboot/testboot.conf || { echo "stop: the kit has no testboot.conf, ask"; exit 1; }
+    ! doas grep -q '^keep_last' /var/db/testboot/testboot.conf || { echo "stop: keep_last is already set in testboot.conf, note its value and ask"; exit 1; }
+
+    [ ! -e "$OUT/modules" ] && [ ! -e "$OUT/fwroot" ] || { echo "stop: $OUT/modules or $OUT/fwroot is left from an earlier run, move it away"; exit 1; }
     doas /bin/sh $K check -P strix-protected                          # ten lines, all ok (done once: all ten were ok on 2026-12-24)
-    doas /bin/sh $K arm -P strix-protected -s CHECKOUT --dry-run      # everything up to the one-shot, then removes what it made
-    doas /bin/sh $K arm -P strix-protected -s CHECKOUT                # prints the arm id; bectl list now shows T on the new BE and NR on cloudbsd-base
+    mkdir -p $OUT/tmp && TMPDIR=$OUT/tmp $CHK/build/stage/usr/local/sbin/strix-amdgpu --out $OUT/modules build     # the modules for the running kernel, once
+    $CHK/build/stage/usr/local/sbin/gpufw --root $OUT/fwroot --id 1002:7480 --fetch-limit stall fetch              # the firmware, once (13 files, checked)
+    (cd $OUT && find modules fwroot -type f | sort | xargs sha256 > $OUT/inputs.sha256)                             # what the arm will copy
+    bectl list > $OUT/bectl-before.txt; bectl list -H | cut -f1 | sort > $OUT/bectl-names-before.txt
+    doas sh -c 'printf "\nkeep_last 20\n" >> /var/db/testboot/testboot.conf' && doas /bin/sh $K values     # keep_last 20: nothing is destroyed on the return
+    (cd $OUT && find modules fwroot -type f | sort | xargs sha256 | cmp - $OUT/inputs.sha256)         # nothing changed since the build and the fetch
+    doas /bin/sh $K arm -P strix-protected -s $CHK -D mods=$OUT/modules -D fw=$OUT/fwroot/amdgpu --dry-run   # everything up to the one-shot, then removes what it made
+    doas /bin/sh $K arm -P strix-protected -s $CHK -D mods=$OUT/modules -D fw=$OUT/fwroot/amdgpu             # prints the arm id; bectl list shows T on the new BE and NR on cloudbsd-base
+    (cd $OUT && find modules fwroot -type f | sort | xargs sha256 | cmp - $OUT/inputs.sha256) || { echo "stop: the inputs changed during the arm: bectl activate cloudbsd-base, then the Undo"; exit 1; }   # again, after the arm
+
+Note the arm id and the time, read the output of the dry run and of the arm, and check `bectl list` (T on the new environment, NR on `cloudbsd-base`). Only then reboot:
+
     doas shutdown -r now
 
-Note the arm id and the time.
+`-D name=value` hands the kit a variable of the payload: `mods` is the directory of built modules and `fw` the directory of firmware files; the kit's
+`strix` prefetch reads them (`TB_OPT_mods`, `TB_OPT_fw`) and checks the firmware by size and sha256. The dry run and the arm use the same two directories, and
+`inputs.sha256` shows they are unchanged between the build and the arm. `--fetch-limit stall` ends a firmware download when it stops moving, and every file
+is bounded by its pinned size. A failed `build` or `fetch` prints an error and a non-zero status: run the same line again, and do not arm.
+
+Undo, in a new shell after the run is read, and also when the run is stopped or fails at any line from the `keep_last` line on:
+
+    OUT=$HOME/work/gpu/tmp/strix-rx7600-boot
+    doas sed -i '' '/^keep_last 20$/d' /var/db/testboot/testboot.conf
+    doas /bin/sh $OUT/kit/tools/testboot values        # keep_last as before the run (3 unless the file said otherwise)
+    bectl list -H | cut -f1 | sort | diff - $OUT/bectl-names-before.txt     # exactly one line added: the new test environment
 
 ## What the console shows, how long to wait
 
 The recorder writes to a file, so quiet periods are normal; do not press keys. A normal boot, then a few minutes of driver messages when the
 card's driver loads (the step `amdgpu-load`), then an orderly reboot into `cloudbsd-base`. About 10 to 15 minutes from the reboot command to a
-login prompt of the safe environment (the firmware alone is about 4 minutes); at most **50 minutes**, then power cycle from the BMC. The timers:
-the early dead-man reboots 35 minutes after the test system starts when the boot never reaches the recorder; the kit's dead-man, 40 minutes
-after the test starts, covers a hang of the run; so the last automatic reboot is at about 40 minutes, and the rest is the firmware, the dump and the boot.
+login prompt of the safe environment (the firmware alone is about 4 minutes); at most **50 minutes**, then power cycle from the BMC. The timers: the early dead-man reboots 35 minutes after the test system starts when the boot never reaches the recorder; the kit's dead-man, 30
+minutes after the recorder armed it (`shutdown -r`, an orderly reboot), covers a hang of the run. Whichever fires, the machine reboots into `cloudbsd-base`
+on its own; if it has not come back 50 minutes after the reboot command, power cycle it from the BMC.
 
 ## What counts as passed
 
@@ -164,12 +206,13 @@ the files of `results/ARMID` (and `kit.sha256`, `own.sha256`); a passed boot on 
 
 | Row | Pass |
 |---|---|
-| `protection`, `test-environment`, `panic-tunables`, `early-deadman`, `watchdog`, `dump-device` | all pass (a failure here means nothing was loaded) |
+| `test-environment`, `panic-tunables`, `early-deadman`, `watchdog`, `dump-device` | all pass |
+| `protection` | the kit writes this row only when the protection failed, and it cannot write a pass row (the kit is a fixed revision). Passed means rows `test-environment`, `panic-tunables`, `early-deadman`, `watchdog` and `dump-device` are all there and `pass`, and no `protection` row exists. A `protection` row of any kind, or fewer than those five rows, is a fail |
 | `hook-card`, `hook-rule` | the card is found, the installed rule is an `attach` rule |
 | `hook-before-rc` | the hook's own line says `rc-done=no`; amdgpu stayed unloaded |
 | `hook-after-rc`, `hook-idle`, `hook-event-record` | amdgpu loaded within 300 s of the event, the hook's lock released within 120 s after it; the hook's line says `rc-done=yes`, with vendor 0x1002, device 0x7480 and class 0x030000 |
 | `hook-verify` | `gpufw verify` exit 0 (the files are the pinned ones) |
-| `loader-conf`, `dcdebugmask`, `tunables-kenv`, `amdgpu-load`, `load-order` | pass (the kit's own checks of the load) |
+| `loader-conf`, `dcdebugmask`, `tunables-kenv`, `amdgpu-load`, `load-order` | pass (the kit's own checks of the load); for `amdgpu-load` the row must be `pass` and its text must say `strix-amdgpu load rc 0`: a `pass` with any other rc is a failure, read by the person judging the run (the kit passes the row when the module is listed whatever `load` returned, and the kit is a fixed revision) |
 | `rc-repair`, `rc-mark`, `rc-no-lock` | the removed file is back with its hash, the rc script's attach exited 0, the mark exists, no lock is left |
 | `panel` | `lit`, or `unconfirmed`/`nodisplay` with no monitor; **`dark` fails** |
 | `ip-errors` | 0 lines (an `*ERROR*` line from an IP block fails) |
@@ -186,12 +229,13 @@ Everything below is automatic or one command; the safe environment `cloudbsd-bas
 
 - A one-shot boot falls back by itself: the next boot is `cloudbsd-base` again.
 - A hang is ended by the protection (the loader's panic tunables, the supervisor, the early dead-man, the software watchdog) and by the kit's dead-man
-  (40 minutes), each into `cloudbsd-base`.
+  (30 minutes), each into `cloudbsd-base`.
 - By hand, in this order: `bectl activate cloudbsd-base` and `shutdown -r now`; the loader menu (key 8) picks any boot environment; the BMC power
   cycle; `docs/recovery.md` of the kit has the console steps; `testboot status` shows what the kit thinks is pending.
 - After the boot: `bectl list` shows `cloudbsd-base` as `NR` and the test environment neither active nor running, `sysctl kern.bootfile` is the
   normal kernel, and the normal system has no strix files or settings (the grep above). The kit's verifier removes old test environments beyond
-  `keep_last`; the results are under `results/ARMID` in the kit's state directory and readable without root.
+  `keep_last`; a finished run's results are under `results/ARMID` in the kit's state directory `/var/db/testboot/results/ARMID` (mode 0700, root) and as a copy in `~/work/testboot-results/ARMID`, readable
+  without root; after a panic or a hang there is no copy-out and the rows are read as root from the state directory.
 - Copy the rows and the files of the results into the status page, post them as comments on #2610 and #2611, and keep the checksum lists with them.
 
 ## Stop rule

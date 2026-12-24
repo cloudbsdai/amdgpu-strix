@@ -26,6 +26,34 @@ if [ "$(wc -l < "$d/out/own.sha256" | tr -d ' ')" = 3 ]; then ok "own.sha256 lis
 P=$d/out/kit/payloads/strix-protected
 for f in payload.conf prefetch.sh run.sh; do [ -s "$P/$f" ] && ok "strix-protected/$f exists" || bad "strix-protected/$f is missing"; done
 if grep -q 'guard_protection' "$P/run.sh" && grep -q '^	hook_steps$' "$P/run.sh" && grep -q '^	hook_repair$' "$P/run.sh"; then ok "run.sh has the guard and the two hook calls"; else bad "run.sh lacks the guard or a hook call"; fi
+for w in /usr/local/sbin/gpufw /usr/local/share/gpufw/ /usr/local/etc/gpufw.conf.sample /usr/local/share/man/man8/gpufw.8 /usr/local/share/man/man5/gpufw.conf.5; do
+	if grep -Fqx "writes $w" "$P/payload.conf"; then ok "payload.conf declares $w"; else bad "payload.conf does not declare $w"; fi
+done
+doc=$root/docs/test-boot-rx7600.md
+for t in 'keep_last 20' 'CHK=/path/to/checkout' 'bectl-before.txt' 'amdgpu load rc 0' 'Undo, in a new shell' 'inputs.sha256' 'bectl-names-before.txt'; do
+	if grep -Fq "$t" "$doc"; then ok "the plan names $t"; else bad "the plan does not name $t"; fi
+done
+kl=$(grep -n 'printf .*keep_last 20' "$doc" | head -n 1 | cut -d: -f1)
+arm=$(grep -n 'K arm -P strix-protected' "$doc" | head -n 1 | cut -d: -f1)
+arm2=$(grep -n 'K arm -P strix-protected' "$doc" | tail -n 1 | cut -d: -f1)
+if [ -n "$kl" ] && [ -n "$arm" ] && [ "$kl" -lt "$arm" ]; then ok "the keep_last line comes before the first arm line"; else bad "the keep_last line does not come before the first arm line"; fi
+sh1=$(grep -n 'shutdown -r now' "$doc" | head -n 1 | cut -d: -f1)
+cmp2=$(grep -n 'cmp - \$OUT/inputs.sha256' "$doc" | tail -n 1 | cut -d: -f1)
+if [ -n "$sh1" ] && [ -n "$arm" ] && [ -n "$cmp2" ] && [ "$cmp2" -gt "$arm2" ] && [ "$sh1" -gt "$cmp2" ]; then ok "the inputs are compared again after the arm, and the reboot line comes last"; else bad "the plan lacks the second inputs check after the arm or the reboot comes before it"; fi
+if grep -Fq 'echo "keep_last 20" >>' "$doc"; then bad "the plan appends with a bare echo"; else ok "the append starts on a new line"; fi
+early=$(sed -n 's/^EARLY_SECONDS=//p' "$d/out/kit/payloads/protection/rc.deadman" | head -n 1 | tr -d "\"'")
+run=$(sed -n 's/^deadman //p' "$P/payload.conf" | head -n 1)
+okv=1
+case $early in ''|*[!0-9]*) bad "EARLY_SECONDS of the kit's rc.deadman is not a plain integer: '$early'"; okv= ;; esac
+case $run in ''|*[!0-9]*) bad "deadman of payload.conf is not a plain integer: '$run'"; okv= ;; esac
+if [ -n "$okv" ]; then
+	if [ $((early % 60)) -ne 0 ]; then bad "EARLY_SECONDS $early is not whole minutes"
+	else
+		em=$((early / 60))
+		if grep -Eq "(^|[^0-9])$run minutes" "$doc" && grep -Eq "(^|[^0-9])$em minutes" "$doc"; then ok "the plan names the kit dead-man ($run) and the early one ($em) minutes"; else bad "the plan does not name $run and $em minutes"; fi
+		if tr '\n' ' ' < "$doc" | grep -Eo 'dead-man[^.|]{0,40}' | grep -Eo '[0-9]+ minutes' | grep -Evx "($run|$em) minutes" | grep -q .; then bad "a dead-man in the plan has another number of minutes than $run or $em"; else ok "every dead-man time in the plan is $run or $em minutes"; fi
+	fi
+fi
 if sh -n "$P/run.sh" && sh -n "$P/prefetch.sh"; then ok "the made scripts parse"; else bad "a made script does not parse"; fi
 if cmp -s "$d/out/kit/payloads/strix/run.sh" "$(git -C "$REPO" show df30e62:payloads/strix/run.sh > "$d/strix-run.sh"; echo "$d/strix-run.sh")"; then ok "the kit's payload strix is untouched"; else bad "the kit's payload strix differs from the commit"; fi
 if sh "$root/docs/rx7600-boot/make-kit.sh" "$d/out" > "$d/again.txt" 2>&1; then bad "a second make over an existing kit succeeded"; else ok "a second make is refused"; fi
