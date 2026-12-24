@@ -172,16 +172,25 @@ line needs root, the others do not (`build` and `fetch` write only under `$OUT`)
     (cd $OUT && find modules fwroot -type f | sort | xargs sha256 | cmp - $OUT/inputs.sha256)         # nothing changed since the build and the fetch
     doas /bin/sh $K arm -P strix-protected -s $CHK -D mods=$OUT/modules -D fw=$OUT/fwroot/amdgpu --dry-run   # everything up to the one-shot, then removes what it made
     doas /bin/sh $K arm -P strix-protected -s $CHK -D mods=$OUT/modules -D fw=$OUT/fwroot/amdgpu             # prints the arm id; bectl list shows T on the new BE and NR on cloudbsd-base
-    (cd $OUT && find modules fwroot -type f | sort | xargs sha256 | cmp - $OUT/inputs.sha256) || { echo "stop: the inputs changed during the arm: bectl activate cloudbsd-base, then the Undo"; exit 1; }   # again, after the arm
+    (cd $OUT && find modules fwroot -type f | sort | xargs sha256 | cmp - $OUT/inputs.sha256) || { echo "stop: the inputs changed during the arm: disarm (below), then the Undo"; exit 1; }   # again, after the arm
 
 Note the arm id and the time, read the output of the dry run and of the arm, and check `bectl list` (T on the new environment, NR on `cloudbsd-base`). Only then reboot:
 
     doas shutdown -r now
 
 `-D name=value` hands the kit a variable of the payload: `mods` is the directory of built modules and `fw` the directory of firmware files; the kit's
-`strix` prefetch reads them (`TB_OPT_mods`, `TB_OPT_fw`) and checks the firmware by size and sha256. The dry run and the arm use the same two directories, and
+`strix` prefetch reads them (`TB_OPT_mods`, `TB_OPT_fw`) and copies the files of a given `fw` directory without checking them: `gpufw` checked them at the fetch (size and sha256), and the install in the test environment checks them again. The dry run and the arm use the same two directories, and
 `inputs.sha256` shows they are unchanged between the build and the arm. `--fetch-limit stall` ends a firmware download when it stops moving, and every file
 is bounded by its pinned size. A failed `build` or `fetch` prints an error and a non-zero status: run the same line again, and do not arm.
+
+Disarm, when the run is stopped after the arm and before the reboot (`bectl activate cloudbsd-base` does not do this: it leaves the one-shot set, and the
+next reboot would still run the test); `ARMID` is the id the arm printed:
+
+    OUT=$HOME/work/gpu/tmp/strix-rx7600-boot
+    BE=strix-amdgpu-test-NAME     # edit this: the environment that `bectl list` shows with T
+    doas bectl activate -T $BE
+    bectl list                                                   # no T on any line
+    doas /bin/sh $OUT/kit/tools/testboot clear ARMID --yes
 
 Undo, in a new shell after the run is read, and also when the run is stopped or fails at any line from the `keep_last` line on:
 
@@ -196,7 +205,7 @@ The recorder writes to a file, so quiet periods are normal; do not press keys. A
 card's driver loads (the step `amdgpu-load`), then an orderly reboot into `cloudbsd-base`. About 10 to 15 minutes from the reboot command to a
 login prompt of the safe environment (the firmware alone is about 4 minutes); at most **50 minutes**, then power cycle from the BMC. The timers: the early dead-man reboots 35 minutes after the test system starts when the boot never reaches the recorder; the kit's dead-man, 30
 minutes after the recorder armed it (`shutdown -r`, an orderly reboot), covers a hang of the run. Whichever fires, the machine reboots into `cloudbsd-base`
-on its own; if it has not come back 50 minutes after the reboot command, power cycle it from the BMC.
+on its own; if it has not come back 50 minutes after the reboot command, power cycle it from the BMC. Before any power cycle look at the console for a crash dump in progress (a progress count of the dump): the margin between the later timer and the 50 minutes is about 4 minutes, and a power cycle during a dump loses it.
 
 ## What counts as passed
 

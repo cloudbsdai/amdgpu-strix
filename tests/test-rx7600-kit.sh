@@ -30,7 +30,7 @@ for w in /usr/local/sbin/gpufw /usr/local/share/gpufw/ /usr/local/etc/gpufw.conf
 	if grep -Fqx "writes $w" "$P/payload.conf"; then ok "payload.conf declares $w"; else bad "payload.conf does not declare $w"; fi
 done
 doc=$root/docs/test-boot-rx7600.md
-for t in 'keep_last 20' 'CHK=/path/to/checkout' 'bectl-before.txt' 'amdgpu load rc 0' 'Undo, in a new shell' 'inputs.sha256' 'bectl-names-before.txt'; do
+for t in 'keep_last 20' 'CHK=/path/to/checkout' 'bectl-before.txt' 'amdgpu load rc 0' 'Undo, in a new shell' 'inputs.sha256' 'bectl-names-before.txt' 'bectl activate -T $BE' 'BE=strix-amdgpu-test-NAME' 'clear ARMID --yes' 'crash dump in progress' 'without checking them'; do
 	if grep -Fq "$t" "$doc"; then ok "the plan names $t"; else bad "the plan does not name $t"; fi
 done
 kl=$(grep -n 'printf .*keep_last 20' "$doc" | head -n 1 | cut -d: -f1)
@@ -41,6 +41,8 @@ sh1=$(grep -n 'shutdown -r now' "$doc" | head -n 1 | cut -d: -f1)
 cmp2=$(grep -n 'cmp - \$OUT/inputs.sha256' "$doc" | tail -n 1 | cut -d: -f1)
 if [ -n "$sh1" ] && [ -n "$arm" ] && [ -n "$cmp2" ] && [ "$cmp2" -gt "$arm2" ] && [ "$sh1" -gt "$cmp2" ]; then ok "the inputs are compared again after the arm, and the reboot line comes last"; else bad "the plan lacks the second inputs check after the arm or the reboot comes before it"; fi
 if grep -Fq 'echo "keep_last 20" >>' "$doc"; then bad "the plan appends with a bare echo"; else ok "the append starts on a new line"; fi
+if grep -F 'echo "stop:' "$doc" | grep -F 'bectl activate' | grep -q .; then bad "a stop message of the plan names bectl activate"; else ok "no stop message of the plan names bectl activate"; fi
+if grep -F 'echo "stop: the inputs changed' "$doc" | grep -Fq 'disarm'; then ok "the post-arm stop message sends the reader to the disarm"; else bad "the post-arm stop message does not name the disarm"; fi
 early=$(sed -n 's/^EARLY_SECONDS=//p' "$d/out/kit/payloads/protection/rc.deadman" | head -n 1 | tr -d "\"'")
 run=$(sed -n 's/^deadman //p' "$P/payload.conf" | head -n 1)
 okv=1
