@@ -43,6 +43,10 @@ _X86_REG = re.compile(r"%(?:[xyz]mm\d+|mm\d|st(?:\(\d\))?)\b")
 _A64_REG = re.compile(r"(?<![\w.#])[vqdshbz](?:\d|[12]\d|3[01])(?!\w)")
 _A64_SYSREG = re.compile(r"\b(?:fpcr|fpsr)\b")
 _X86_MNEM = re.compile(r"^(?:f[a-z]+|emms|ldmxcsr|stmxcsr|vzero[a-z]+)$")
+# one instruction that saves or restores the floating-point state is state handling, not floating-point code
+_X86_STATE_MNEM = re.compile(r"^(?:fxsave\w*|fxrstor\w*|fnsave|frstor|fnstenv|fldenv|fnstcw|fldcw|fnstsw|stmxcsr|ldmxcsr)$")
+# the disassembler's note of the symbol an address belongs to, <name+0x8>: a name is not a register
+_SYMBOL_NOTE = re.compile(r"<[^>]*>")
 
 _INSN = re.compile(r"^\s*([0-9a-f]+):(.*)$")
 _LABEL = re.compile(r"^([0-9a-f]+) <(.+)>:$")
@@ -109,8 +113,9 @@ def object_arch(text):
 
 
 def is_fp(arch, mnem, ops):
+    ops = _SYMBOL_NOTE.sub("", ops)
     if arch == ARCH_X86_64:
-        return bool(_X86_MNEM.match(mnem) or _X86_REG.search(ops))
+        return bool((_X86_MNEM.match(mnem) and not _X86_STATE_MNEM.match(mnem)) or _X86_REG.search(ops))
     return bool(_A64_REG.search(ops) or _A64_SYSREG.search(ops))
 
 
@@ -388,7 +393,13 @@ def index_names(obj):
         obj.by_name.setdefault(f.name, []).append(f)
 
 
+def objdump_path(path):
+    """A relative path that starts with a dash is not an option for objdump."""
+    return "./" + path if path.startswith("-") else path
+
+
 def read_object(path):
+    path = objdump_path(path)
     text = run_objdump(["-d", path])
     obj = parse_disassembly(path, text)
     index_names(obj)
