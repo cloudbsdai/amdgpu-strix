@@ -52,7 +52,13 @@ every floating-point function is listed with a status:
 .It Li ok
 a function that other code in the objects calls directly;
 .It Li indirect
-a function whose address is taken: its callers are not known;
+a function whose address is taken in the same object that defines it (an
+address another object takes, for example in a table, is not seen, and the
+function is listed
+.Li ok
+or
+.Li root
+as its direct callers say): its callers are not known;
 .It Li root
 a function nothing in the objects calls.
 .El
@@ -102,6 +108,13 @@ and is not counted as a violation.
 An entry whose object was scanned and that waived nothing is named on standard
 error as a note: remove the entry if the call is gone, correct it if the call
 still exists (a misspelt name, or a function that moved to another object).
+The list records the calls it waived, not the functions that
+.Fl -all
+shows as
+.Li indirect
+or
+.Li root
+(there are far more of those than entries).
 An entry is about the source of the call, so the same file serves the amd64 and
 arm64 scans and a note on one architecture only is expected.
 Lines that start with

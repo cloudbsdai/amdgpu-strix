@@ -91,6 +91,10 @@ seen = sorted(c.value for n in ast.walk(probe) if isinstance(n, ast.Compare)
               for o in [n.left] + n.comparators for c in ast.walk(o) if isinstance(c, ast.Constant) and c.value in KIND_TEXTS)
 check("the comparison check sees tuples and ignores other literals", seen, ["jump", "ret", "tail"])
 check("no comparison in dcfp_scan.py names a kind by its text", bare, [])
+check("a symbol note in the operands is not a register", (S.is_fp(S.ARCH_AARCH64, "bl", "0x30 <s0>"), S.is_fp(S.ARCH_AARCH64, "cbnz", "w9, 0x8 <s0+0x8>"), S.is_fp(S.ARCH_AARCH64, "fmul", "s0, s1, s2")), (False, False, True))
+STATE_MNEMS = ("fxsave", "fxsave64", "fxrstor", "fxrstor64", "fnsave", "frstor", "fnstenv", "fldenv", "fnstcw", "fldcw", "fnstsw", "stmxcsr", "ldmxcsr", "xsave", "xrstor")
+check("saving or loading the floating-point state is not floating-point code", [m for m in STATE_MNEMS if S.is_fp(S.ARCH_X86_64, m, "(%rax)")], [])
+check("an operation on floating-point data still is", [S.is_fp(S.ARCH_X86_64, m, o) for m, o in (("fadd", "%st(1)"), ("faddp", "%st, %st(1)"), ("addss", "%xmm0, %xmm1"), ("emms", ""))], [True, True, True, True])
 check("a call classifies as the call constant and a ret as the ret constant", (S.classify(S.ARCH_X86_64, "callq", "0x10 <f>")[0], S.classify(S.ARCH_X86_64, "retq", "")[0]), (S.INSN_CALL, S.INSN_RET))
 
 JMP_FIELD = 0x40 + RELOC_FIELD_OFFSET

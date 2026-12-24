@@ -137,6 +137,27 @@ if cc aarch64 "$o/fp.o" "$here/fixtures/dcfp/fp.c" && cc aarch64 "$o/r.o" "$here
 	"$tool" "$o" > "$d/regname.txt" 2>&1; r=$?
 	if [ "$r" -eq 2 ] && grep -Eq " caller_s0 +dc_scale_int " "$d/regname.txt"; then ok "arm64 a call to a function named s0 does not hide the unguarded call next to it"; else bad "arm64 register-like name (exit $r): $(cat "$d/regname.txt")"; fi
 else bad "arm64 compile regname.c"; fi
+for rn in regname_static:caller_static_s0 regname_loop:caller_loop_s0; do
+	src=${rn%%:*}; fn=${rn#*:}; o=$d/$src; mkdir -p "$o"
+	if cc aarch64 "$o/fp.o" "$here/fixtures/dcfp/fp.c" && cc aarch64 "$o/r.o" "$here/fixtures/dcfp/$src.c" -mgeneral-regs-only; then
+		"$tool" "$o" > "$d/$src.txt" 2>&1; r=$?
+		if [ "$r" -eq 2 ] && grep -Eq " $fn +dc_scale_int " "$d/$src.txt"; then ok "arm64 $src: a symbol named s0 in the operands does not hide the unguarded call"; else bad "arm64 $src (exit $r): $(head -3 "$d/$src.txt")"; fi
+	else bad "arm64 compile $src.c"; fi
+done
+# saving the floating-point state is not floating-point code
+o=$d/statesave; mkdir -p "$o"
+if cc x86_64 "$o/fp.o" "$here/fixtures/dcfp/fp.c" && cc x86_64 "$o/s.o" "$here/fixtures/dcfp/statesave.c" -mno-sse -mno-mmx -msoft-float; then
+	"$tool" "$o" > "$d/statesave.txt" 2>&1; r=$?
+	if [ "$r" -eq 2 ] && grep -Eq " caller_state +dc_scale_int " "$d/statesave.txt"; then ok "amd64 an integer object with one fxsave still reports its unguarded call"; else bad "amd64 fxsave (exit $r): $(head -3 "$d/statesave.txt")"; fi
+else bad "amd64 compile statesave.c"; fi
+# a relative directory whose name starts with a dash is a path for objdump too
+mkdir -p "$d/dashcwd/--json"
+cc x86_64 "$d/dashcwd/--json/fp.o" "$here/fixtures/dcfp/fp.c" && cc x86_64 "$d/dashcwd/--json/caller.o" "$here/fixtures/dcfp/caller.c" -mno-sse -mno-mmx -msoft-float || bad "compile the dash-directory objects"
+(cd "$d/dashcwd" && "$tool" -- --json > "$d/dash.txt" 2>&1); r=$?
+if [ "$r" -eq 2 ] && grep -q " dc_scale_int " "$d/dash.txt"; then ok "a relative directory called --json is read as a path"; else bad "directory --json (exit $r): $(head -2 "$d/dash.txt")"; fi
+# the manual says what indirect sees and what the audited list records
+if tr '\n' ' ' < "$root/man/dcfpcheck.8" | grep -q "same object that defines it"; then ok "the manual says indirect sees only addresses taken in the same object"; else bad "the manual does not limit indirect to the same object"; fi
+if tr '\n' ' ' < "$root/man/dcfpcheck.8" | grep -q "records the calls it waived"; then ok "the manual says what the audited list records"; else bad "the manual does not say what the audited list records"; fi
 # two objects with one file name cannot be told apart by an audit entry: refused
 mkdir -p "$d/dup/a" "$d/dup/b"
 cc x86_64 "$d/dup/a/fp.o" "$here/fixtures/dcfp/fp.c" && cc x86_64 "$d/dup/a/caller.o" "$here/fixtures/dcfp/caller.c" -mno-sse -mno-mmx -msoft-float && cp "$d/dup/a/caller.o" "$d/dup/b/" || bad "compile the duplicate-name objects"
