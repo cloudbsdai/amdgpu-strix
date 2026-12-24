@@ -63,7 +63,7 @@ Why the plan has the shape it has (points of the readers of an earlier plan, eac
 - **The kernel is the running one.** The clone is a clone of `cloudbsd-base`: it boots the kernel that is running (ident AMP001), and the modules and
   the prebuilt index are made for `uname -K` and `uname -i` by the kit's prefetch (`strix-amdgpu build`); no kernel is installed.
 - **No `/var/tmp` and no `/var/log` for the payload.** Both are datasets of their own, outside the boot environment. The payload's data is in
-  `/usr/local/share/testboot/payload/data` and the results are under `/var/db/testboot` of the clone; `/var/log/messages` is only read, for the
+  `/usr/local/share/testboot/payload/data` and the results are written to `/var/db/testboot`, the shared state dataset of the machine (not a directory of the clone); `/var/log/messages` is only read, for the
   hook's lines, and the lines are scoped to each event by comparing the lines before and after it.
 - **`/etc/rc` has no `/usr/local` in its PATH:** the steps call `/usr/local/sbin/gpufw`, and the kit's own steps call the tool by full path.
 - **The hook's lock.** After the event the steps wait for the hook to release its lock (`hook-idle`, up to 120 s) before the next command loads
@@ -121,7 +121,7 @@ It is covered by tests and stays open for a boot of an installed environment.
 
 The rows `hook-before-rc` and `hook-after-rc` detach and attach the vgapci of the RX 7600, so it must not be the console or the framebuffer in use. Read now: `kern.console` is
 `ttyv0,ttyu0,gdb` (the vt console and the serial line), `/var/run/dmesg.boot` says `VT(efifb): resolution 1024x768` and `Dual Console: Video Primary,
-Serial Secondary`, and the three display devices are vgapci0 (the RX 7600, 1002:7480, children drmn0), vgapci1 (the NVIDIA card) and vgapci2 (the
+Serial Secondary`, and the three display devices are vgapci0 (the RX 7600, 1002:7480, no driver attached: amdgpu is not loaded), vgapci1 (the NVIDIA card) and vgapci2 (the
 BMC's ASPEED VGA, 1a03:2000), whose 16 MB BAR at 0x20000000 is the framebuffer of a 1024x768 firmware console; the RX 7600's BARs start at
 0x300000000000. (On 2026-12-15 an HDMI display was connected to the RX 7600 and `VT: Replacing driver "efifb" with new "drmfb"` moved the console to it when amdgpu loaded; that is the end of the test, not the state before it.) So the RX 7600 is neither console nor framebuffer here. On the day, read the same three things (and that `pciconf -lb` still lists
 those BARs); if the efifb base is a BAR of the RX 7600, or the console is not as above, the card is not detached: before the arm the two calls of `hook_cycle` in `docs/rx7600-boot/hook-steps.sh` are left out of the kit by hand (the file is
@@ -142,6 +142,8 @@ change, and is expected:
 
 ## Before arming (the person at the machine)
 
+**Do not arm before the BMC's address and power-cycle command are in the private record of this host and a status query has shown that they work.**
+
 The protection has not been proven in a real boot yet (`docs/protection.md` of the kit, state 2026-12-24): somebody must be able to power cycle the
 machine, now and for the whole run.
 
@@ -150,6 +152,9 @@ machine, now and for the whole run.
 - [ ] `cat KIT/COMMIT` is df30e6246b27ac7a57216c098311c718b9059bad and the checksum lists above are clean (KIT is `$OUT/kit`).
 - [ ] `/boot/loader.conf.local` does not exist; `dumpon -l` says `gpt/dump0`; `bectl list` shows `cloudbsd-base` as `NR` and no line with `T`.
 - [ ] The package checkout is the pushed tip of agent/strix-gpufw-hook, clean, `make build` done, `make test` passed.
+- [ ] The BMC's address and the power-cycle command are in this host's record in the private inventory (put them there first if the record does not hold them), a status query of the BMC has been run and answered, and the record is open. No address or host name goes into this repository.
+- [ ] `mv -n $OUT/fwroot $OUT/fwroot.old` (a trial fetch left it there; the Commands stop at their own guard while `$OUT/fwroot` or `$OUT/modules` exists; if `fwroot.old` is there already, move that away first).
+- [ ] Keep the recovery text that `testboot arm` prints at its end: the kit directory has no `docs/`, and that text has the real names.
 - [ ] No monitor is needed; if one is connected to the card the panel row can say `lit`.
 
 Commands. Run them as a script (`sh -e plan-commands.sh`, the block up to the `arm` line saved to a file); every guard message ends with `stop:` and what to do. Every `doas`
@@ -158,18 +163,18 @@ line needs root, the others do not (`build` and `fetch` write only under `$OUT`)
     OUT=$HOME/work/gpu/tmp/strix-rx7600-boot       # the directory the kit was made in
     CHK=/path/to/checkout                          # edit this: the clean, built checkout of the pushed tip
     K=$OUT/kit/tools/testboot
+    doas /bin/sh $K check -P strix-protected || { echo "stop: testboot check failed, read it"; exit 1; }   # ten lines, all ok: read all ten before anything else runs
     [ -x "$CHK/build/stage/usr/local/sbin/gpufw" ] || { echo "stop: CHK=$CHK is not the built checkout, set CHK and run again from the top"; exit 1; }
     doas test -f /var/db/testboot/testboot.conf || { echo "stop: the kit has no testboot.conf, ask"; exit 1; }
     ! doas grep -q '^keep_last' /var/db/testboot/testboot.conf || { echo "stop: keep_last is already set in testboot.conf, note its value and ask"; exit 1; }
 
     [ ! -e "$OUT/modules" ] && [ ! -e "$OUT/fwroot" ] || { echo "stop: $OUT/modules or $OUT/fwroot is left from an earlier run, move it away"; exit 1; }
-    doas /bin/sh $K check -P strix-protected                          # ten lines, all ok (done once: all ten were ok on 2026-12-24)
     mkdir -p $OUT/tmp && TMPDIR=$OUT/tmp $CHK/build/stage/usr/local/sbin/strix-amdgpu --out $OUT/modules build     # the modules for the running kernel, once
     $CHK/build/stage/usr/local/sbin/gpufw --root $OUT/fwroot --id 1002:7480 --fetch-limit stall fetch              # the firmware, once (13 files, checked)
-    (cd $OUT && find modules fwroot -type f | sort | xargs sha256 > $OUT/inputs.sha256)                             # what the arm will copy
+    (cd $OUT && find modules fwroot -type f | sort | xargs sha256 > $OUT/inputs.sha256) && [ -s $OUT/inputs.sha256 ] || { echo "stop: inputs.sha256 was not written or is empty"; exit 1; }   # what the arm will copy
     bectl list > $OUT/bectl-before.txt; bectl list -H | cut -f1 | sort > $OUT/bectl-names-before.txt
     doas sh -c 'printf "\nkeep_last 20\n" >> /var/db/testboot/testboot.conf' && doas /bin/sh $K values     # keep_last 20: nothing is destroyed on the return
-    (cd $OUT && find modules fwroot -type f | sort | xargs sha256 | cmp - $OUT/inputs.sha256)         # nothing changed since the build and the fetch
+    (cd $OUT && find modules fwroot -type f | sort | xargs sha256 | cmp - $OUT/inputs.sha256) || { echo "stop: the inputs changed since the build and the fetch, do not arm"; exit 1; }   # nothing changed since the build and the fetch
     doas /bin/sh $K arm -P strix-protected -s $CHK -D mods=$OUT/modules -D fw=$OUT/fwroot/amdgpu --dry-run   # everything up to the one-shot, then removes what it made
     doas /bin/sh $K arm -P strix-protected -s $CHK -D mods=$OUT/modules -D fw=$OUT/fwroot/amdgpu             # prints the arm id; bectl list shows T on the new BE and NR on cloudbsd-base
     (cd $OUT && find modules fwroot -type f | sort | xargs sha256 | cmp - $OUT/inputs.sha256) || { echo "stop: the inputs changed during the arm: disarm (below), then the Undo"; exit 1; }   # again, after the arm
@@ -188,9 +193,11 @@ next reboot would still run the test); `ARMID` is the id the arm printed:
 
     OUT=$HOME/work/gpu/tmp/strix-rx7600-boot
     BE=strix-amdgpu-test-NAME     # edit this: the environment that `bectl list` shows with T
-    doas bectl activate -T $BE
-    bectl list                                                   # no T on any line
-    doas /bin/sh $OUT/kit/tools/testboot clear ARMID --yes
+    ARMID=ARM-ID-PRINTED-BY-THE-ARM     # edit this: the id the arm printed (testboot status shows it)
+    [ "$BE" != strix-amdgpu-test-NAME ] && [ "$ARMID" != ARM-ID-PRINTED-BY-THE-ARM ] || { echo "stop: BE and ARMID are not edited"; exit 1; }
+    doas bectl activate -T "$BE" || { echo "stop: bectl activate -T failed, the one-shot is still armed: do not reboot, ask"; exit 1; }
+    bectl list -H | cut -f2 | grep -q 'T' && { echo "stop: a T is still set on an environment (bectl list), do not reboot, ask"; exit 1; }
+    doas /bin/sh "$OUT/kit/tools/testboot" clear "$ARMID" --yes || { echo "stop: testboot clear failed, read testboot status"; exit 1; }
 
 Undo, in a new shell after the run is read, and also when the run is stopped or fails at any line from the `keep_last` line on:
 
@@ -222,7 +229,7 @@ the files of `results/ARMID` (and `kit.sha256`, `own.sha256`); a passed boot on 
 | `hook-after-rc`, `hook-idle`, `hook-event-record` | amdgpu loaded within 300 s of the event, the hook's lock released within 120 s after it; the hook's line says `rc-done=yes`, with vendor 0x1002, device 0x7480 and class 0x030000 |
 | `hook-verify` | `gpufw verify` exit 0 (the files are the pinned ones) |
 | `loader-conf`, `dcdebugmask`, `tunables-kenv`, `amdgpu-load`, `load-order` | pass (the kit's own checks of the load); for `amdgpu-load` the row must be `pass` and its text must say `strix-amdgpu load rc 0`: a `pass` with any other rc is a failure, read by the person judging the run (the kit passes the row when the module is listed whatever `load` returned, and the kit is a fixed revision) |
-| `rc-repair`, `rc-mark`, `rc-no-lock` | the removed file is back with its hash, the rc script's attach exited 0, the mark exists, no lock is left |
+| `rc-repair`, `rc-mark`, `rc-no-lock` | read the row `boot-guard` and `boot-guard.txt` first: a guard that exists before `rc-repair` makes the rc script do nothing, so with `boot-guard` `none` or `nodisplay` (guard removed: the expected state with no monitor) `rc-repair` must pass; with `unconfirmed` the rc script does nothing, `rc-repair` fails because of the guard and not the hook, and that is recorded as not evaluated, with the guard text. Then: the removed file is back with its hash, the rc script's attach exited 0, the mark exists, no lock is left |
 | `panel` | `lit`, or `unconfirmed`/`nodisplay` with no monitor; **`dark` fails** |
 | `ip-errors` | 0 lines (an `*ERROR*` line from an IP block fails) |
 | `bars-0x10de`, `bars-0x1002` | the NVIDIA card's BARs unchanged; the AMD card's recorded |
@@ -240,7 +247,7 @@ Everything below is automatic or one command; the safe environment `cloudbsd-bas
 - A hang is ended by the protection (the loader's panic tunables, the supervisor, the early dead-man, the software watchdog) and by the kit's dead-man
   (30 minutes), each into `cloudbsd-base`.
 - By hand, in this order: `bectl activate cloudbsd-base` and `shutdown -r now`; the loader menu (key 8) picks any boot environment; the BMC power
-  cycle; `docs/recovery.md` of the kit has the console steps; `testboot status` shows what the kit thinks is pending.
+  cycle; `docs/recovery.md` of the testboot repository (`/home/mlapointe/work/gpu/testboot`, at the kit's commit df30e62) has the console steps (the arm prints the same text with the real names; keep it); `testboot status` shows what the kit thinks is pending.
 - After the boot: `bectl list` shows `cloudbsd-base` as `NR` and the test environment neither active nor running, `sysctl kern.bootfile` is the
   normal kernel, and the normal system has no strix files or settings (the grep above). The kit's verifier removes old test environments beyond
   `keep_last`; a finished run's results are under `results/ARMID` in the kit's state directory `/var/db/testboot/results/ARMID` (mode 0700, root) and as a copy in `~/work/testboot-results/ARMID`, readable
