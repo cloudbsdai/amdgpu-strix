@@ -207,6 +207,10 @@ with tempfile.TemporaryDirectory() as t:
     rc, out, err = run(["--manifest", FIXTURE_MANIFEST, "--config", two, "--set", "strix", "--json", "--root", os.path.join(t, "r15"), "fetch"])
     check("an IPv6-only host: the run still succeeds after the flag failed", rc, G.EXIT_OK)
     check("an IPv6-only host: every file was fetched", out.count('"action": "placed"'), FAILING_FILES)
+    calls6 = open(v6log).read().splitlines()
+    check("an IPv6-only host: the IPv4 flag was tried and failed", any(" -4 " in " %s " % l for l in calls6), True)
+    check("an IPv6-only host: the transfers after the failed flag go back to no flag", " -4 " in " %s " % calls6[-1], False)
+    check("an IPv6-only host: the flag is dropped when that works", G.IPV4_ONLY, [])
     del G.IPV4_ONLY[:]
     G.FETCH_PROGRAM_ABSOLUTE = program
     conf = os.path.join(t, "seven.conf")

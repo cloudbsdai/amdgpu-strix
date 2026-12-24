@@ -441,6 +441,11 @@ def run_fetcher(args, url, dest, cap):
     started = time.monotonic()
     st = run_command(base + IPV4_ONLY + tail, args, dest, cap)
     waited = time.monotonic() - started >= args.cfg[KNOB_TIMEOUT]
+    if IPV4_ONLY and st == 1:   # an IPv6-only host: IPv4 was not the way after all; ask without the flag
+        st = run_command(base + tail, args, dest, cap)
+        if st == 0:
+            del IPV4_ONLY[:]
+        return st
     if IPV4_ONLY or not waited:
         return st
     if st == 0:   # fetch(1) tried IPv6, waited, and fell back to IPv4 by itself: the next file asks for IPv4 from the start

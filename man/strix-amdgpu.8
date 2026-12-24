@@ -150,7 +150,9 @@ or after devctl attach).
 devd also works through the attach events the kernel queued during boot, before
 the network and the rc script: the hook does nothing while
 .Va strix_amdgpu_enable
-is off, and nothing until the rc script's
+is off (read as rc does: rc.conf, rc.conf.local, then
+rc.conf.d/strix_amdgpu in /etc and /usr/local/etc,
+as a file or as a directory of files), and nothing until the rc script's
 .Cm attach
 has ended in this boot (it leaves
 .Pa /var/run/strix_amdgpu.boot-done ) ;

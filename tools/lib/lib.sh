@@ -426,6 +426,7 @@ rollback() {
 	done
 	say "install failed part way; every change was undone" >&2
 }
+BOOT_MARK=   # set by attach: the cleanup then leaves the boot-done mark, win or lose
 cleanup() {
 	_rc=$?
 	trap - EXIT INT TERM HUP
@@ -435,6 +436,7 @@ cleanup() {
 	fi
 	lock_drop
 	[ -n "$WORK" ] && [ -d "$WORK" ] && rm -rf "$WORK"
+	[ -z "$BOOT_MARK" ] || { mkdir -p "${BOOT_DONE%/*}" 2>/dev/null && : > "$BOOT_DONE"; }
 	exit $_rc
 }
 ERR_MSG= ERR_NEXT=

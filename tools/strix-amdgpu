@@ -595,15 +595,14 @@ cmd_load() {
 	esac
 }
 
-boot_done() { mkdir -p "${BOOT_DONE%/*}" 2>/dev/null && : > "$BOOT_DONE"; }
 cmd_attach() { # boot: verify the device's firmware (fetching what is wrong, if the network is up), then load
 	FETCHFLAG=1
-	[ -n "$DRYRUN" ] || trap boot_done EXIT   # the hook leaves a boot to this command: it may act once this has ended, win or lose
+	[ -n "$DRYRUN" ] || BOOT_MARK=1   # the hook leaves a boot to this command: the cleanup leaves the mark when it has ended, win or lose
 	cmd_load
 }
 # rc_enabled: strix_amdgpu_enable as the rc system reads it (rc.conf, rc.conf.local, then rc.conf.d), off when unset
 rc_enabled() {
-	_rv=$(for _rf in "$R/etc/rc.conf" "$R/etc/rc.conf.local" "$RCCONF"; do
+	_rv=$(for _rf in "$R/etc/rc.conf" "$R/etc/rc.conf.local" "$RCCONF" "$RCCONF"/* "$R/usr/local/etc/rc.conf.d/strix_amdgpu" "$R/usr/local/etc/rc.conf.d/strix_amdgpu"/*; do
 		[ -f "$_rf" ] && sed -n "s/^[[:space:]]*strix_amdgpu_enable=[\"']\{0,1\}\([A-Za-z0-9]*\).*/\1/p" "$_rf"
 	done | tail -n 1)
 	case $(printf '%s' "$_rv" | tr 'A-Z' 'a-z') in yes|true|on|1) return 0 ;; *) return 1 ;; esac

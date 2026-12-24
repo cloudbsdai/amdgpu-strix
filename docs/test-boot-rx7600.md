@@ -89,8 +89,12 @@ Everything runs under one scratch directory that belongs to the operator, never 
 6. **Arm the one-shot BE.** The name says what it tests: `BE=amdgpu-rx7600-test-$DATE-1`.
 
        testbootctl arm --src <kernel source tree> --be $BE --kernel amdgpu-rx7600 --kernconf GENERIC --objdir <objdir> \
-           --rc-script $OUT/amdgpu_rx7600_test --sysrc strix_amdgpu_enable=NO
+           --rc-script $OUT/amdgpu_rx7600_test --sysrc strix_amdgpu_enable=YES
 
+   The package's own rc script is **enabled** in the test BE: that is the path a user has. At the boot of the BE the package
+   files are in place but nothing is installed yet (no module, no state), so the boot attach refuses ("not installed"),
+   and it leaves the boot-done mark all the same. With the rc variable off the rc script would never run attach, no mark
+   would be made and the hook would ignore every event, so the plan would stop at step 05 with a false finding.
    `arm` clones the normal BE into `$BE`, installs the kernel as `/boot/amdgpu-rx7600`, installs the rc script into
    `/usr/local/etc/rc.d`, sets rc.conf, and activates `$BE` for the next boot only (`bectl activate -t`).
 
@@ -112,7 +116,8 @@ Everything runs under one scratch directory that belongs to the operator, never 
        doas bectl umount $BE
 
    The files of `payloads/protection` belong to the testboot kit repository, which lands them; this plan names them and
-   does not copy or edit them. **Do not arm until the kit's repository has them** and `prot_precheck` passes.
+   does not copy or edit them. The protection payload is on the testboot repository's branch `agent/2433-protection-payload` (commit 4441779) and is
+   being reviewed. **Do not arm until it has landed** and `prot_precheck` passes.
    (`$OUT/prot.sh` only defines `die`, which the kit's functions call, and runs the function it is given; the kit's files are
    not copied or edited.) With the protection staged, a panic, a hung shutdown or a boot that never reaches the script ends in
    a reboot into the normal BE: the loader file sets the panic tunables, the supervisor starts the early dead-man before
@@ -184,7 +189,8 @@ reaches the script). A stopped run is a finding; it is never retried by the scri
     	mkdir -m 700 "$R" || return 1
     	{ date -u; uname -a; bectl list; kldstat; pciconf -lv; sysctl kern.bootfile kern.ident; dumpon -l; } > "$R/00-context.out" 2>&1
     	# what devd and the rc script did before this script: the hook's own lines, the order, the mark
-    	grep -E 'devd|strix-amdgpu|strix_amdgpu' /var/log/messages > "$R/00-boot-events.out" 2>&1
+    	# devd starts before syslogd: the hook's line for the boot-time event is in the kernel message buffer, the later ones in the log
+    	{ dmesg -a; cat /var/log/messages; } 2>&1 | grep -E 'devd|strix-amdgpu|strix_amdgpu' > "$R/00-boot-events.out"
     	ls -lT $DONE > "$R/00-boot-done.out" 2>&1
     	step 01-check $SA check || { stop_at 01-check; return 1; }
     	n=0
@@ -201,7 +207,7 @@ reaches the script). A stopped run is a finding; it is never retried by the scri
     	grep -q '^attach' /usr/local/etc/devd/strix-amdgpu.conf && echo "rule ok" >> "$R/04-card.out"
     	step 04-devd-attach sh -c "devctl detach $CARD && devctl attach $CARD" || { stop_at 04-devd-attach; return 1; }
     	wait_loaded; step 05-loaded kldstat -m amdgpu || { stop_at 05-loaded; return 1; }
-    	grep -E 'strix-amdgpu' /var/log/messages > "$R/05-hook-event.out" 2>&1
+    	{ dmesg -a; cat /var/log/messages; } 2>&1 | grep -E 'strix-amdgpu' > "$R/05-hook-event.out"
     	step 06-load-again $SA load || { stop_at 06-load-again; return 1; }
     	step 07-rc-attach service strix_amdgpu onestart || { stop_at 07-rc-attach; return 1; }
     	printf 'X' >> $FW/gc_11_0_2_pfp.bin
@@ -220,18 +226,22 @@ exercises the repair path of an attach with the driver already loaded (verify, f
 
 ## What each step must show
 
+Each step covers one of three paths, named in its row: **boot** (the package's rc script attach at boot, and the hook's
+event before it), **hook** (devd's attach event of vgapci after the rc script has ended, the driver not loaded) and
+**loaded** (the driver already loaded: a second load or a second card).
+
 | Step | Expected |
 |---|---|
 | 00 context | the test kernel, the armed BE running (flag R), the dump device set |
-| 00 boot events | the hook line for the event that devd worked through at boot: `rc-done=no` and "the rc script has not finished in this boot", no kldload; devd started before the rc script of the package, which ends with the mark file |
+| 00 boot events (boot) | the hook line for the event that devd worked through at boot: `rc-done=no` and "the rc script has not finished in this boot", no kldload; devd started before the rc script of the package, whose boot attach refused "not installed" (nothing is installed in the BE yet) and ended with the mark file |
 | 01 check | exit 0, the RX 7600 found as a test target |
 | 02 install | exit 0 within three runs (each run keeps what the one before fetched): "using the prebuilt modules ... sha256 verified" (no source build), the firmware fetched by gpufw and verified, the state written |
 | 03 verify | exit 0, every file listed `placed` or `present` with its pinned hash |
-| 04 devd attach | exit 0, the rule in place, a hook line with `rc-done=yes` and the vendor, device and class of the card, the removed file back with its pinned hash |
-| 05 loaded | amdgpu is in `kldstat` within the wait |
-| 06 load again | exit 0, "amdgpu is already loaded", the panel answer (`nodisplay` or a "cannot tell"), nothing loaded twice, the boot guard file unchanged or absent |
-| 07 rc attach | exit 0, the same through the real rc script |
-| 08 attach, one file corrupt | exit 0: verify, one fetch, verify, the panel check; the file is back with its pinned hash |
+| 04 devd attach (hook) | exit 0, the rule in place, a hook line with `rc-done=yes` and the vendor, device and class of the card, the removed file back with its pinned hash |
+| 05 loaded (hook) | amdgpu is in `kldstat` within the wait |
+| 06 load again (loaded) | exit 0, "amdgpu is already loaded", the panel answer (`nodisplay` or a "cannot tell"), nothing loaded twice, the boot guard file unchanged or absent |
+| 07 rc attach (loaded) | exit 0, the same through the real rc script: an attach that finds the driver loaded |
+| 08 attach, one file corrupt (loaded) | exit 0: verify, one fetch, verify, the panel check; the file is back with its pinned hash |
 | 09 uninstall dry run | lists the fetched firmware files among those it would remove; no staging directory is left by the install |
 | 99 final | `/dev/dri` has the card's nodes; dmesg has no panic and no firmware refusal |
 
