@@ -94,12 +94,18 @@ tune_check() {
 }
 # tune_first CHIP: "NAME VALUE" lines, the first-light values
 tune_first() { awk -v c="$1" '$1=="first" && $2==c {print $3, $4}' "$TUNABLES"; }
-# tune_table_ok: the table itself is well formed and every first-light value passes it
+# tune_table_ok: 3 for a missing chip profile, 1 for an invalid table, 0 for a complete table
 tune_table_ok() {
 	[ -r "$TUNABLES" ] || { TUNE_WHY="tunables table missing at $TUNABLES"; return 1; }
 	rt_table_ok || return 1
 	for _c in $(tbl_chips); do
-		tune_first "$_c" | while read -r _n _v; do tune_check "$_n" "$_v" || { echo "$TUNE_WHY" >&2; exit 1; }; done || { TUNE_WHY="first-light value for $_c fails the table"; return 1; }
+		_first_rows=$(tune_first "$_c")
+		[ -n "$_first_rows" ] || { TUNE_WHY="chip $_c has no row for first-light values"; return 3; }
+		while read -r _n _v; do
+			tune_check "$_n" "$_v" || { TUNE_WHY="first-light value for $_c fails the table: $TUNE_WHY"; return 1; }
+		done <<ROWS
+$_first_rows
+ROWS
 	done
 }
 # Runtime settings: "runtime NAME range LO HI default D" rows in the same table, each with a

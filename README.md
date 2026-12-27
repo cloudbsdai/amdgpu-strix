@@ -108,8 +108,8 @@ to run the installer again.
 |---|---|
 | `install.sh` | the one-line installer served with each release |
 | `tools/` | the `strix-amdgpu` tool and its providers, the release builder, preflight, and the checking helpers (symbol and object checks for a built module, build-log summaries, delta scans); see `tools/README.md` |
-| `overlay/` | the drm-kmod patch series the module build applies (`patches/`, `series`) and the port pin bump (`drm_v6.12.110_2`) with how to apply it |
-| `firmware/` | the device and firmware manifest (written by `tools/gen-manifest.sh`; hashes only, firmware itself is never stored here), the public key the prebuilt index is verified with (`prebuilt.pub`), the build pins, the loader-settings table and the panel-check patterns |
+| `overlay/` | the drm-kmod patch series, including the DCN 4.0.1 floating-point guard, and the port pin bump (`drm_v6.12.110_2`) with how to apply it |
+| `firmware/` | the device and firmware manifest, the corresponding gpufw JSON, family-table inputs and generated output, the public key the prebuilt index is verified with (`prebuilt.pub`), the build pins, the loader-settings table and the panel-check patterns |
 | `devd/`, `rc.d/` | the devd rule and the rc script the installer puts in place |
 | `man/` | `strix-amdgpu(8)` |
 | `tests/` | positive and negative tests for every tool; `make test` runs them all |

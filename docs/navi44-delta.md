@@ -85,3 +85,23 @@ The GPL-only `amdgpu/cyan_skillfish_reg_init.c` was identified from its
 licence line and left unread. The stable candidates above use release-log
 descriptions. The first-load procedure is in
 [the protected boot plan](test-boot-navi44.md).
+
+## First-light loader mask
+
+Use `compat.linuxkpi.amdgpu_dcdebugmask=0xc10` for DCN 4.0.1. The pinned
+`drm_v6.12.110_2` defines the bits in the MIT-licensed
+`drivers/gpu/drm/amd/include/amd_shared.h` and reads them in the MIT-licensed
+`drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c`.
+
+- `DC_DISABLE_PSR` (`0x10`) gates the PSR feature switch at line 5077.
+  DCN 4.0.1 normally enables PSR there. The bit keeps both PSR v1 and
+  selective update out of the first modeset and scanout.
+- `DC_DISABLE_REPLAY` (`0x400`) gates the separate Replay feature switch at
+  line 5098. DCN 4.0.1 can take the feature-mask fallback there. The bit
+  keeps Replay out of the same first-load check.
+- `DC_DISABLE_IPS` (`0x800`) sets `DMUB_IPS_DISABLE_ALL` in
+  `amdgpu_dm_init` at line 2028. The default helper at line 1896 enables
+  IPS for DCN 4.0.1. The override keeps display idle power transitions out
+  of the first attach and modeset.
+
+The profile leaves runtime PCI power management at the driver default.

@@ -240,10 +240,8 @@ kmod_names() {
 	done
 	for _x in $KMOD_NAMES; do [ -f "$KMOD_DIR/$_x.ko" ] && [ ! -L "$KMOD_DIR/$_x.ko" ] || die 1 "module $_x.ko is missing from the build" "run again"; done
 }
-# tunables_prepare: validate the table, the chip's first-light values and any --tune override,
-# all against the one accepted-values table, and render the loader file into $WORK.
+# tunables_prepare: validate --tune overrides and render the loader file into $WORK.
 tunables_prepare() {
-	tune_table_ok || die 1 "the tunables table is broken: $TUNE_WHY" "reinstall the package"
 	for _o in $TUNES; do tune_check "${_o%%=*}" "${_o#*=}" || die 2 "--tune refused: $TUNE_WHY" "strix-amdgpu tunables   shows each knob and what it accepts"; done
 	[ -n "$WORK" ] || mkwork
 	{
@@ -312,6 +310,7 @@ dir_allowed() {
 # ---- commands --------------------------------------------------------
 cmd_install() {
 	man_check
+	tune_table_ok || die 1 "the tunables table is broken: $TUNE_WHY" "reinstall the package"
 	if [ -z "$DRYRUN" ]; then need_root; fi
 	if [ -z "$FILESONLY" ]; then gate_hardware; fi
 	[ -n "$DRYRUN" ] || lock_take
@@ -324,7 +323,7 @@ cmd_install() {
 		kmod_names
 		fw_fetch_missing
 		if [ -n "$DRYRUN" ]; then
-			note "dry run: this is a Strix Point laptop ($HW_VENDOR:$HW_DEVICE)"
+			note "dry run: device $CHIP_NAME ($HW_VENDOR:$HW_DEVICE)"
 			note "dry run: module for $K_ARCH kernel $K_K ($K_IDENT): $KMOD_HOW, verified"
 			note "dry run: firmware ${FW_NEW:-(already in place)}: verified against the manifest ($(man_revision))"
 			note "dry run: loader tunables: $(grep -v "^#" "$WORK/loaderconf" | tr -d "\"" | tr "\n" " ")"
@@ -526,11 +525,10 @@ cmd_load() {
 
 cmd_tunables() {
 	man_check
-	tune_table_ok || die 1 "the tunables table is broken: $TUNE_WHY" "reinstall the package"
+	tune_table_ok || die "$?" "the tunables table is broken: $TUNE_WHY" "reinstall the package"
 	hw_resolve || die 3 "no supported GPU found, so there are no tunables to show" "run this on the supported laptop (strix-amdgpu check says what was found)"
 	_chip=$CHIP
 	chip_select "$_chip"
-	[ -n "$(tune_first "$_chip")" ] || die 3 "the tunables table has no row for $CHIP_NAME ($_chip)" "reinstall the package, or report that the table lacks this chip"
 	for _o in $TUNES; do tune_check "${_o%%=*}" "${_o#*=}" || die 2 "--tune refused: $TUNE_WHY" "strix-amdgpu tunables   shows each knob and what it accepts"; done
 	_eff=$(tune_effective "$_chip" "$TUNES")
 	for _n in $(rt_names); do rt_get "$_n"; done   # a bad setting is refused before any output

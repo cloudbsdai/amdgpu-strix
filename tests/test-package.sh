@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
 # test-package.sh [BUILDDIR]: positive and negative tests, all on mocks. Scratch is
 # BUILDDIR/tmp (never /tmp); nothing touches the real system. Not for root.
 set -u
@@ -292,6 +293,52 @@ t "installer: Navi 44 dry run identifies the test target" has "test target"
 t "installer: Navi 44 dry run leaves no files" same "$(nfiles "$ROOT")" 0
 run --json --test-device check
 t "Navi 44 check picks its own firmware set" has '"firmware_set":"navi44"'
+
+echo "== first-light loader profile for every package target"
+PACKAGE_SHARE=$STAGE/share/strix-amdgpu
+LOADER_PROFILE=boot/loader.conf.d/strix-amdgpu.conf
+DC_MASK=compat.linuxkpi.amdgpu_dcdebugmask
+for chip in $(awk '$1 == "chip" {print $2}' "$PACKAGE_SHARE/devices.manifest"); do
+	case $chip in
+	strix|navi44) mask=0xc10 ;;
+	navi33) mask=0x410 ;;
+	*) t "$chip has a tested first-light mask" false; continue ;;
+	esac
+	t "$chip has a first-light row in the package" awk -v chip="$chip" '
+		$1 == "first" && $2 == chip { found = 1 }
+		END { exit !found }
+	' "$PACKAGE_SHARE/tunables.table"
+	newroot; XENV="STRIX_PCI_FILE=$FX/pci-$chip.txt"
+	run --test-device --dry-run install
+	device_name=$(awk -v chip="$chip" '
+		$1 == "chip" { selected = ($2 == chip) }
+		selected && $1 == "name" { sub(/^[[:space:]]*name[[:space:]]+/, ""); print; exit }
+	' "$PACKAGE_SHARE/devices.manifest")
+	t "$chip dry-run install names the selected device" has "dry run: device $device_name"
+	run --test-device install
+	t "$chip installs with first-light defaults" rc 0
+	t "$chip loader profile contains the expected mask" grep -Fxq "$DC_MASK=\"$mask\"" "$ROOT/$LOADER_PROFILE"
+	run tunables
+	t "$chip tunables succeeds" rc 0
+	t "$chip tunables reports the expected mask" has "$DC_MASK = $mask"
+
+	cp_stage
+	awk -v chip="$chip" '$1 != "first" || $2 != chip' "$PACKAGE_SHARE/tunables.table" > "$T/st/usr/local/share/strix-amdgpu/tunables.table"
+	TOOL=$T/st/usr/local/sbin/strix-amdgpu
+	newroot; XENV="STRIX_PCI_FILE=$FX/pci-$chip.txt"
+	run --test-device install
+	t "$chip install refuses a missing first-light row" rc 1
+	t "$chip install explains the missing first-light row" has "chip $chip has no row for first-light values"
+	t "$chip refused install leaves no loader profile" absent "$ROOT/$LOADER_PROFILE"
+	t "$chip refused install leaves no payload files" same "$(nfiles "$ROOT")" 0
+	other_chip=strix
+	[ "$chip" != strix ] || other_chip=navi33
+	XENV="STRIX_PCI_FILE=$FX/pci-$other_chip.txt"
+	run tunables
+	t "$chip tunables refuses a missing first-light row" rc 3
+	t "$chip tunables explains the missing first-light row" has "chip $chip has no row for first-light values"
+	TOOL=$STAGE/sbin/strix-amdgpu
+done
 
 newroot; XENV="STRIX_PCI_FILE=$FX/pci-intel.txt"; run --test-device install
 t "an Intel GPU is refused even with --test-device (3)" rc 3

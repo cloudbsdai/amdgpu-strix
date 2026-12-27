@@ -1,10 +1,7 @@
 Overlay change for the base bump of drm-612-kmod to drm_v6.12.110_2.
 
-This belongs to the ports overlay repository (cloudbsd-ports-overlay), not to
-this one. It is reproduced here so the change travels with the findings that
-justify it.
-
-Apply it from the root of the overlay checkout:
+To update the drm-612-kmod port, apply the pin bump from the root of the
+ports overlay checkout:
 
     git apply drm-612-kmod-pin-bump.diff
 
@@ -26,9 +23,12 @@ drm-612-kmod-pin-bump.diff is the patch.
 The module build in this package does not use the port. It applies the same overlay patches
 itself, from `patches/`, in the order and for the architectures listed in `series` (one
 line per patch: file, strip level, `all` or a machine architecture such as `aarch64`). The
-four amdgpu patches apply everywhere; the three aarch64 patches turn on the display core's
-floating point code for arm64 and are applied only there. Each patch is checked with a dry
-run first; one that does not apply stops the build with its name.
+five patches for all architectures include four amdgpu port patches and
+`patch-dcn401-mcache-fp.diff`, which guards the call into DML2.1 mcache programming
+on DCN 4.0.1. The three aarch64-only patches enable display-core floating point
+and guard two more calls on arm64. The build dry-runs each patch first and reports
+its name if it fails. To replay the full series on both architectures with a local
+copy of the pinned archive, set `STRIX_TEST_DRM_ARCHIVE` to its path and run `make test`.
 
 The four amdgpu patch files carry short names here (`patch-amdgpu-*.diff`); they are the
 same patches as the port's `patch-drivers_gpu_drm_amd_amdgpu_*` files.

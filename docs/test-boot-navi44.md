@@ -23,9 +23,11 @@ one-shot boot environment, the recorder and the recovery paths.
    `1002:7590` before arming. Verify the spool with
    `gpufw --id 1002:7590 --root "$FWROOT" verify --dry-run --json`, with
    the candidate manifest selected and the files under `$FWROOT/amdgpu`.
-   Run the candidate installer dry run without the flag (exit 3 and a
-   `--test-device` hint), then with `--test-device` (exit 0, Navi 44 and
-   verified firmware). Keep the outputs. Require the final installed-tree
+   Run the release's `install.sh` with `STRIX_URL` pointing at the local
+   release directory and `STRIX_FW_URL="file://$FWROOT/amdgpu/@NAME@"`
+   pointing at the verified spool. Run the dry run without `--test-device`
+   (exit 3 and a flag hint), then with it (exit 0, Navi 44, verified firmware
+   and a first-light loader mask of `0xc10`). Keep the outputs. Require the final installed-tree
    `strix-amdgpu --test-device load --dry-run` check immediately before
    the one load in the clone.
 4. Start from the protected testboot kit pinned in the RX 7600 plan
@@ -61,8 +63,11 @@ one-shot boot environment, the recorder and the recovery paths.
 6. Start the recorder and run the protection checks before enabling any load
    path. Record the initial boot environment, full PCI inventory, BARs,
    `kldstat`, dump target, message buffer and the boot-guard state. Install
-   the candidate and its offline firmware into the clone with `--test-device`.
-   Verify the firmware again through gpufw on the clone. Keep automatic GPU
+   the candidate into the clone with `--test-device` and the firmware URL
+   pointing at the staged spool. Verify that
+   `/boot/loader.conf.d/strix-amdgpu.conf` sets
+   `compat.linuxkpi.amdgpu_dcdebugmask="0xc10"` and verify the firmware again
+   through gpufw on the clone. Keep automatic GPU
    attach disabled until the protected test step. Start the one load through
    `strix-amdgpu --test-device load` after the dry run passes.
 7. Record the load exit status and module order, firmware and IP-discovery

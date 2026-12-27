@@ -1,9 +1,17 @@
 --- drivers/gpu/drm/amd/display/dc/resource/dcn401/dcn401_resource.c.orig
 +++ drivers/gpu/drm/amd/display/dc/resource/dcn401/dcn401_resource.c
-@@ -1627 +1627,2 @@
+@@ -1626,5 +1626,11 @@
+ {
 -	if (dc->debug.using_dml21)
+-		dml2_prepare_mcache_programming(dc, context,
+-				context->power_source == DC_POWER_SOURCE_DC ? context->bw_ctx.dml2_dc_power_source : context->bw_ctx.dml2);
 +	if (dc->debug.using_dml21) {
 +		DC_FP_START();
-@@ -1629,0 +1631,2 @@
++		dml2_prepare_mcache_programming(
++				dc, context,
++				context->power_source == DC_POWER_SOURCE_DC ?
++				context->bw_ctx.dml2_dc_power_source :
++				context->bw_ctx.dml2);
 +		DC_FP_END();
 +	}
+ }
