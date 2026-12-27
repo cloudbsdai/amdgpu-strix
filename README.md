@@ -57,8 +57,8 @@ It is safe to run again. If everything is in place and matches, it says so and d
 
 ### Testing on another machine
 
-The RX 7600 (Navi 33) is a test target, accepted only with `--test-device`, and the tool says plainly that it is
-not the product target:
+The RX 7600 (Navi 33) and RX 9060 XT (Navi 44) are test targets accepted only with
+`--test-device`. See the [protected first-load plan](docs/test-boot-navi44.md) for the RX 9060 XT.
 
     fetch -qo - URL/install.sh | sh -s -- --test-device
 

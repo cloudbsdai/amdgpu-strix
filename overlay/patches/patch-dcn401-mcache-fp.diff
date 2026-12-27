@@ -1,0 +1,9 @@
+--- drivers/gpu/drm/amd/display/dc/resource/dcn401/dcn401_resource.c.orig
++++ drivers/gpu/drm/amd/display/dc/resource/dcn401/dcn401_resource.c
+@@ -1627 +1627,2 @@
+-	if (dc->debug.using_dml21)
++	if (dc->debug.using_dml21) {
++		DC_FP_START();
+@@ -1629,0 +1631,2 @@
++		DC_FP_END();
++	}

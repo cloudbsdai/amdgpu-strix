@@ -157,13 +157,11 @@ The GPU is resolved from the live PCI list each time; no bus address is used.
 .Bl -tag -width Ds
 .It Radeon 890M (Strix Point)
 The product target (Framework Laptop 16).
-.It Radeon RX 7600 (Navi 33)
-A test target only, accepted with
+.It Radeon RX 7600 (Navi 33), Radeon RX 9060 XT (Navi 44)
+Test targets accepted only with
 .Fl -test-device ;
 the tool says so plainly.
-It exists so the same install, kernel-match, firmware and load paths can be
-run
-on a machine that has no Strix laptop.
+Use them to exercise the install, kernel-match, firmware and load paths.
 .El
 .Pp
 Any other device is refused, with or without the flag.

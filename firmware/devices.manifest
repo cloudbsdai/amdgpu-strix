@@ -10,6 +10,7 @@ fwsource url https://gitlab.com/kernel-firmware/linux-firmware/-/raw/@COMMIT@/am
 
 # families: the shared base; chips decorate it with their own flags
 family gfx11 dc-fp mes-fw sdma6 psp-fw
+family gfx12 dc-fp mes-fw sdma7 psp-fw
 # product chips come first in the table
 chip strix
   name Radeon 890M (Strix Point)
@@ -28,6 +29,14 @@ chip navi33
   id 1002:7480
   ip gc=11.0.2 dcn=3.2.1 vcn=4.0.4 sdma=6.0.2 psp=13.0.7 smu=13.0.7
   fwset navi33
+chip navi44
+  name Radeon RX 9060 XT (Navi 44)
+  target test
+  family gfx12
+  flags dgpu psp-sos dcn4.0
+  id 1002:7590
+  ip gc=12.0.0 dcn=4.0.1 vcn=5.0.0 sdma=7.0.0 psp=14.0.2 smu=14.0.2 mes=12.0.0 imu=12.0.0
+  fwset navi44
 
 file strix psp_14_0_0_toc.bin 2560 da82e510ba90b3939656ecd2092870e5eef1c1b71ad2a4b776bc9e57bae1f05f
 file strix psp_14_0_0_ta.bin 254976 f4a2687e1cd940b016e308bc87b9b840f845526d9ef21147416d89c1c72a7944
@@ -57,3 +66,18 @@ file navi33 gc_11_0_2_mes1.bin 172256 ac0db48108090dd64b0f1dd6f9c6fe4e6912ea1743
 file navi33 sdma_6_0_2.bin 34560 16c374344d2894da751f7028f9ec1f7520035fa9548d8c750d99a00a4afa86c7
 file navi33 vcn_4_0_4.bin 403856 5633a5212d41e1f3932c1e7e630b1f2c8c4d27bc53ce8149c3be75d1d832053c
 file navi33 dcn_3_2_1_dmcub.bin 232608 3648f36b7d0ffbb0fa29ddb61b5637d8fc837669093b5bb9098bdc69fed5e010
+file navi44 dcn_4_0_1_dmcub.bin 368288 ea54ff17190254f16d8589a8ea0406bf6267efadcb67e4e100d0776516b44a4a
+file navi44 gc_12_0_0_imu.bin 132352 aa15e5b3156bffc45e0c50bccbcd364fbd3f958531b695b7487a803d780b8328
+file navi44 gc_12_0_0_me.bin 267568 c288e326b9a5ccccac377455db3c25ace047a42a8e9e5a2239b5554dd2a9a9e7
+file navi44 gc_12_0_0_mec.bin 259584 9b0788eb46efa7d53a1d87cfe3031cd403ec1eef04314af2a55257883a4560d1
+file navi44 gc_12_0_0_mes.bin 636048 f8d4abff1de7c7c4be111aba44769e69cdae1819ab34800eb27ae25edd1847db
+file navi44 gc_12_0_0_mes1.bin 609840 0db493cc00ca19b90278284235e4714f15dc2cc49bb86d276feadeb17a5c6c82
+file navi44 gc_12_0_0_pfp.bin 159616 cb6eb3ce40c79b0ada234b70ed038983627af78287afd7e5e26123dbcf7e79f8
+file navi44 gc_12_0_0_rlc.bin 150704 6436b582734a413456fff3d3c7195e71cc9e78a7ed31ee21c83ffd6fae1ad186
+file navi44 gc_12_0_0_toc.bin 2048 edad661e1c7bd350a86285513fbdeeb33ca4e80c06f1ea7f37d344ba1e2761dd
+file navi44 gc_12_0_0_uni_mes.bin 299408 309d60ad4a0210f8a68e27cae88beddb22b5ae900d70848b1e8ca0eac9d1decd
+file navi44 psp_14_0_2_sos.bin 421216 7b538448b57d4f9dd06b2eea90d4f86a16e65e3027cdecee8db71c2c5f1fa243
+file navi44 psp_14_0_2_ta.bin 278764 21b8898e56524240c19a1f834fcea3dde7d98c33044658a1641f0cb3c3b1bddd
+file navi44 sdma_7_0_0.bin 47872 beaafb53993a106edd392392d5896245ae2a957c6d0f495d0002eec72ad8ad38
+file navi44 smu_14_0_2.bin 333236 1b2054e3f710d1ab8dbdf6ff35914ad376b51caa6337831260c955add874b2ee
+file navi44 vcn_5_0_0.bin 440400 9a0ab35bf157c835cbbc4a207ba819ea0111e2a65fe7f8c20910ffff3122f903

@@ -282,6 +282,17 @@ newroot; cp_server; break_fw flip gc_11_0_2_rlc.bin; BEFORE=$(snap "$ROOT")
 XENV="STRIX_PCI_FILE=$FX/pci-navi33.txt STRIX_KERNEL_FILE=$KFX/kernel-otherarch.txt STRIX_URL=file://$T/srv"; run --test-device install
 t "Navi 33 bad firmware hash: refused (4)" rc 4
 t "Navi 33 bad hash: rolled back" same "$BEFORE" "$(snap "$ROOT")"
+newroot; XENV="STRIX_PCI_FILE=$FX/pci-navi44.txt"; runi --dry-run
+t "installer: Navi 44 without the flag refused (3)" rc 3
+t "installer: Navi 44 refusal identifies the test device" has "Radeon RX 9060 XT (Navi 44) (1002:7590): a test device"
+t "installer: Navi 44 refusal names the flag" has "--test-device"
+runi --dry-run --test-device
+t "installer: Navi 44 dry run with the flag succeeds" rc 0
+t "installer: Navi 44 dry run identifies the test target" has "test target"
+t "installer: Navi 44 dry run leaves no files" same "$(nfiles "$ROOT")" 0
+run --json --test-device check
+t "Navi 44 check picks its own firmware set" has '"firmware_set":"navi44"'
+
 newroot; XENV="STRIX_PCI_FILE=$FX/pci-intel.txt"; run --test-device install
 t "an Intel GPU is refused even with --test-device (3)" rc 3
 newroot; XENV="STRIX_PCI_FILE=$FX/pci-otheramd.txt STRIX_KERNEL_FILE=$KFX/kernel-cpu-intel.txt"; run --test-device install

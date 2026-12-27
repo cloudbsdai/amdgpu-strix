@@ -7,6 +7,8 @@
 | [backports.md](backports.md) | The delta from 6.12.110 to 6.14 and current upstream, the backport candidates and the base decision |
 | [licence-audit.md](licence-audit.md) | The licence header of every source file read for the backport list |
 | [power.md](power.md) | Power-save design and test matrix for every power mode |
+| [navi44-delta.md](navi44-delta.md) | RX 9060 XT IP support, firmware and stable fixes against the pinned build |
+| [test-boot-navi44.md](test-boot-navi44.md) | Operator checklist for one protected RX 9060 XT load |
 | [build-evidence/](build-evidence/) | Build summaries and scoped-delta logs behind the two documents above |
 
 The user-facing overview is [../README.md](../README.md), the command reference is `man strix-amdgpu` (`../man/strix-amdgpu.8`), the patches are in [../overlay/README.md](../overlay/README.md), and the helper scripts are described in [../tools/README.md](../tools/README.md).

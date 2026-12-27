@@ -8,3 +8,4 @@ patch-amdgpu-psp.diff 0 all
 patch-dcn32-patch-dpm-table-fp.diff 0 aarch64
 patch-dcn321-dml-init-fp.diff 0 aarch64
 b3-dc-fp-aarch64.diff 1 aarch64
+patch-dcn401-mcache-fp.diff 0 all
