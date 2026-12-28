@@ -21,7 +21,16 @@ mkdir -p "$MAKEOBJDIRPREFIX/x/amd/amdgpu" "$MAKEOBJDIRPREFIX/x/drm" "$MAKEOBJDIR
 for m in amd/amdgpu:amdgpu drm:drm ttm:ttm dmabuf:dmabuf; do
 	d=${m%%:*}; n=${m#*:}
 	paths="src=$(embed "$PWD/$n.c") obj=$(embed "$MAKEOBJDIRPREFIX/x/$d") sys=$(embed "$sysdir/sys/param.h")"
-	if [ -n "${FAKE_NOLLD:-}" ]; then printf 'ELF fake module %s\n%s\nGNU ld 2.17\n' "$n" "$paths" > "$MAKEOBJDIRPREFIX/x/$d/$n.ko"
-	else printf 'ELF fake module %s\n%s\nLinker: LLD 19.1.0\n' "$n" "$paths" > "$MAKEOBJDIRPREFIX/x/$d/$n.ko"; fi
+	# FAKE_NOLLD: GNU ld (its comment). FAKE_LINKER: lld21 (no mark in the module, the link line in the
+	# build output), gold (the gold note, though the output shows an LLD link line), unmarked (no mark
+	# anywhere); unset: an older LLD that writes "Linker: LLD" into the module.
+	mark='Linker: LLD 19.1.0'
+	case ${FAKE_LINKER:-} in
+	lld21) mark=; echo "ld.lld -d -warn-common -r -d -o $n.ko.full ${n}_obj.o" ;;
+	gold) mark=.note.gnu.gold-version; echo "ld.lld -d -warn-common -r -d -o $n.ko.full ${n}_obj.o" ;;
+	unmarked) mark= ;;
+	esac
+	[ -z "${FAKE_NOLLD:-}" ] || mark='GNU ld 2.17'
+	printf 'ELF fake module %s\n%s\n%s\n' "$n" "$paths" "$mark" > "$MAKEOBJDIRPREFIX/x/$d/$n.ko"
 done
 exit 0

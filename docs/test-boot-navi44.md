@@ -4,7 +4,7 @@ This is the caller's first-load plan for the amd64 host with PCI ID
 `1002:7590` and 16 GB of VRAM. The [RX 7600 plan] is the model for the
 one-shot boot environment, the recorder and the recovery paths.
 
-[RX 7600 plan]: https://github.com/cloudbsdai/amdgpu-strix/blob/5808263492a01e76d4555599b08fa9ffcd03da72/docs/test-boot-rx7600.md
+[RX 7600 plan]: test-boot-rx7600.md
 
 ## Before arming
 
@@ -19,7 +19,7 @@ one-shot boot environment, the recorder and the recovery paths.
    scan on the candidate objects. Review the display and PSP gaps in the
    [Navi 44 delta](navi44-delta.md) before approving the candidate.
 3. Prepare the release tree and an offline firmware spool. Use the generated
-   gpufw manifest with the attach-hook branch and verify its resolution as
+   gpufw manifest with the attach hook and verify its resolution as
    `1002:7590` before arming. Verify the spool with
    `gpufw --id 1002:7590 --root "$FWROOT" verify --dry-run --json`, with
    the candidate manifest selected and the files under `$FWROOT/amdgpu`.
@@ -64,11 +64,27 @@ one-shot boot environment, the recorder and the recovery paths.
    path. Record the initial boot environment, full PCI inventory, BARs,
    `kldstat`, dump target, message buffer and the boot-guard state. Install
    the candidate into the clone with `--test-device` and the firmware URL
-   pointing at the staged spool. Verify that
-   `/boot/loader.conf.d/strix-amdgpu.conf` sets
-   `compat.linuxkpi.amdgpu_dcdebugmask="0xc10"` and verify the firmware again
-   through gpufw on the clone. Keep automatic GPU
-   attach disabled until the protected test step. Start the one load through
+   pointing at the staged spool, and verify the firmware again through gpufw
+   on the clone. Keep automatic GPU attach disabled until the protected test
+   step.
+
+   The first-light mask must be in force before the module loads, or the
+   driver loads with its defaults while everything looks ready. A line in
+   `/boot/loader.conf.d/strix-amdgpu.conf` is read only at boot, so stage that
+   file in the trial boot environment before the trial boot (the payload
+   declares it), never after the boot. Right before the load, read the value
+   back from the running kernel and compare it:
+
+   ```sh
+   test "$(kenv -q compat.linuxkpi.amdgpu_dcdebugmask)" = 0xc10
+   ```
+
+   If the value differs or is unset, stop: do not load, leave the clone
+   through the safe path of step 8 and fix the staging. Set it by hand with
+   `kenv` only when the operator approves, and read it back again. The
+   `strix-amdgpu load` command makes the same comparison for every knob of
+   the install's loader file and refuses with exit 3 before any `kldload`
+   when one differs. Start the one load through
    `strix-amdgpu --test-device load` after the dry run passes.
 7. Record the load exit status and module order, firmware and IP-discovery
    messages (GC, SDMA, PSP, SMU, DCN, VCN/JPEG, MES and IMU where logged),
@@ -92,3 +108,25 @@ one-shot boot environment, the recorder and the recovery paths.
    `testboot results ARMID` and the hygiene verdict. A failed, missing or
    incomplete recorder row, a recovery that needed the BMC or a changed safe
    environment requires operator review before another attempt.
+
+## What the first load on a card showed
+
+One real RX 9060 XT (1002:7590) was loaded with this plan's first-light mask
+(`0xc10`, read back from the kernel environment before the load) and the
+verified firmware set:
+
+- The driver attaches: `[drm] Initialized amdgpu 3.61.0 for drmn0 on minor 0`,
+  with the IP discovery lines, and a Vulkan loader lists the card through the
+  Mesa radv driver as a discrete GPU. A 60-second soak with the driver loaded
+  added no new message beyond the non-fatal `Unable to set WC memtype for the
+  aperture base`.
+- No connector was listed and no mode was set: the driver prints `Cannot find
+  any crtc or sizes`, no `/dev/fb*` exists and the console stays on the
+  firmware's frame buffer. A pass for the display (step 7) is therefore not met
+  yet; record it as unconfirmed, not as a pass.
+- **Do not `kldunload amdgpu`.** Unloading the driver reset the machine within
+  seconds, with no panic text and no dump. Leave a loaded run by rebooting
+  (`reboot -q` with the driver loaded came back normally). Remove every
+  unload from the recorder's steps and from any cleanup trap of the payload.
+- A watchdog that is proven to reset the host (stop petting it on purpose in a
+  boot before the load) is what recovered the machine; check that proof first.

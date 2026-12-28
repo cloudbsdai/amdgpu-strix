@@ -1,0 +1,6 @@
+device-name=vgapci0
+vendor=0x1002
+device=0x7480
+subvendor=0x1849
+subdevice=0x5313
+class=0x030000

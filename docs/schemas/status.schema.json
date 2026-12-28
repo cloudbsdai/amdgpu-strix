@@ -7,7 +7,7 @@
     "schema": {"const": 1},
     "version": {"$ref": "#/$defs/version"},
     "hardware": {"type": "object", "required": ["supported", "vendor", "device", "chip", "target", "ip"],
-      "properties": {"supported": {"type": "boolean"}, "vendor": {"type": "string"}, "device": {"type": "string"}, "chip": {"type": "string"}, "target": {"type": "string"}, "ip": {"type": "object"}}},
+      "properties": {"supported": {"type": "boolean"}, "vendor": {"type": "string"}, "device": {"type": "string"}, "subsystem": {"type": "string"}, "board": {"type": "string"}, "chip": {"type": "string"}, "target": {"type": "string"}, "ip": {"type": "object"}}},
     "installed": {"type": "boolean"},
     "mode": {"type": "string"},
     "kernel": {"type": "object", "required": ["arch", "k", "ident", "matches_install"],

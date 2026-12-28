@@ -19,8 +19,8 @@
 .Op Fl -dry-run | Fl -uninstall | Fl -test-device
 .Sh DESCRIPTION
 .Nm
-sets up the amdgpu display driver on a Framework Laptop 16 with a
-Ryzen AI 9 HX 370 (Radeon 890M, Strix Point) running
+sets up the amdgpu display driver on any machine with a
+Radeon 890M (Strix Point, for example the Ryzen AI 9 HX 370) running
 .Fx
 16-CURRENT.
 It is one package.
@@ -108,9 +108,16 @@ only the checks and the load plan are done; nothing is loaded and root is not
 needed.
 With
 .Fl -fetch
-missing firmware is fetched first.
-This is what the rc script and the devd rule run, with
-.Fl -auto :
+a missing or wrong firmware file is fetched with gpufw first, as
+.Cm attach
+does.
+The rc script runs
+.Cm attach
+and the devd rule runs
+.Cm hook ,
+both as a boot-time load, with
+.Fl -auto
+(the hook sets it itself):
 a boot-time load that finds the boot guard does not load amdgpu (see
 .Sx BOOT GUARD ) .
 A plain
@@ -126,10 +133,42 @@ The separate
 .Nm testboot
 kit uses this to try the package in a throwaway boot environment
 and to return to a safe one by itself; it is not part of this package.
+.It Cm attach Oo Fl -auto Oc Oo Fl -wait Ar seconds Oc
+The boot hook the rc script runs.
+The firmware set of the card is verified with
+.Nm gpufw
+(every file is re-hashed); if a file is missing or wrong, and only if the
+network is up, one fetch of the files the manifest names runs; the set is
+verified again; only a clean verify lets the driver load.
+Any failure leaves amdgpu unloaded, says why on the console and in the system
+log, and exits non-zero (5 no network or a failed fetch, 4 a file or a link,
+3 no firmware set for the card or not root).
+A second run finds the driver loaded and does nothing.
 .It Cm hook Ar vendor V device D class C
-Run by devd for an AMD display device without a driver.
+Run by devd when vgapci attaches an AMD display device (on a hot plug,
+or after devctl attach).
+devd also works through the attach events the kernel queued during boot, before
+the network and the rc script: the hook does nothing while
+.Va strix_amdgpu_enable
+is off (read as rc does: rc.conf, rc.conf.local, then
+rc.conf.d/strix_amdgpu in /etc and /usr/local/etc,
+as a file or as a directory of files), and nothing until the rc script's
+.Cm attach
+has ended in this boot (it leaves
+.Pa /var/run/strix_amdgpu.boot-done ) ;
+the rc script serves the boot.
 Arguments are checked strictly; anything that is not an AMD display device is
 ignored.
+The vendor and device are taken from the event, never a bus address.
+The order is that of
+.Cm attach
+for that device (verify, one fetch only if a file is wrong and the network is
+up, verify again, then load); a card whose firmware is good causes no fetch.
+When amdgpu is already loaded the firmware of the new card is still verified and
+fetched, and nothing is loaded again.
+A device whose ID has no firmware set is refused once, with the reason
+.Li no-set
+and status 3, and nothing is loaded.
 Waits for the lock like
 .Cm load Fl -fetch .
 .It Cm version
@@ -153,10 +192,24 @@ The package carries a table of supported chips in its manifest: a family
 base (shared flags) and, per chip, a decorator with the PCI IDs, a CPU
 pattern,
 feature flags, the expected IP blocks and the firmware set.
-The GPU is resolved from the live PCI list each time; no bus address is used.
+The GPU is resolved from the live PCI list each time, by vendor ID, device ID
+and the display class (0x03, so a "display controller" 0x0380 counts as much as
+a VGA 0x0300); no bus address, card number or position on the bus is used, and
+another GPU in the machine, such as an NVIDIA dGPU, changes nothing.
+A chip may carry
+.Em board
+lines
+.Pq subsystem ID and a label ;
+a board only adds its label to
+.Cm check
+and
+.Cm status ,
+and an unknown board is the plain family base
+.Pq Dq generic .
+No board is required.
 .Bl -tag -width Ds
 .It Radeon 890M (Strix Point)
-The product target (Framework Laptop 16).
+The product target, in any machine that has it.
 .It Radeon RX 7600 (Navi 33), Radeon RX 9060 XT (Navi 44)
 Test targets accepted only with
 .Fl -test-device ;
@@ -281,6 +334,14 @@ before anything is written; a value outside its row is refused, never clamped.
 Run
 .Nm Cm tunables
 to see the table.
+A loader file is read only at boot, so before a real
+.Cm load
+each value in it is read back with
+.Xr kenv 1 ;
+if one differs or is unset the load is refused with exit status 3 before any
+module is loaded, and the next step says to boot with the file in place.
+.Cm load Fl -dry-run
+does not read the kernel environment.
 .Sh PANEL CHECK
 After the load the check reads
 .Xr dmesg 8
@@ -343,6 +404,17 @@ panel dark.
 If the panel would stay dark it says why, on the console as well, with the
 one-line way back
 .Pq Ic strix-amdgpu uninstall && shutdown -r now .
+The evidence is read from the amdgpu instance only: the driver unit (for example
+drmn1) is taken from amdgpu's own attach line, never assumed to be 0, and only
+that unit's connectors count.
+Only backlight nodes named for amdgpu count.
+Without one, brightness is unknown and a connected internal panel cannot
+be confirmed.
+If the sysctl tree names no unit, every connector counts, and the evidence says
+so
+.Pq Li bound-to unit-unknown .
+An internal panel (eDP, LVDS, DSI) needs a backlight above zero; a machine with
+only an external display connected is lit without one.
 The matched lines are kept in
 .Pa /var/db/strix-amdgpu/panel.evidence .
 .Sh BOOT GUARD
@@ -354,8 +426,18 @@ runs every check, so a refused load leaves no guard, then records
 as
 .Em loading
 and flushes the disk (sync(8)) so the record survives a hang.
-The panel check reads only the kernel messages printed after that point, so a
-failure from an earlier attempt in the same boot is not held against this one.
+For a load that this command makes, the panel check reads only the kernel
+messages printed after that point, so a failure from an earlier attempt in the
+same boot is not held against this one.
+When amdgpu is already loaded (a second load, or the event of a second card)
+the driver's
+.Dq initialised
+lines are not new, so the check reads the whole kernel buffer: a failure line
+printed by an earlier load in the same boot counts, and a line that the buffer
+has lost is missing evidence, never proof of a dark panel.
+A dark panel needs something positive, such as a failure line or a backlight at
+zero; otherwise the answer is that nothing can be told, nothing is written, and
+a guard of an earlier boot stays as it was.
 A lit panel removes the file.
 Otherwise it stays, as
 .Em failed
@@ -407,7 +489,15 @@ Install under this directory instead of /; no root needed.
 A value made only of slashes
 means the real system, not a scratch root.
 .It Ev STRIX_FWDIR
-Firmware directory.
+Firmware directory; it must end in
+.Pa /amdgpu :
+gpufw places each set in the directory its manifest names (here
+.Pa amdgpu )
+under a root, so any other name is refused (exit 2) before anything is read
+or written.
+Under
+.Ev STRIX_ROOT
+it must also be inside that root.
 .It Ev TMPDIR
 Work directory for downloads.
 Its path may use only A-Z, a-z, 0-9 and ._/+-; anything else is refused (exit 2)
@@ -437,7 +527,11 @@ Replace the drm-kmod download URL; the pinned size and sha256 still apply.
 .It Ev STRIX_PREBUILT_URL
 A directory (https:// or file://) with an index of prebuilt module archives,
 one line per kernel:
-.Dq module ARCH K IDENT SIZE SHA256 FILE .
+.Dq module ARCH K IDENT SIZE SHA256 FILE Op linker=lld21 .
+If LLD 21 left no linker mark in a module, append
+.Li linker=lld21
+to the archive row before signing.
+Only a verified signature makes this declaration effective.
 The index must be accompanied by
 .Pa index.sig ,
 an openssl(1) SHA-256 signature over it, verified with the public key in
@@ -518,7 +612,10 @@ owner is never taken.
 .It Pa /usr/local/etc/devd/strix-amdgpu.conf
 Runs
 .Nm Cm hook
-for an AMD display device without a driver.
+when vgapci attaches an AMD display device.
+vgapci attaches to every display-class device, so devd's
+.Dq attach
+event is the one that comes, not a nomatch.
 .It Pa /usr/local/etc/rc.d/strix_amdgpu
 Fetches missing firmware, checks it and loads the driver at boot.
 .It Pa /etc/rc.conf.d/strix_amdgpu

@@ -1,4 +1,6 @@
 # shellcheck shell=sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 REVYTECH, Inc.
 # panel provider (real): reads what the kernel says after amdgpu loaded and decides whether
 # the panel is lit. Evidence comes from the kernel message buffer, the sysctl tree and the
 # backlight device, using the patterns in panel.markers (kind and extended regex per line):
@@ -50,6 +52,12 @@ pm_dmesg() {
 	[ -n "$_ln" ] || return 0
 	tail -n +"$((_ln + 1))" "$1" > "$1.scoped" && mv -f "$1.scoped" "$1"
 }
+# The panel evidence must come from the amdgpu instance, not from another GPU in the same machine
+# (an NVIDIA dGPU, a virtual display adapter): the unit name is read from amdgpu's own attach line
+# ("... for drmn1 on minor 1"), never assumed to be 0, and connectors are matched on that unit; backlight
+# only nodes named for amdgpu count. With no unit in the line, or a sysctl tree that does not
+# name it, every connector counts and the evidence file says so.
+pm_unit() { printf '%s\n' "$1" | sed -n 's/.* for \(drm[a-z]*[0-9][0-9]*\) .*/\1/p' | sed -n 1p; }
 PM_W=20 PM_CW=30
 pm_wait() { # PM_W: seconds to wait for the driver to attach; PM_CW: for a connector, a modeset and the backlight
 	rt_table_ok || die 1 "the tunables table is broken: $TUNE_WHY" "reinstall the package"
@@ -61,7 +69,8 @@ pm_backlight_dir() { if test_harness && [ -n "${STRIX_BACKLIGHT_DIR:-}" ]; then 
 # "unreadable NODE" (a node exists and its brightness cannot be read)
 pm_backlight() {
 	_bd=$(pm_backlight_dir); _any=; _bad=
-	for _n in "$_bd"/*; do
+	_zero=
+	for _n in "$_bd"/amdgpu*; do
 		[ -e "$_n" ] || continue
 		_any=1
 		_o=$(backlight -f "$_n" 2>/dev/null) || { _bad=$_n; continue; }
@@ -118,8 +127,13 @@ panel_state() {
 	fi
 	# phase 2: a connector, the modeset and the backlight can come up after the display core; wait for them
 	_i=0; _cl=; _cn=; _bl=none; _sunk=; _mode=nodisplay; _ms=$(pm_scan modeset "$_t/dmesg")
+	_unit=$(pm_unit "$_ao"); _bound=unit-unknown
 	while :; do
-		if sysctl -a > "$_t/sysctl" 2>/dev/null && [ -s "$_t/sysctl" ]; then _sunk=; _cl=$(pm_connectors "$_t/sysctl"); else _sunk=1; _cl=; fi
+		if sysctl -a > "$_t/sysctl" 2>/dev/null && [ -s "$_t/sysctl" ]; then
+			_sunk=; _src=$_t/sysctl; _bound=unit-unknown
+			if [ -n "$_unit" ] && grep -qF -- ".$_unit." "$_t/sysctl"; then grep -F -- ".$_unit." "$_t/sysctl" > "$_t/sysctl.unit"; _src=$_t/sysctl.unit; _bound=$_unit; fi
+			_cl=$(pm_connectors "$_src")
+		else _sunk=1; _cl=; fi
 		_cn=$(printf '%s\n' "$_cl" | awk '$2 == "connected"')
 		_bl=$(pm_backlight)
 		# internal: a built-in connector is connected, or nothing is connected and either no connector is
@@ -147,6 +161,12 @@ panel_state() {
 		_i=$((_i + 1)); sleep 1
 	done
 	_co=$(pm_scan console "$_t/dmesg")
+	# the IP version the device reports is the family key: the display core's own version against the one the
+	# table gives this chip's ID (a different DCN means the ID was a first-pass match only)
+	_dcnobs=$(printf '%s\n' "$_do" | sed -n 's/.*initialized on DCN \([0-9][0-9.]*\).*/\1/p' | sed -n 1p)
+	_dcnexp=$(chip_field "${CHIP:-}" ip 2>/dev/null | tr ' ' '\n' | sed -n 's/^dcn=//p' | sed -n 1p)
+	_ipmis=
+	if [ -n "$_dcnobs" ] && [ -n "$_dcnexp" ]; then case "$_dcnexp." in "$_dcnobs".*) ;; *) _ipmis=1 ;; esac; fi
 	_drv=
 	if [ "$_mode" = external ]; then
 		if [ -z "$_ms" ]; then _drv=no
@@ -154,13 +174,14 @@ panel_state() {
 		else _drv=yes; fi
 	fi
 	_rep=$(pm_report "$_cl" "$_drv")
-	{ printf '%s\n' "$_ao" "$_af" "$_do" "$_df" "$_co" "$_ms" "$_rep"; printf 'backlight %s\n' "$_bl"; } | grep -v '^$' > "$STATE/panel.evidence" 2>/dev/null
+	{ printf '%s\n' "$_ao" "$_af" "$_do" "$_df" "$_co" "$_ms" "$_rep"; printf 'bound-to %s\n' "$_bound"; printf 'ip-check dcn observed %s expected %s\n' "${_dcnobs:-none}" "${_dcnexp:-none}"; printf 'backlight %s\n' "$_bl"; } | grep -v '^$' > "$STATE/panel.evidence" 2>/dev/null
 	rm -rf "${_t:?}"
 	_st=lit
 	_why=
-	if [ -n "$_af" ]; then _st=dark; _why="$_why the driver reported a failure: $(printf '%s' "$_af" | sed -n 1p);"; fi
+	_pos=   # positive evidence of a dark panel: something the driver or the connectors said, not something missing
+	if [ -n "$_af" ]; then _st=dark; _pos=1; _why="$_why the driver reported a failure: $(printf '%s' "$_af" | sed -n 1p);"; fi
 	if [ -z "$_ao" ]; then _st=dark; _why="$_why amdgpu never reported that it registered (waited ${_w}s);"; fi
-	if [ -n "$_df" ]; then _st=dark; _why="$_why the display core failed: $(printf '%s' "$_df" | sed -n 1p);"; fi
+	if [ -n "$_df" ]; then _st=dark; _pos=1; _why="$_why the display core failed: $(printf '%s' "$_df" | sed -n 1p);"; fi
 	if [ -z "$_do" ]; then _st=dark; _why="$_why the display core did not report initialising;"; fi
 	if [ -n "$_sunk" ]; then
 		[ "$_st" = dark ] || _st=unknown
@@ -169,7 +190,7 @@ panel_state() {
 		[ -n "$_cn" ] || { _st=dark; _why="$_why no connector reports connected (waited ${_cw}s for one);"; }
 	elif [ "$_mode" = external ]; then
 		if [ "$_drv" = no ]; then
-			_st=dark
+			_st=dark   # no modeset line is a missing line, not proof: the driver prints it once, and the buffer may have lost it
 			_why="$_why$(printf '%s\n' "$_cn" | awk -v w="$_cw" '{ printf " %s is connected but nothing is driven on it (no picture was sent to it; no mode was set in %ss);", $1, w }')"
 		fi
 	elif [ "$_st" = lit ]; then
@@ -179,11 +200,18 @@ panel_state() {
 	fi
 	if [ "$_mode" = internal ]; then
 		case $_bl in
-		none) _st=dark; _why="$_why no backlight device exists (waited ${_cw}s);" ;;
-		zero*) _st=dark; _why="$_why the backlight ${_bl#zero } reads brightness 0;" ;;
+		none) [ "$_st" = dark ] || _st=unknown; _why="$_why no amdgpu backlight evidence (waited ${_cw}s);" ;;
+		zero*) _st=dark; _pos=1; _why="$_why the backlight ${_bl#zero } reads brightness 0;" ;;
 		unreadable*) [ "$_st" = dark ] || _st=unknown; _why="$_why the backlight ${_bl#unreadable } cannot be read;" ;;
 		esac
 	fi
+	if [ -n "$_ipmis" ]; then
+		[ "$_st" = dark ] || _st=unknown
+		_why="$_why the display core reports DCN $_dcnobs but this package's table expects DCN $_dcnexp for this device ID, so it may be a different chip than the table says;"
+	fi
+	# a driver that was loaded earlier has printed its "initialised" lines once, and the buffer may have lost them: with
+	# nothing positive against the panel, the answer is that nothing can be told, never dark
+	if [ "${PM_RELOAD:-}" = 1 ] && [ "$_st" = dark ] && [ -z "$_pos" ]; then _st=unknown; _why="$_why cannot tell from the evidence left;"; fi
 	printf '%s\n' "$_st"
 	if [ "$_st" = lit ]; then
 		printf '%s\n' "$_cn" | awk -v d="$_drv" 'NF { print "connector: " $1 " " $2 (d == "yes" ? " driven" : d == "shared" ? " driven (one mode set for several connectors; the kernel messages name none)" : "") }'

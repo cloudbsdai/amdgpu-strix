@@ -7,6 +7,8 @@ export PATH
 
 # Exit codes: 1 error, 2 usage, 3 refused (hardware, kernel, not root),
 # 4 integrity (size or hash), 5 network, 6 another run holds the lock.
+AMD_VENDOR_ID=1002 AMD_VENDOR_HEX=0x1002   # the PCI vendor of the cards the hook serves; devd/strix-amdgpu.conf names the same value
+EXIT_ERROR=1 EXIT_USAGE=2 EXIT_REFUSED=3 EXIT_INTEGRITY=4 EXIT_NETWORK=5 EXIT_LOCK=6
 . "$LIBEXEC/archive.sh"   # archive_listing_ok, capped_fetch
 safe_re='^[A-Za-z0-9._/+-]*$'
 
@@ -35,8 +37,10 @@ DEST=$R$PREFIX
 STATE=$R/var/db/strix-amdgpu
 FWDIR=${STRIX_FWDIR:-$R/boot/firmware/amdgpu}
 check_safe STRIX_FWDIR "$FWDIR"
-if [ -n "$R" ]; then case $FWDIR in "$R"/*) ;; *) die 2 "STRIX_FWDIR must be inside STRIX_ROOT" "unset STRIX_FWDIR" ;; esac; fi
+case $FWDIR in */amdgpu) ;; *) die $EXIT_USAGE "STRIX_FWDIR must name a directory called amdgpu (gpufw places a set in the manifest's install_dir under its root)" "unset STRIX_FWDIR" ;; esac
+if [ -n "$R" ]; then case $FWDIR in */../*|*/..) die $EXIT_USAGE "STRIX_FWDIR must not contain .. (it must stay inside STRIX_ROOT)" "use a plain path" ;; esac; case $FWDIR in "$R"/*) ;; *) die $EXIT_USAGE "STRIX_FWDIR must be inside STRIX_ROOT" "unset STRIX_FWDIR" ;; esac; fi
 RCCONF=$R/etc/rc.conf.d/strix_amdgpu
+BOOT_DONE=$R/var/run/strix_amdgpu.boot-done   # written when the boot attach has ended, win or lose; /var/run is empty at every boot
 LOADERCONF=$R/boot/loader.conf.d/strix-amdgpu.conf
 URL=${STRIX_URL:-@URL@}
 MANIFEST=$SHARE/devices.manifest
@@ -153,6 +157,9 @@ tune_effective() {
 	done
 }
 
+# sed_escape TEXT: TEXT as the replacement part of a sed s||| command (the delimiter, & and the backslash escaped)
+sed_escape() { printf '%s\n' "$1" | sed -e 's/[\\&|]/\\&/g'; }
+
 # ---- JSON ------------------------------------------------------------
 jstr() { printf '"%s"' "$(printf '%s' "$1" | tr '\001-\037\177' ' ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"; }
 jbool() { [ "$1" = 1 ] && printf true || printf false; }
@@ -166,7 +173,7 @@ sha_of() { # sha_of FILE
 size_of() { wc -c < "$1" | tr -d ' '; }
 
 # ---- providers -------------------------------------------------------
-# Each kind (pci kernel id fetch kmod kld panel) has implementations in
+# Each kind (pci kernel id fetch kmod kld panel net) has implementations in
 # providers/<kind>.<name>.sh. The installed tool always uses the real ones. A test
 # provider (a fixture or mock, kept under tests/) can be chosen only by the test
 # harness: STRIX_TEST_HARNESS=1, and either a scratch STRIX_ROOT or a real (not root) user
@@ -178,7 +185,7 @@ load_provider() { # load_provider KIND DEFAULT
 	eval "_e=\${STRIX_PROVIDER_$_K:-}"
 	if { [ -n "$_e" ] || [ -n "${STRIX_PROVIDER_PATH:-}" ]; } && ! test_harness; then
 		_what=
-		for _x in PATH PCI KERNEL ID FETCH KMOD KLD PANEL; do
+		for _x in PATH PCI KERNEL ID FETCH KMOD KLD PANEL NET; do
 			eval "_v=\${STRIX_PROVIDER_$_x:-}"
 			[ -z "$_v" ] || _what="$_what${_what:+ }STRIX_PROVIDER_$_x"
 		done
@@ -199,7 +206,7 @@ load_provider() { # load_provider KIND DEFAULT
 }
 
 # ---- manifest --------------------------------------------------------
-# devices.manifest lines: "revision R", "id VVVV:DDDD", "cpu REGEX",
+# devices.manifest lines: "revision R", "id VVVV:DDDD",
 # "file NAME SIZE SHA256", "optional NAME SIZE SHA256".
 man_revision() { sed -n 's/^revision //p' "$MANIFEST" | sed -n 1p; }
 # firmware lines of the selected chip's set (FWSET): "kind name size sha"
@@ -216,6 +223,17 @@ chip_flags() { echo "$(family_flags "$(chip_field "$1" family)") $(chip_field "$
 CHIP= CHIP_NAME= CHIP_TARGET= FWSET=
 chip_select() {
 	CHIP=$1; CHIP_NAME=$(chip_field "$1" name); CHIP_TARGET=$(chip_field "$1" target); FWSET=$(chip_field "$1" fwset)
+}
+# board decorators: "board SUBVENDOR:SUBDEVICE LABEL" lines inside a chip. A board only adds a
+# label; no chip needs one, and an unknown board is the plain family base ("generic").
+fam_json() { # the family-table row for an ID as JSON (known false when the ID is not in the table)
+	_fl=$(fam_line "$1")
+	if [ -z "$_fl" ]; then printf '{"known":false}'; return; fi
+	printf '{"known":true,"chip":%s,"status":%s,"gc":%s,"basis":%s,"name":%s}' "$(jstr "$(fam_get chip "$_fl")")" "$(jstr "$(fam_get status "$_fl")")" "$(jstr "$(fam_get gc "$_fl")")" "$(jstr "$(fam_get basis "$_fl")")" "$(jstr "$(fam_get name "$_fl")")"
+}
+board_label() { # board_label CHIP SUBVENDOR:SUBDEVICE
+	_bl=$(awk -v c="$1" -v s="$2" '$1=="chip"{cur=$2; next} cur==c && $1=="board" && $2==s { $1=$2=""; sub(/^ +/,""); print; exit }' "$MANIFEST")
+	printf '%s\n' "${_bl:-generic}"
 }
 chip_ip_json() { # {"gc":"11.5.0",...} from the chip's ip line
 	printf '{'; _first=1
@@ -237,47 +255,54 @@ man_check() { # the manifest is part of the package; refuse a malformed one
 }
 
 # ---- hardware gate ---------------------------------------------------
-# Keys on the AMD display class plus the manifest (its id list, or its cpu
-# pattern), not on one hard-coded device ID. The device is resolved live.
+# Keys on the AMD display class plus the device ID, looked up in the manifest (supported and test chips)
+# and in the family table (share/strix-amdgpu/families.table, generated from pci.ids, the Mesa AMD tables
+# and the linux-firmware names). The ID is the first-pass match; the family key is the GC/DCN version
+# the device reports once the driver is up (the panel check cross-checks it). Resolved live each time.
 HW_VENDOR= HW_DEVICE= HW_STRIX=0 HW_CHIP=
 TESTDEV=
-# Resolve the GPU live from the PCI list against the device table: first an ID the
-# table lists (product chips first), then a chip's cpu pattern as a fallback.
-# Sets HW_*, and selects the chip.
+# Resolve the GPU live from the PCI list against the device table: an ID the manifest lists
+# (product chips first). Sets HW_*, and selects the chip.
+FAMILIES=$SHARE/families.table
+fam_line() { [ -r "$FAMILIES" ] && awk -v i="$1" '$1=="id" && $2==i { print; exit }' "$FAMILIES"; }
+fam_get() { # fam_get KEY LINE: the word after KEY (name is the rest of the line)
+	if [ "$1" = name ]; then printf '%s\n' "$2" | sed 's/.* name //'; else printf '%s\n' "$2" | awk -v k="$1" '{ for (i = 2; i < NF; i++) if ($i == k) { print $(i + 1); exit } }'; fi
+}
+fam_source() { awk -v n="$1" '$1=="source" && $2==n { print $3 }' "$FAMILIES" | sed -n 1p; }
 hw_resolve() {
-	HW_VENDOR= HW_DEVICE= HW_STRIX=0 HW_CHIP=
-	_cpu=$(cpu_model)
+	HW_VENDOR= HW_DEVICE= HW_SUBSYS= HW_STRIX=0 HW_CHIP=
 	_pcilist=$(pci_list) || exit $?
-	_amd=$(printf '%s\n' "$_pcilist" | awk '$1=="1002" && substr($3,1,2)=="03" {print $1, $2}')
+	_amd=$(printf '%s\n' "$_pcilist" | awk '$1=="1002" && substr($3,1,2)=="03" {print $1, $2, ($4 == "" ? "0000" : $4), ($5 == "" ? "0000" : $5)}')
 	[ -n "$_amd" ] || return 1
 	for _pass in product test; do
 		for _c in $(tbl_chips); do
 			[ "$(chip_field "$_c" target)" = $_pass ] || continue
-			while read _v _d; do
+			while read _v _d _sv _sd; do
 				for _i in $(chip_field "$_c" id); do
-					[ "$_i" = "$_v:$_d" ] && { HW_VENDOR=$_v HW_DEVICE=$_d HW_CHIP=$_c; chip_select "$_c"; HW_STRIX=1; return 0; }
+					[ "$_i" = "$_v:$_d" ] && { HW_VENDOR=$_v HW_DEVICE=$_d HW_SUBSYS=$_sv:$_sd HW_CHIP=$_c; chip_select "$_c"; HW_STRIX=1; return 0; }
 				done
 			done <<EOT
 $_amd
 EOT
 		done
 	done
-	read HW_VENDOR HW_DEVICE <<EOT
+	read HW_VENDOR HW_DEVICE _sv _sd <<EOT
 $_amd
 EOT
-	for _c in $(tbl_chips); do
-		_re=$(chip_field "$_c" cpu)
-		if [ -n "$_re" ] && printf '%s\n' "$_cpu" | grep -Eq -- "$_re"; then HW_CHIP=$_c; chip_select "$_c"; HW_STRIX=1; return 0; fi
-	done
+	HW_SUBSYS=$_sv:$_sd
 	return 1
 }
 # The gate: a supported chip is required; a test chip also needs --test-device.
 gate_hardware() {
 	if ! hw_resolve; then
 		if [ -n "$HW_VENDOR" ]; then
-			die 3 "AMD display device $HW_VENDOR:$HW_DEVICE is not in this package's supported-device table" "this package supports the Radeon 890M (Strix Point, Framework Laptop 16) only"
+			_fl=$(fam_line "$HW_VENDOR:$HW_DEVICE")
+			if [ -n "$_fl" ]; then
+				die 3 "AMD display device $HW_VENDOR:$HW_DEVICE is recognized as $(fam_get name "$_fl") (chip $(fam_get chip "$_fl"), GC $(fam_get gc "$_fl")), but this package has no pinned firmware set for it, so nothing was changed" "support is added as data: a chip entry and its firmware set in devices.manifest; strix-amdgpu check --json shows the family"
+			fi
+			die 3 "AMD display device $HW_VENDOR:$HW_DEVICE is not a known AMD GPU ID (pci.ids $(fam_source pci.ids), Mesa AMD tables $(fam_source mesa-amd-tables | cut -c1-8) as recorded in the package), so nothing was changed" "if it is a real AMD GPU, report the ID; the package supports the Radeon 890M (Strix Point) in any machine that has it"
 		fi
-		die 3 "no Radeon 890M (Strix Point) found; this package supports the Framework Laptop 16 (Ryzen AI 9 HX 370) only" "nothing to do on this machine"
+		die 3 "no Radeon 890M (Strix Point) found; this package supports the Radeon 890M (Strix Point), whatever machine it is in" "nothing to do on this machine"
 	fi
 	if [ "$CHIP_TARGET" = test ]; then
 		[ -n "$TESTDEV" ] || die 3 "found $CHIP_NAME ($HW_VENDOR:$HW_DEVICE): a test device, not the product target (Radeon 890M, Strix Point)" "to test the package on it, run again with --test-device"
@@ -425,6 +450,7 @@ rollback() {
 	done
 	say "install failed part way; every change was undone" >&2
 }
+BOOT_MARK=   # set by attach: the cleanup then leaves the boot-done mark, win or lose
 cleanup() {
 	_rc=$?
 	trap - EXIT INT TERM HUP
@@ -434,6 +460,7 @@ cleanup() {
 	fi
 	lock_drop
 	[ -n "$WORK" ] && [ -d "$WORK" ] && rm -rf "$WORK"
+	[ -z "$BOOT_MARK" ] || { mkdir -p "${BOOT_DONE%/*}" 2>/dev/null && : > "$BOOT_DONE"; }
 	exit $_rc
 }
 ERR_MSG= ERR_NEXT=
@@ -465,6 +492,7 @@ feedback() { # feedback MESSAGE NEXT
 # a real provider redefines them when it is loaded.
 kmod_src_local() { return 1; }
 kmod_need_src() { return 0; }
+kld_loaded() { return 1; }   # the real kld provider asks the kernel; one that loads nothing has loaded nothing
 
 # The test harness (and only it) may turn off the tool's own pre-load checks so a test can reach
 # the load provider's own refusals, which stand on their own.

@@ -74,9 +74,9 @@ trap 'rm -rf "$_wd"' EXIT HUP INT TERM
 cp "$DIR/index" "$_wd/index" || die "cannot read $DIR/index" "check the file"
 _isz=$(wc -c < "$_wd/index" | tr -d ' ')
 [ "$_isz" -le "$MAX_INDEX" ] || die "$DIR/index is $_isz bytes; the package reads at most $MAX_INDEX and would ignore it" "publish fewer kernels per index"
-# the index must have the shape the package parses: module ARCH K IDENT SIZE SHA256 FILE per line
-_bad=$(awk '/^[ \t]*(#|$)/ { next } !($1 == "module" && NF == 7 && $5 ~ /^[0-9]+$/ && $6 ~ /^[0-9a-f]{64}$/ && $7 ~ /^[A-Za-z0-9._+-]+$/) { print NR; exit }' "$_wd/index")
-[ -z "$_bad" ] || die "line $_bad of $DIR/index is not 'module ARCH K IDENT SIZE SHA256 FILE'" "fix the index; the package would refuse or ignore it"
+# the index must have the shape the package parses: module ARCH K IDENT SIZE SHA256 FILE [linker=lld21] per line
+_bad=$(awk '/^[ \t]*(#|$)/ { next } !($1 == "module" && (NF == 7 || (NF == 8 && $8 == "linker=lld21")) && $5 ~ /^[0-9]+$/ && $6 ~ /^[0-9a-f]{64}$/ && $7 ~ /^[A-Za-z0-9._+-]+$/) { print NR; exit }' "$_wd/index")
+[ -z "$_bad" ] || die "line $_bad of $DIR/index is not 'module ARCH K IDENT SIZE SHA256 FILE [linker=lld21]'" "fix the index; the package would refuse or ignore it"
 # what is already at the target: a link or a directory is refused, never written through or into
 [ ! -L "$DIR/index.sig" ] || die "$DIR/index.sig is a symbolic link; refused" "remove it and run again"
 [ ! -d "$DIR/index.sig" ] || die "$DIR/index.sig is a directory; refused" "remove it and run again"

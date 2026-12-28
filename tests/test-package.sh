@@ -34,11 +34,11 @@ rc() { [ "$RC" = "$1" ]; }
 exists() { [ -e "$1" ]; }
 absent() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
 same() { [ "$1" = "$2" ]; }
-nfiles() { find "$1" -type f ! -path '*/var/db/strix-amdgpu/*' | wc -l | tr -d ' '; }
+nfiles() { find "$1" -type f ! -path "$1/boot/firmware/amdgpu/.gpufw.lock" ! -path '*/var/db/strix-amdgpu/*' | wc -l | tr -d ' '; }
 
 VER=$(cat "$STAGE/share/strix-amdgpu/VERSION"); VMAJ=$(echo $VER | cut -d. -f1 | sed "s/^0*//"); VMIN=$(echo $VER | cut -d. -f2 | sed "s/^0*//"); VPAT=$(echo $VER | cut -d. -f3 | sed "s/^0*//")
 PKGTAR=strix-amdgpu-$VER.tar
-BASEENV="STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_KMOD=mock STRIX_PROVIDER_KLD=dryrun STRIX_PROVIDER_PANEL=mock STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$KFX/kernel-match.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console STRIX_KLD_LOG=$T/kld.log"
+BASEENV="STRIX_PROVIDER_NET=fake STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_KMOD=mock STRIX_PROVIDER_KLD=dryrun STRIX_PROVIDER_PANEL=mock STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$KFX/kernel-match.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console STRIX_KLD_LOG=$T/kld.log"
 XENV=
 newroot() { N=$((N + 1)); ROOT=$T/r$N; mkdir -p "$ROOT"; XENV=; : > "$T/console"; rm -f "${T:?}/kld.log"; }
 run() { OUT=$(env $BASEENV $XENV STRIX_ROOT=$ROOT "$TOOL" "$@" 2>&1); RC=$?; }
@@ -78,7 +78,7 @@ t "version --json string and integers" has "\"string\":\"$VER\",\"major\":$VMAJ,
 newroot; run version
 t "version prints the date version" has "$VER"
 newroot; XENV="STRIX_PCI_FILE=$FX/pci-otheramd.txt"; run check
-t "other AMD ID passes when the manifest cpu pattern matches" rc 0
+t "an AMD ID the manifest does not list is refused even on the same cpu (3)" rc 3
 newroot; XENV="STRIX_KERNEL_FILE=$KFX/kernel-cpu-intel.txt"; run check
 t "the manifest id alone also passes the gate" rc 0
 
@@ -126,7 +126,7 @@ t "uninstall succeeds" rc 0
 t "uninstall removes the firmware" absent "$ROOT/$FW/gc_11_5_0_pfp.bin"
 t "uninstall removes the tool" absent "$ROOT/usr/local/sbin/strix-amdgpu"
 t "uninstall removes the state" absent "$ROOT/var/db/strix-amdgpu"
-t "uninstall leaves no files at all" same "$(nfiles "$ROOT")" 0
+t "uninstall leaves no payload files" same "$(nfiles "$ROOT")" 0
 run uninstall
 t "second uninstall is a no-op" has "nothing to uninstall"
 t "second uninstall succeeds" rc 0
@@ -153,6 +153,7 @@ t "no kldload happened on that refusal" hasnt "would kldload"
 run load --fetch
 t "load --fetch fetches then loads" rc 0
 t "load --fetch restored the file" exists "$ROOT/$FW/gc_11_5_0_me.bin"
+mkdir -p "$ROOT/var/run"; : > "$ROOT/var/run/strix_amdgpu.boot-done"   # the rc script of this boot has run
 run hook vendor 0x1002 device 0x150e class 0x030000
 t "devd hook on the AMD display device loads" has "panel is lit"
 run hook vendor 0x10de device 0x2d04 class 0x030200
@@ -263,6 +264,7 @@ t "Navi 33 rerun changes nothing" same "$SNAPN" "$(snap "$ROOT")"
 run load
 t "load on Navi 33 needs no flag once installed" rc 0
 t "load on Navi 33 reports a lit panel" has "panel is lit"
+mkdir -p "$ROOT/var/run"; : > "$ROOT/var/run/strix_amdgpu.boot-done"
 run hook vendor 0x1002 device 0x7480 class 0x030000
 t "devd hook for Navi 33 loads" has "panel is lit"
 printf 'X' | dd of="$ROOT/$FW/vcn_4_0_4.bin" bs=1 seek=2 conv=notrunc 2>/dev/null
@@ -382,11 +384,12 @@ for kind in flip trunc grow huge empty; do
 done
 newroot; cp_server; break_fw gone gc_11_5_0_rlc.bin; XENV="STRIX_URL=file://$T/srv"; run install
 t "required firmware missing at the source: refused (5)" rc 5
-newroot; cp_server; break_fw gone isp_4_1_1.bin; XENV="STRIX_URL=file://$T/srv"; run install
+newroot; cp_server; break_fw gone umsch_mm_4_0_0.bin; XENV="STRIX_URL=file://$T/srv"; run install
 t "optional firmware missing at the source: still installs" rc 0
-t "the optional file is simply absent" absent "$ROOT/$FW/isp_4_1_1.bin"
-newroot; cp_server; break_fw flip isp_4_1_1.bin; XENV="STRIX_URL=file://$T/srv"; run install
-t "optional firmware that fails its hash is skipped, not installed" absent "$ROOT/$FW/isp_4_1_1.bin"
+t "the optional file is simply absent" absent "$ROOT/$FW/umsch_mm_4_0_0.bin"
+newroot; cp_server; break_fw flip umsch_mm_4_0_0.bin; XENV="STRIX_URL=file://$T/srv"; run install
+t "optional firmware with a bad source hash fails installation" rc 4
+t "optional firmware that fails its hash is not installed" absent "$ROOT/$FW/umsch_mm_4_0_0.bin"
 # modules and sources
 newroot; cp_server; printf 'X' | dd of="$T/srv/kmods/$ARCH-1600030-GENERIC/amdgpu.ko" bs=1 seek=2 conv=notrunc 2>/dev/null
 XENV="STRIX_URL=file://$T/srv"; run install
@@ -565,47 +568,50 @@ t "files-only keeps a full install's state" has '"mode":"full"'
 newroot; run install; rm "${ROOT:?}/etc/rc.conf.d/strix_amdgpu"; run install
 t "boot enable file missing: rerun repairs it, not 'already installed'" exists "$ROOT/etc/rc.conf.d/strix_amdgpu"
 t "and does not claim nothing to do" hasnt "already installed"
-newroot; cp_server; break_fw gone isp_4_1_1.bin; XENV="STRIX_URL=file://$T/srv"; run install
-cp "$SERVER/firmware/isp_4_1_1.bin" "$T/srv/firmware/"; run firmware
-t "optional file appears later: firmware fetches it" exists "$ROOT/$FW/isp_4_1_1.bin"
+newroot; cp_server; break_fw gone umsch_mm_4_0_0.bin; XENV="STRIX_URL=file://$T/srv"; run install
+cp "$SERVER/firmware/umsch_mm_4_0_0.bin" "$T/srv/firmware/"; run firmware
+t "optional file appears later: firmware fetches it" exists "$ROOT/$FW/umsch_mm_4_0_0.bin"
 run uninstall
 t "firmware fetched after install is removed by uninstall" same "$(nfiles "$ROOT")" 0
 newroot; run install; echo "$T/outside" >> "$ROOT/var/db/strix-amdgpu/dirs"; run uninstall
 t "hostile directory in the state: uninstall refused" rc 1
 t "the outside directory is untouched" exists "$T/outside/keep"
-printf 'junk\n' > "$T/optjunk"; newroot; mkdir -p "$ROOT/$FW"; cp "$T/optjunk" "$ROOT/$FW/isp_4_1_1.bin"; cp_server; break_fw gone isp_4_1_1.bin
+printf 'junk\n' > "$T/optjunk"; newroot; mkdir -p "$ROOT/$FW"; cp "$T/optjunk" "$ROOT/$FW/umsch_mm_4_0_0.bin"; cp_server; break_fw gone umsch_mm_4_0_0.bin
 XENV="STRIX_URL=file://$T/srv"; run install
-OPTH=$(manhash isp_4_1_1.bin)
+OPTH=$(manhash umsch_mm_4_0_0.bin)
 t "a present optional file with a wrong hash and no good copy at the source: install refused (4)" rc 4
-t "that refusal names the file" has "isp_4_1_1.bin"
+t "that refusal names the file" has "umsch_mm_4_0_0.bin"
 t "that refusal gives the expected sha256" has "$OPTH"
 t "that refusal wrote nothing but the file that was there" same "$(nfiles "$ROOT")" 1
 newroot; run install
 t "positive: a present optional file with the right hash loads" rc 0
 run load
 t "positive: load with every firmware file right" rc 0
-printf 'X' | dd of="$ROOT/$FW/isp_4_1_1.bin" bs=1 seek=3 conv=notrunc 2>/dev/null; run load
+printf 'X' | dd of="$ROOT/$FW/umsch_mm_4_0_0.bin" bs=1 seek=3 conv=notrunc 2>/dev/null; run load
 t "a present optional file with a wrong hash (same size) is refused at load (4)" rc 4
-t "load names the optional file" has "isp_4_1_1.bin"
-t "load names it once in a message" same "$(printf '%s\n' "$OUT" | sed -n 1p | grep -o 'isp_4_1_1.bin' | wc -l | tr -d ' ')" 1
-t "load names the firmware directory before the detail" has "firmware in $ROOT/$FW is missing or changed: isp_4_1_1.bin has the wrong sha256"
+t "load names the optional file" has "umsch_mm_4_0_0.bin"
+t "load names it once in a message" same "$(printf '%s\n' "$OUT" | sed -n 1p | grep -o 'umsch_mm_4_0_0.bin' | wc -l | tr -d ' ')" 1
+t "load names the firmware directory before the detail" has "firmware in $ROOT/$FW is missing or changed: umsch_mm_4_0_0.bin has the wrong sha256"
 t "load gives the expected sha256" has "$OPTH"
 t "load did not load the driver" hasnt "would kldload"
 run --json status
 t "status does not call the firmware verified" has '"verified":false'
-cp "$T/optjunk" "$ROOT/$FW/isp_4_1_1.bin"; run load
+cp "$T/optjunk" "$ROOT/$FW/umsch_mm_4_0_0.bin"; run load
 t "a present optional file of the wrong size is refused at load too (4)" rc 4
 t "that names the file and the expected sha256" has "$OPTH"
 run firmware
 t "firmware repairs the bad optional file" rc 0
 run load
 t "after the repair load succeeds" rc 0
-newroot; cp_server; break_fw gone isp_4_1_1.bin; XENV="STRIX_URL=file://$T/srv"; run install; run load
+newroot; cp_server; break_fw gone umsch_mm_4_0_0.bin; XENV="STRIX_URL=file://$T/srv"; run install; run load
 t "positive: an absent optional file still loads" rc 0
 OUT=$(env $BASEENV STRIX_UID=1001 STRIX_ROOT=$ROOT "$TOOL" --dry-run firmware 2>&1); RC=$?
 t "firmware --dry-run needs no root" rc 0
 newroot; XENV="STRIX_FWDIR=$T/elsewhere-fw"; run install
 t "STRIX_FWDIR outside STRIX_ROOT refused (2)" rc 2
+newroot; XENV="STRIX_FWDIR=$ROOT/../outside-fw/amdgpu"; run install
+t "STRIX_FWDIR climbing out of STRIX_ROOT with .. refused (2)" rc 2
+t "nothing was created outside STRIX_ROOT" absent "$ROOT/../outside-fw"
 newroot; mkdir -p "$ROOT/var/db/strix-amdgpu/lock"; run install
 t "lock with no pid is recovered after a short grace" rc 0
 man_vars=$(grep -o 'STRIX_[A-Z_]*' "$SRC"/tools/strix-amdgpu "$SRC"/tools/lib/lib.sh "$SRC"/tools/providers/*.sh "$SRC"/install.sh | sed 's/.*://' | sort -u | grep -v 'STRIX_PROVIDER_\|STRIX_MOCK\|STRIX_SLOW\|STRIX_KLD_LOG\|STRIX_TEST_NOCHECK')

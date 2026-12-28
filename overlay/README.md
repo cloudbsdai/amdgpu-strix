@@ -23,9 +23,12 @@ drm-612-kmod-pin-bump.diff is the patch.
 The module build in this package does not use the port. It applies the same overlay patches
 itself, from `patches/`, in the order and for the architectures listed in `series` (one
 line per patch: file, strip level, `all` or a machine architecture such as `aarch64`). The
-five patches for all architectures include four amdgpu port patches and
+eight patches for all architectures include four amdgpu port patches,
 `patch-dcn401-mcache-fp.diff`, which guards the call into DML2.1 mcache programming
-on DCN 4.0.1. The three aarch64-only patches enable display-core floating point
+on DCN 4.0.1, and three DC_FP guards (`patch-dcn32-patch-dpm-table-fp.diff`,
+`patch-dcn35-dml-init-fp.diff`, `patch-dcn351-dml-init-fp.diff`) that put a floating-point
+call between `DC_FP_START()` and `DC_FP_END()`; `tests/test-dcfp-patches.sh` checks each
+of them against a source excerpt. The aarch64-only patches enable display-core floating point
 and guard two more calls on arm64. The build dry-runs each patch first and reports
 its name if it fails. To replay the full series on both architectures with a local
 copy of the pinned archive, set `STRIX_TEST_DRM_ARCHIVE` to its path and run `make test`.

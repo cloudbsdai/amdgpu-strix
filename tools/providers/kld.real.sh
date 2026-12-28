@@ -38,6 +38,23 @@ kld_check() {
 		[ "$(sha_of "$_f")" = "$(st_get "sha256_$_m")" ] || kld_refuse "module $_m.ko differs from what install verified" "strix-amdgpu install"
 	done
 	[ -n "$(kld_order)" ] || kld_refuse "no module is recorded for this install" "strix-amdgpu install"
+	[ -n "$DRYRUN" ] || kld_env_check
+}
+
+# kld_env_check: a loader tunable only counts when the running kernel has it in its
+# environment, so each name in the install's loader.conf.d file is read back with kenv(1)
+# and must equal the staged value; a mask that was staged after the boot is not in force
+# and the driver would load with its defaults.
+kld_env_check() {
+	loader_matches || kld_refuse "loader settings missing or changed since install" "strix-amdgpu install"
+	while IFS='=' read -r _k _v; do
+		case $_k in ''|'#'*) continue ;; esac
+		_v=${_v#\"}; _v=${_v%\"}
+		_got=$(kenv -q "$_k" 2>/dev/null) || _got=
+		[ "$_got" = "$_v" ] || kld_refuse "the kernel environment has $_k=${_got:-(unset)}, the install needs $_v" "boot with $LOADERCONF in place, then run: strix-amdgpu load"
+	done <<EOF
+$RECORDED
+EOF
 }
 
 kld_summary() {

@@ -1,7 +1,7 @@
 # amdgpu-strix
 
-The amdgpu display driver package for the Radeon 890M (Strix Point, Ryzen AI 9 HX 370) in the
-Framework Laptop 16, on FreeBSD 16-CURRENT. One package, no base kernel change: amdgpu is a
+The amdgpu display driver package for the Radeon 890M (Strix Point, Ryzen AI 9 HX 370) in
+any machine that has it (the Framework Laptop 16 is the first tested sample), on FreeBSD 16-CURRENT. One package, no base kernel change: amdgpu is a
 separate kernel module on the stock LinuxKPI.
 
 Version 2026.12.01 (date based).
@@ -79,9 +79,9 @@ returns to a safe boot environment by itself. The kit is not part of this reposi
     strix-amdgpu firmware --from-dir DIR   # no network: use files you copied over
     strix-amdgpu uninstall
 
-amdgpu is not in `kld_list`. At boot the rc script re-checks every firmware file against the
-manifest (fetching what is missing once the network is up) and loads the driver only if all
-pass. A connected built-in panel (an eDP or LVDS connector) counts as lit only when the driver attached and
+amdgpu is not in `kld_list`. At boot the rc script runs `strix-amdgpu attach`: `gpufw` re-checks every
+firmware file of the card (fetching what is wrong once the network is up) and the driver loads only if all
+pass (see "What happens when a card is installed"). A connected built-in panel (an eDP or LVDS connector) counts as lit only when the driver attached and
 the backlight reads above zero. A connected external connector (HDMI or DisplayPort on a discrete card, or on a
 laptop whose own panel is off) has no backlight: it is lit when amdgpu took the console on a frame buffer with a
 mode, and dark when it is connected and nothing is driven on it. The kernel messages name no connector for a mode
@@ -102,6 +102,53 @@ The module build is reproducible: build paths are mapped to fixed names, so two 
 If the kernel is updated, the installed module no longer matches: `load` refuses and tells you
 to run the installer again.
 
+## gpufw: the firmware fetcher
+
+`tools/gpufw` fetches, verifies and installs the firmware named by a sha256-pinned manifest
+(`firmware/gpufw-manifest.json`, written from `firmware/devices.manifest` by `gpufw --manifest-version V --vendor amd --package strix-amdgpu --install-dir amdgpu convert firmware/devices.manifest`, as the build does; never
+typed by hand). The firmware is never in this repository or the package: each file is downloaded,
+checked against its pinned size and hash, and moved into `/boot/firmware/amdgpu` with one rename, so
+a refused file leaves nothing behind and a second run changes nothing.
+
+    gpufw --id 1002:150e -n fetch        # resolve the Strix set, change nothing
+    doas gpufw --id 1002:150e fetch      # fetch, verify, install
+    gpufw --id 1002:150e verify --json   # check what is installed
+    gpufw fetch --jsonl                  # one line per file, then a summary
+
+Every failure has a named reason (`bad-sha256`, `truncated`, `oversize`, `fetch-failed`,
+`source-missing`, `write-failed`, `bad-manifest`, `no-manifest`, `no-set`, `symlink`, `bad-config`, `fetch-disabled`, `locked`; `verify` also says `missing` and `optional-absent`); the exit status is 0 done, 1 a file or the manifest
+failed its check, 2 wrong use, 3 the firmware could not be had, 4 another run holds the lock (a second run waits up to 60 seconds for it, then says so). A fetch stops at the first network failure; the files after it are marked not tried (`"tried": false`, "not tried" in the text). On the boot and devd paths no new file is started after 300 seconds in all (the transfer in progress finishes); an install and `strix-amdgpu firmware` keep what they fetched in a private staging directory and finish over several runs, with the limit applying to 300 seconds without a file placed. After one IPv6 timeout the rest of the fetch asks for IPv4.
+On a very slow link (about 60 seconds a file) the boot path places only some files per boot (5 of 14), so a card on such a link needs several boots before the driver loads. To finish at once, run `strix-amdgpu install` (or `strix-amdgpu firmware`), which keeps what it fetched between runs and gives up only after 300 seconds without a file placed, or `doas gpufw --id <vendor>:<device> --fetch-limit stall fetch`. `strix-amdgpu uninstall` removes what an install that was cut short kept.
+`--from DIR` installs from a directory when there is no network. The manifest shape is in
+`schema/gpufw-manifest-1.schema.json` and is the same for every GPU vendor; `gpufw` itself names no vendor: each provider ships its own `share/gpufw/manifests/<provider>.json` (this package is the `amdgpu` provider) and `--id` finds the manifest that lists a device. See `man gpufw`.
+
+## What happens when a card is installed
+
+Firmware is never in the package and never in `kld_list`: `amdgpu` is loaded by `strix-amdgpu`, and only after
+`gpufw` has verified the firmware of that card. Two things start it, and both follow the same order: a clean `gpufw verify` is the only thing that lets `kldload` run.
+
+**At boot** (`rc.d/strix_amdgpu`, which runs `strix-amdgpu attach --auto --wait 60`):
+
+1. `gpufw verify` re-hashes every file of the firmware set of the card (the card is resolved from the live PCI
+   list by vendor and device ID, never by bus address).
+2. If a file is missing or wrong, and only then, and only if the network is up, one `gpufw fetch` runs. It
+   fetches only files named in the manifest, each checked against its pinned size and sha256 before it is
+   moved into place. With no network the boot hook stops here and says why (`no-network`).
+3. `gpufw verify` runs again.
+4. Only a clean verify lets `strix-amdgpu` run `kldload amdgpu`. Any failure leaves `amdgpu` unloaded, prints the
+   reason on the console and in syslog, and exits non-zero. A second run verifies the firmware again, finds the driver loaded and loads nothing.
+
+**When a card appears** (`devd/strix-amdgpu.conf`, an `attach` rule for an AMD display-class device that vgapci has attached: vgapci attaches to every display device, so there is no "no driver" event; the rule matches vgapci's attach event by vendor and class, which fires on a hot plug and after `devctl attach`; devd also works through the attach events queued at boot, before the network and the rc script, so the hook does nothing while `strix_amdgpu_enable` is off and nothing until the rc script's attach has ended in this boot: the rc script serves the boot; after a fresh install the hook acts from the next boot, or from the next attach): the rule
+runs `strix-amdgpu hook`, which takes the vendor and device ID from the event and then follows the same order as
+boot for that device (`gpufw --id <vendor>:<device> verify`, one fetch only if a file is wrong and the network is
+up, verify again, then load). A card whose firmware is already good causes no fetch and no network access. If amdgpu
+is already loaded (a second card), its firmware is verified and fetched and nothing is loaded twice. A device whose ID
+has no firmware set in the manifest is refused with one line naming the reason (`no-set`), status 3, and nothing is
+loaded. Whatever either path fetches is recorded with the install, so `strix-amdgpu uninstall` removes it.
+
+The settings of `gpufw` (transfer timeout, size slack, whether it may fetch at all) are in `gpufw.conf`; see
+`man gpufw.conf`. Each has a short list of accepted values and a default, and a value outside it is refused.
+
 ## Layout
 
 | Path | What is in it |
@@ -111,7 +158,8 @@ to run the installer again.
 | `overlay/` | the drm-kmod patch series, including the DCN 4.0.1 floating-point guard, and the port pin bump (`drm_v6.12.110_2`) with how to apply it |
 | `firmware/` | the device and firmware manifest, the corresponding gpufw JSON, family-table inputs and generated output, the public key the prebuilt index is verified with (`prebuilt.pub`), the build pins, the loader-settings table and the panel-check patterns |
 | `devd/`, `rc.d/` | the devd rule and the rc script the installer puts in place |
-| `man/` | `strix-amdgpu(8)` |
+| `schema/` | the JSON Schemas of the firmware manifest and of the `gpufw` output (`samples.json` names a captured sample for each) |
+| `man/`, `etc/` | `strix-amdgpu(8)`, `gpufw(8)`, `gpufw.conf(5)`, and the sample `gpufw.conf` (every setting at its default) |
 | `tests/` | positive and negative tests for every tool; `make test` runs them all |
 | `docs/` | the plan, the power-save design and test matrix, the base update, the backport list, the licence audit and the build evidence; indexed in `docs/README.md` |
 

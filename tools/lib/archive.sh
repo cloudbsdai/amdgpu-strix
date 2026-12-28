@@ -19,7 +19,14 @@ archive_listing_ok() {
 # expected size plus a little, so a hostile server cannot fill the disk. Fails
 # when the transfer failed; a transfer cut off by the cap fails with a status
 # above 128.
+FETCH_SOURCE_MISSING=2
 capped_fetch() {
 	case $1 in https://*|file://*) ;; *) return 1 ;; esac
-	( ulimit -f $(( ($3 + 511) / 512 + 2 )) 2>/dev/null; fetch -q -T "${STRIX_FETCH_TIMEOUT:-30}" -o "$2" "$1" ) >/dev/null 2>&1
+	_fetch_error=$( ( ulimit -f $(( ($3 + 511) / 512 + 2 )) 2>/dev/null; LC_ALL=C fetch -q -T "${STRIX_FETCH_TIMEOUT:-30}" -o "$2" "$1"  ) 2>&1 >/dev/null) && return 0
+	_fetch_status=$?
+	case "$1:$_fetch_error" in
+	https://*": Not Found"|file://*": No such file or directory") return "$FETCH_SOURCE_MISSING" ;;
+	esac
+	[ "$_fetch_status" -ne "$FETCH_SOURCE_MISSING" ] || return 1
+	return "$_fetch_status"
 }

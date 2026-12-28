@@ -1,0 +1,10 @@
+#!/bin/sh
+# fake kenv(8): kenv -q NAME prints the value. FAKE_KENV names a file of name="value" lines;
+# without it the value comes from the staged loader.conf.d file under STRIX_ROOT, as on a
+# host that booted with that file in place.
+[ "${1:-}" = -q ] && shift
+src=${FAKE_KENV:-${STRIX_ROOT:-}/boot/loader.conf.d/strix-amdgpu.conf}
+[ -f "$src" ] || exit 1
+v=$(sed -n "s/^$1=\"\(.*\)\"\$/\1/p" "$src" | sed -n 1p)
+[ -n "$v" ] || exit 1
+printf '%s\n' "$v"

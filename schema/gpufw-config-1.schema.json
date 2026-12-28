@@ -1,0 +1,46 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "gpufw-config-1",
+ "version": "1.0",
+ "title": "gpufw config: what gpufw config prints with --json (one object) or --jsonl (one line, with event config)",
+ "type": "object",
+ "required": ["schema", "tool", "command", "config", "knobs"],
+ "additionalProperties": false,
+ "properties": {
+  "schema": {"const": 1},
+  "event": {"const": "config"},
+  "tool": {
+   "type": "object", "required": ["name", "version"], "additionalProperties": false,
+   "properties": {
+    "name": {"const": "gpufw"},
+    "version": {"$ref": "#/$defs/version"}
+   }
+  },
+  "command": {"const": "config"},
+  "config": {"type": "string"},
+  "knobs": {"type": "array", "items": {"$ref": "#/$defs/knob"}}
+ },
+ "$defs": {
+  "version": {
+   "type": "object", "required": ["string", "major", "minor", "patch"], "additionalProperties": false,
+   "properties": {
+    "string": {"type": "string"},
+    "major": {"type": "integer", "minimum": 0},
+    "minor": {"type": "integer", "minimum": 0},
+    "patch": {"type": "integer", "minimum": 0}
+   }
+  },
+  "knob": {
+   "type": "object", "required": ["name", "kind", "default", "value"], "additionalProperties": false,
+   "properties": {
+    "name": {"type": "string"},
+    "kind": {"enum": ["range", "set"]},
+    "default": {},
+    "value": {},
+    "min": {"type": "integer"},
+    "max": {"type": "integer"},
+    "accepted": {"type": "array", "items": {"type": "string"}}
+   }
+  }
+ }
+}

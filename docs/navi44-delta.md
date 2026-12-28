@@ -105,3 +105,20 @@ Use `compat.linuxkpi.amdgpu_dcdebugmask=0xc10` for DCN 4.0.1. The pinned
   of the first attach and modeset.
 
 The profile leaves runtime PCI power management at the driver default.
+
+## What the first load showed
+
+A first load of the built modules on a real RX 9060 XT (1002:7590, DCN 4.0.1)
+with the first-light mask above and the verified firmware:
+
+- amdgpu attaches (`Initialized amdgpu 3.61.0 for drmn0 on minor 0`); the
+  display core initialises; Vulkan sees the card (radv, discrete GPU).
+- It lists no connector and sets no mode (`Cannot find any crtc or sizes`), so
+  the display path of this delta, in particular the DCN 4.0.1 connector
+  discovery, is not confirmed on hardware.
+- `kldunload amdgpu` resets the machine with no panic and no dump. The unload
+  (teardown) path is unexplained; until it is fixed, never unload the driver on
+  this card and leave a test by reboot.
+- The build did not show the problem seen with LLD 21: its modules carry no
+  `Linker: LLD` mark, so the build check reads the link line of the build log
+  instead (see `kb_lld` in `tools/providers/kmod.build.sh`).

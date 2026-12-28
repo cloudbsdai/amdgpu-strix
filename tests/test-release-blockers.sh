@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 REVYTECH, Inc.
 # test-release-blockers.sh [BUILDDIR]: the release blockers, each with a positive and a
 # negative test: bounded lock loops, crashed-taker recovery, real providers by default,
 # nothing test-only in the payload, start times independent of TZ and locale, the
@@ -29,7 +31,7 @@ absent() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
 same() { [ "$1" = "$2" ]; }
 # the test harness: scratch root, saved hardware, test providers (the only way to select one)
 HARN="STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$T/kernel-match.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console"
-MOCKS="STRIX_PROVIDER_KMOD=mock STRIX_PROVIDER_KLD=dryrun STRIX_PROVIDER_PANEL=mock"
+MOCKS="STRIX_PROVIDER_KMOD=mock STRIX_PROVIDER_KLD=dryrun STRIX_PROVIDER_PANEL=mock STRIX_PROVIDER_NET=fake"
 XENV=
 newroot() { N=$((N + 1)); ROOT=$T/r$N; mkdir -p "$ROOT"; XENV=; : > "$T/console"; }
 run() { OUT=$(env $HARN $MOCKS $XENV STRIX_ROOT=$ROOT timeout 40 "$TOOL" "$@" 2>&1); RC=$?; }

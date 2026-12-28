@@ -34,6 +34,7 @@ while [ $# -gt 0 ]; do
 	esac
 	shift 2
 done
+[ ! -d "$OUT" ] || die "$OUT is a directory; --out names the file to write" "$USAGE_ERROR"
 [ -n "$MESA" ] || die "set --mesa DIR or STRIX_MESA_DIR (see --help)" "$USAGE_ERROR"
 for f in "$PCI" "$SEED" "$FW"; do
 	[ -r "$f" ] || die "cannot read $f" "$USAGE_ERROR"
@@ -141,4 +142,5 @@ write_row() {
 } > "$tmp/families.table"
 chmod 644 "$tmp/families.table"
 mv -f "$tmp/families.table" "$OUT"
+[ -f "$OUT" ] && [ ! -d "$OUT" ] || die "$OUT is not there after the write"
 printf 'gen-families: wrote %s (%s IDs)\n' "$OUT" "$(grep -c '^id ' "$OUT")"

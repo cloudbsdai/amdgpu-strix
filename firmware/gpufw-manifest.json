@@ -312,13 +312,6 @@
      "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/dcn_3_5_dmcub.bin"
     },
     {
-     "name": "isp_4_1_1.bin",
-     "size": 3859408,
-     "sha256": "f8ab7f5cf10b732a49774b8ac33b0a95a03ff008db167ce119c2e29c93b80932",
-     "optional": true,
-     "url": "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/139d861f488ee40fdcdf812927dca8463fdee5af/amdgpu/isp_4_1_1.bin"
-    },
-    {
      "name": "umsch_mm_4_0_0.bin",
      "size": 386656,
      "sha256": "6062fdd774e89251d5990df6bf4eb0cf546ce8e26beae1667bcdbdfc6f93c7f8",

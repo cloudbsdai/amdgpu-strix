@@ -75,7 +75,7 @@ check(info["ip"]["display"]["string"] == "3.5.0" and info["ip"]["media"]["string
       "display and media IP map to the common names")
 check(any(f["name"] == "apu" for f in info["flags"]) and all("index" in f for f in info["flags"]),
       "flags are indexed and come from the chip")
-check("gc_11_5_0_pfp.bin" in info["firmware"] and info["firmware"]["isp_4_1_1.bin"]["fatal"] is False
+check("gc_11_5_0_pfp.bin" in info["firmware"] and info["firmware"]["umsch_mm_4_0_0.bin"]["fatal"] is False
       and info["firmware"]["gc_11_5_0_pfp.bin"]["fatal"] is True,
       "firmware is names only (required or optional), from the manifest")
 check(p.classify(Dev(0x1002, 0x7480), Ctx())["generation"]["name"] == "navi33", "Navi 33 test device classifies")

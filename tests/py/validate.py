@@ -1,11 +1,16 @@
 # validate.py SCHEMA JSONFILE: a small JSON Schema subset check (type, required,
-# properties, const, items, $ref to #/$defs). Run with python3 -I.
+# properties, enum, const, items, $ref to #/$defs). Run with python3 -I.
 import json, sys
 schema = json.load(open(sys.argv[1])); doc = json.load(open(sys.argv[2]))
 defs = schema.get("$defs", {})
 T = {"object": dict, "string": str, "boolean": bool, "array": list}
+def check_enum(s, v, path):
+    if "enum" in s and v not in s["enum"]:
+        raise SystemExit("%s: unexpected value %r" % (path, v))
+
 def chk(s, v, path):
     if "$ref" in s: s = defs[s["$ref"].split("/")[-1]]
+    check_enum(s, v, path)
     if "const" in s and v != s["const"]: raise SystemExit("%s: not %r" % (path, s["const"]))
     t = s.get("type")
     if t == "integer":

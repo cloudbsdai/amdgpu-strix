@@ -87,11 +87,11 @@ DM_GOOD=$T/dmesg.good; cat > "$DM_GOOD" <<'EOF'
 fb0: amdgpudrmfb frame buffer device
 EOF
 SC_NOCONN=$T/sysctl.noconn; printf 'kern.ostype: FreeBSD\n' > "$SC_NOCONN"
-mkdir -p "$T/bl" "$T/nobl"; : > "$T/bl/backlight0"
+mkdir -p "$T/bl" "$T/nobl"; : > "$T/bl/amdgpu_bl0"
 SC_GOOD=$T/sysctl.good; printf 'kern.ostype: FreeBSD\nsys.device.drmn0.card0-eDP-1.status: connected\n' > "$SC_GOOD"
 : > "$T/empty"
 
-HARN="STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$T/kernel-newk.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console STRIX_SRC=$T/src STRIX_TOOLBIN=$T/tb FAKE_LOG=$T/fake.log FAKE_DMESG=$DM_GOOD FAKE_DMESG_BEFORE=$T/empty FAKE_SYSCTL=$SC_GOOD STRIX_PANEL_WAIT=1 STRIX_PANEL_CONNECTOR_WAIT=1 STRIX_BACKLIGHT_DIR=$T/bl"
+HARN="STRIX_PROVIDER_NET=fake STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$T/kernel-newk.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console STRIX_SRC=$T/src STRIX_TOOLBIN=$T/tb FAKE_LOG=$T/fake.log FAKE_DMESG=$DM_GOOD FAKE_DMESG_BEFORE=$T/empty FAKE_SYSCTL=$SC_GOOD STRIX_PANEL_WAIT=1 STRIX_PANEL_CONNECTOR_WAIT=1 STRIX_BACKLIGHT_DIR=$T/bl"
 XENV=
 newroot() { N=$((N + 1)); ROOT=$T/r$N; mkdir -p "$ROOT"; XENV=; : > "$T/console"; : > "$T/fake.log"; rm -f "$T/fake.log.sc" "$T/fake.log.dm"; }
 run() { OUT=$(env $HARN $XENV PATH="$T/fb:$PATH" STRIX_ROOT=$ROOT timeout 120 "$TOOL" "$@" 2>&1); RC=$?; }
@@ -179,6 +179,12 @@ chk_refusal "a failing build" 1 "the module build failed"
 t "a failing build: the last lines of the log are shown" has "unknown type name"
 newroot; XENV="FAKE_NOLLD=1"; run install
 chk_refusal "a module linked by GNU ld" 3 "was not linked by LLD"
+newroot; XENV="FAKE_LINKER=lld21"; run install
+t "a module of LLD 21 (no mark in it, the ld.lld link line in the log) builds (0)" rc 0
+newroot; XENV="FAKE_LINKER=unmarked"; run install
+chk_refusal "a module with no mark and no ld.lld link line in the log" 3 "was not linked by LLD"
+newroot; XENV="FAKE_LINKER=gold"; run install
+chk_refusal "a module with the gold note, whatever the log says" 3 "was not linked by LLD"
 set_series "bad.diff 0 all"; newroot; run install; set_series "p1.diff 0 all" "p2.diff 0 aarch64"
 chk_refusal "an overlay patch that does not apply" 3 "bad.diff does not apply"
 newroot; XENV="STRIX_JOBS=abc"; run install
@@ -219,6 +225,15 @@ t "an archive for another ident: make ran" inlog "make "
 mk_index; printf 'ELF\nGNU ld\n' > "$PRE/mk/drm.ko"; tar -cf "$PRE/mods.tar" -C "$PRE/mk" amdgpu.ko drm.ko ttm.ko dmabuf.ko; mk_index
 newroot; XENV="STRIX_PREBUILT_ALLOW_UNSIGNED=1 STRIX_PREBUILT_URL=file://$PRE"; run install
 chk_refusal "prebuilt archive with a module not linked by LLD" 4 "not linked by LLD"
+printf 'ELF\n.note.gnu.gold-version\n' > "$PRE/mk/drm.ko"; tar -cf "$PRE/mods.tar" -C "$PRE/mk" amdgpu.ko drm.ko ttm.ko dmabuf.ko; mk_index
+newroot; XENV="STRIX_PREBUILT_ALLOW_UNSIGNED=1 STRIX_PREBUILT_URL=file://$PRE"; run install
+chk_refusal "prebuilt archive with a module that carries the gold note" 4 "not linked by LLD"
+printf 'ELF prebuilt drm, LLD 21 writes no linker mark\n' > "$PRE/mk/drm.ko"; tar -cf "$PRE/mods.tar" -C "$PRE/mk" amdgpu.ko drm.ko ttm.ko dmabuf.ko; mk_index
+newroot; XENV="STRIX_PREBUILT_ALLOW_UNSIGNED=1 STRIX_PREBUILT_URL=file://$PRE"; run build --out "$T/o5"
+t "unmarked prebuilt without linker evidence is refused" rc 4
+sed 's/$/ linker=lld21/' "$PRE/index" > "$T/declared"; cp "$T/declared" "$PRE/index"
+run build --out "$T/oUnsigned"
+t "unsigned linker declaration is refused" rc 4
 printf 'x' > "$PRE/mk/extra.ko"; tar -cf "$PRE/mods.tar" -C "$PRE/mk" amdgpu.ko drm.ko ttm.ko dmabuf.ko extra.ko; mk_index
 newroot; XENV="STRIX_PREBUILT_ALLOW_UNSIGNED=1 STRIX_PREBUILT_URL=file://$PRE"; run install
 chk_refusal "prebuilt archive with an extra file" 4 "does not hold exactly"
@@ -246,11 +261,11 @@ rm -f "$T/gen2.manifest"; OUT=$(TMPDIR=$T/tmp sh "$SRC/tools/gen-manifest.sh" --
 t "gen-manifest: a required file that cannot be fetched fails (1)" rc 1
 t "gen-manifest: names the file" has "gc_11_5_0_pfp.bin"
 t "gen-manifest: writes nothing when it fails" absent "$T/gen2.manifest"
-sh "$SRC/tools/mkfw.sh" files "$UP/$COMMIT"; rm -f "$UP/$COMMIT/isp_4_1_1.bin"
+sh "$SRC/tools/mkfw.sh" files "$UP/$COMMIT"; rm -f "$UP/$COMMIT/umsch_mm_4_0_0.bin"
 OUT=$(TMPDIR=$T/tmp sh "$SRC/tools/gen-manifest.sh" --commit $COMMIT --manifest "$T/mock.manifest" --url-template "file://$UP/@COMMIT@/@NAME@" --out "$T/gen3.manifest" 2>&1); RC=$?
 t "gen-manifest: an absent optional file is left out (0)" rc 0
-t "gen-manifest: says so" has "isp_4_1_1.bin"
-t "gen-manifest: the line is gone" sh -c "! grep -q isp_4_1_1 $T/gen3.manifest"
+t "gen-manifest: says so" has "umsch_mm_4_0_0.bin"
+t "gen-manifest: the line is gone" sh -c "! grep -q umsch_mm_4_0_0 $T/gen3.manifest"
 OUT=$(sh "$SRC/tools/gen-manifest.sh" --commit main --manifest "$T/mock.manifest" 2>&1); RC=$?
 t "gen-manifest: a branch name instead of a commit is refused (2)" rc 2
 OUT=$(sh "$SRC/tools/gen-manifest.sh" --manifest "$T/mock.manifest" 2>&1); RC=$?
@@ -269,6 +284,8 @@ t "firmware blobs are not committed" sh -c "! find $SRC -name '*.bin' -not -path
 # install against the generated manifest: the source is the fixture upstream, and the release server's firmware directory is not used
 sh "$SRC/tools/mkfw.sh" files "$UP/$COMMIT"
 cp "$T/gen.manifest" "$SH/devices.manifest"
+# the installer fetches with gpufw, which reads its own manifest: written from the line manifest, as the build does
+python3 -I -B "$SRC/tools/gpufw" convert --vendor amd --package strix-amdgpu --install-dir amdgpu "$SH/devices.manifest" > "$T/gpufw-gen.json" && cp "$T/gpufw-gen.json" "$T/st/usr/local/share/gpufw/manifests/amdgpu.json"
 newroot; run install
 t "install fetches every file from the pinned upstream source (0)" rc 0
 GOODFW=1
@@ -295,6 +312,7 @@ newroot; XENV="STRIX_FW_URL=http://x/@NAME@"; run install
 t "a firmware URL that is plain http is refused (2)" rc 2
 # restore the mock manifest for the rest
 cp "$BUILD/stage/usr/local/share/strix-amdgpu/devices.manifest" "$SH/devices.manifest"
+cp "$BUILD/stage/usr/local/share/gpufw/manifests/amdgpu.json" "$T/st/usr/local/share/gpufw/manifests/amdgpu.json"
 
 echo "== 3. loader tunables: first-light defaults, strictly validated"
 newroot; run install
@@ -375,6 +393,29 @@ inst; XENV="STRIX_TEST_NOCHECK=1"; rm -f "$ROOT/$B/ttm.ko"; run load
 t "provider refuses (3) when a module file is missing" rc 3
 inst; XENV="STRIX_TEST_NOCHECK=1 STRIX_PCI_FILE=$FX/pci-navi33.txt"; run load
 t "a different GPU than the one installed for: refused (3)" rc 3
+for damage in missing empty partial altered; do
+	inst
+	profile=$ROOT/boot/loader.conf.d/strix-amdgpu.conf
+	case $damage in
+	missing) rm "$profile" ;;
+	empty) : > "$profile" ;;
+	partial) sed '/dcdebugmask/d' "$profile" > "$T/profile"; cp "$T/profile" "$profile" ;;
+	altered) sed 's/0xc10/0x0/' "$profile" > "$T/profile"; cp "$T/profile" "$profile" ;;
+	esac
+	run load
+	t "$damage loader settings refused" rc 3
+	t "$damage loader settings prevent load" notinlog kldload
+done
+inst; printf 'compat.linuxkpi.amdgpu_dcdebugmask="0x0"\n' > "$T/kenv.wrong"; XENV="FAKE_KENV=$T/kenv.wrong"; run load
+t "a loader tunable not in force in the kernel: refused (3)" rc 3
+t "the refusal names the knob and both values" has "amdgpu_dcdebugmask=0x0, the install needs 0xc10"
+t "a loader tunable not in force: nothing was loaded" notinlog "kldload"
+inst; : > "$T/kenv.empty"; XENV="FAKE_KENV=$T/kenv.empty"; run load
+t "a loader tunable missing from the kernel environment: refused (3)" rc 3
+t "the refusal says the knob is unset" has "(unset)"
+t "a loader tunable missing: nothing was loaded" notinlog "kldload"
+inst; XENV="FAKE_KENV=$T/kenv.wrong"; run --dry-run load
+t "load --dry-run does not read the kernel environment" rc 0
 inst; XENV="FAKE_KLDLOAD_FAIL=amdgpu"; run load
 t "a failing kldload: load fails (1)" rc 1
 t "a failing kldload: the loaded dependencies are unloaded in reverse order" same "$(grep '^kldunload' "$T/fake.log" | tr '\n' ' ')" "kldunload ttm kldunload drm kldunload dmabuf "
@@ -423,11 +464,11 @@ t "panel: lit: no 'dark' message on the console" sh -c "! grep -q 'did not light
 
 echo "== 7. panel: backlight, a late connector, unreadable evidence"
 inst; run load
-t "lit: the backlight is reported" has "backlight: backlight0 brightness 50"
-t "lit: the evidence records the backlight" grep -q "^backlight ok backlight0 50" "$ROOT/$S/panel.evidence"
+t "lit: the backlight is reported" has "backlight: amdgpu_bl0 brightness 50"
+t "lit: the evidence records the backlight" grep -q "^backlight ok amdgpu_bl0 50" "$ROOT/$S/panel.evidence"
 inst; XENV="STRIX_BACKLIGHT_DIR=$T/nobl"; run load
-t "no backlight device: not lit even with a connected connector (1)" rc 1
-t "no backlight device: says so" has "no backlight device exists"
+t "no backlight device: unknown with a connected connector (0)" rc 0
+t "no backlight device: says so" has "no amdgpu backlight evidence"
 t "no backlight device: never claims the panel is lit" hasnt "panel is lit"
 inst; XENV="FAKE_BRIGHTNESS=0"; run load
 t "a backlight at brightness 0: dark (1)" rc 1
@@ -470,7 +511,8 @@ t "unreadable dmesg plus no connector stays unknown (0)" rc 0
 echo "== 7c. panel: external connectors are judged by connector status and modeset, not a backlight"
 # Boot C is the base: an RX 7600 (discrete), HDMI-A-1 connected, a framebuffer modeset, no backlight device.
 # hdmi-driven.dmesg and hdmi-connected.sysctl are that boot's lines; every variant is made from them here.
-PX=$SRC/tests/fixtures/panel
+# the captured display core reports DCN 3.2.1; the installed chip here is the Strix (DCN 3.5), so the display core line is the one the Strix table expects
+PX=$T/panelfx; mkdir -p "$PX"; cp "$SRC"/tests/fixtures/panel/* "$PX/"; sed -i.orig "s/initialized on DCN 3.2.1/initialized on DCN 3.5.0/" "$PX/hdmi-driven.dmesg"
 sysctl_of() { { echo "kern.ostype: FreeBSD"; for _c in "$@"; do echo "sys.class.drm.card0-${_c%=*}.status: ${_c#*=}"; done; } ; }
 sysctl_of HDMI-A-1=connected DP-1=disconnected > "$T/sc.hdmi-dp-off"
 sysctl_of HDMI-A-1=disconnected DP-1=connected > "$T/sc.dp-on"
@@ -567,23 +609,23 @@ t "a driver failure with a connected, modeset connector: never lit" hasnt "panel
 # the laptop: a connected eDP or LVDS connector keeps the backlight check
 inst; XENV="FAKE_DMESG=$PX/hdmi-driven.dmesg FAKE_SYSCTL=$T/sc.edp-on"; run load
 t "internal eDP panel with a backlight: lit (0)" rc 0
-t "internal eDP panel: the backlight is reported" has "backlight: backlight0 brightness 50"
+t "internal eDP panel: the backlight is reported" has "backlight: amdgpu_bl0 brightness 50"
 t "internal eDP panel: the connector is reported" has "connector: eDP-1 connected"
 inst; XENV="$EXT FAKE_DMESG=$PX/hdmi-driven.dmesg FAKE_SYSCTL=$T/sc.edp-on"; run load
-t "internal eDP panel without a backlight: dark (1)" rc 1
-t "internal eDP panel without a backlight: says so" has "no backlight device exists"
+t "internal eDP panel without a backlight: unknown (0)" rc 0
+t "internal eDP panel without a backlight: says so" has "no amdgpu backlight evidence"
 inst; XENV="FAKE_BRIGHTNESS=0 FAKE_DMESG=$PX/hdmi-driven.dmesg FAKE_SYSCTL=$T/sc.edp-on"; run load
 t "internal eDP panel at brightness 0: dark (1)" rc 1
 t "internal eDP panel at brightness 0: says so" has "reads brightness 0"
 inst; XENV="$EXT FAKE_DMESG=$PX/hdmi-driven.dmesg FAKE_SYSCTL=$T/sc.edp-on-hdmi-on"; run load
-t "eDP and HDMI both connected: the backlight is still judged (dark without one) (1)" rc 1
-t "eDP and HDMI both connected: says the backlight is missing" has "no backlight device exists"
+t "eDP and HDMI both connected: unknown without a backlight (0)" rc 0
+t "eDP and HDMI both connected: says the backlight is missing" has "no amdgpu backlight evidence"
 t "eDP and HDMI both connected: never lit" hasnt "panel is lit"
 # LVDS is a built-in panel too
 sysctl_of LVDS-1=connected HDMI-A-1=disconnected > "$T/sc.lvds-on"
 inst; XENV="$EXT FAKE_DMESG=$PX/hdmi-driven.dmesg FAKE_SYSCTL=$T/sc.lvds-on"; run load
-t "internal LVDS panel without a backlight: dark (1)" rc 1
-t "internal LVDS panel without a backlight: says so" has "no backlight device exists"
+t "internal LVDS panel without a backlight: unknown (0)" rc 0
+t "internal LVDS panel without a backlight: says so" has "no amdgpu backlight evidence"
 inst; XENV="FAKE_DMESG=$PX/hdmi-driven.dmesg FAKE_SYSCTL=$T/sc.lvds-on"; run load
 t "internal LVDS panel with a backlight: lit (0)" rc 0
 # a closed lid: the eDP is listed but disconnected, the external display decides
@@ -663,7 +705,7 @@ t "load --dry-run writes no guard" absent "$ROOT/$GF"
 inst; XENV="FAKE_SYSCTL=$SC_NOCONN"; run load; XENV=; run uninstall
 t "uninstall removes the guard" absent "$ROOT/$GF"
 t "uninstall leaves no state directory" absent "$ROOT/$S"
-t "the rc script boot load is a guarded one" grep -q 'load --auto' "$SRC/rc.d/strix_amdgpu"
+t "the rc script boot load is a guarded one" grep -q 'attach --auto' "$SRC/rc.d/strix_amdgpu"
 t "the man page documents the boot guard" grep -q 'BOOT GUARD' "$SRC/man/strix-amdgpu.8"
 t "the README documents the boot guard" grep -q 'boot guard' "$SRC/README.md"
 
@@ -869,6 +911,20 @@ if command -v openssl >/dev/null 2>&1 && openssl genrsa -out "$KEY" 2048 >/dev/n
 	newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$PUB"; run install
 	t "a correctly signed index is used (0)" rc 0
 	t "signed index: says prebuilt" has "module (prebuilt)"
+	cp "$PRE/mods.tar" "$T/marked.tar"
+	echo unmarked > "$PRE/mk/drm.ko"
+	tar -cf "$PRE/mods.tar" -C "$PRE/mk" amdgpu.ko drm.ko ttm.ko dmabuf.ko
+	mk_index
+	openssl dgst -sha256 -sign "$KEY" -out "$PRE/index.sig" "$PRE/index"
+	run build --out "$T/oNoLinker"
+	t "signed index without linker cannot vouch for unmarked modules" rc 4
+	sed 's/$/ linker=lld21/' "$PRE/index" > "$T/declared"; cp "$T/declared" "$PRE/index"
+	OUT=$(env STRIX_TEST_HARNESS=1 sh "$SRC/tools/sign-index.sh" --key "$KEY" --pub "$PUB" "$PRE" 2>&1); RC=$?
+	t "publisher signs the LLD 21 declaration" rc 0
+	run build --out "$T/oDeclared"
+	t "signed LLD 21 declaration covers unmarked modules" rc 0
+	cp "$T/marked.tar" "$PRE/mods.tar"
+	tar -xf "$PRE/mods.tar" -C "$PRE/mk"
 	printf 'module %s %s GENERIC 1 %s mods.tar\n' "$ARCH" "$KNEW" "$(sha "$PRE/mods.tar")" > "$PRE/index"
 	newroot; XENV="STRIX_PREBUILT_URL=file://$PRE STRIX_PREBUILT_PUBKEY=$PUB"; run install
 	chk_refusal "index changed after signing" 4 "failed its signature check"
@@ -1079,8 +1135,210 @@ t "--help says what it does" has "sign DIR/index"
 t "--help prints no script code" hasnt "here=\$("
 t "--help prints no key path assignment" hasnt "KEY=\${"
 
+echo "== 8. varying configurations: board decorators, dGPU, external display, instance binding"
+# jq-free JSON field read of a flat string value
+jf() { printf '%s\n' "$OUT" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" | sed -n 1p; }
+# 8a. the device is found by vendor and device ID plus the display class, whatever its bus position, subsystem,
+# class subtype or the presence of another GPU; the board is only a label
+newroot; XENV="STRIX_PCI_FILE=$FX/pci-laptop-dgpu.txt"; run --json check
+t "dGPU listed first: the AMD device is still found (0)" rc 0
+t "dGPU first: device id 150e" same "$(jf device)" 150e
+t "dGPU first: subsystem read from the device" same "$(jf subsystem)" f111:000d
+t "the Framework subsystem is a board decorator by label" same "$(jf board)" "Framework Computer (observed)"
+newroot; XENV="STRIX_PCI_FILE=$FX/pci-other-board.txt"; run --json check
+t "another vendor's subsystem, no dGPU: supported (0)" rc 0
+t "another subsystem: same device found" same "$(jf device)" 150e
+t "an unknown board is the plain family base" same "$(jf board)" generic
+newroot; XENV="STRIX_PCI_FILE=$FX/pci-no-subsystem.txt"; run --json check
+t "no subsystem in the pciconf line, no dGPU: supported (0)" rc 0
+t "no subsystem: generic board" same "$(jf board)" generic
+newroot; XENV="STRIX_PCI_FILE=$FX/pci-laptop-dgpu.txt"; run install
+t "install with a dGPU on the bus (0)" rc 0
+XENV="STRIX_PCI_FILE=$FX/pci-laptop-dgpu.txt"; run load
+t "load with a dGPU on the bus (0)" rc 0
+t "load: the panel is lit" has "panel is lit"
+newroot; XENV="STRIX_PCI_FILE=$FX/pci-nvidia.txt"; run --json check
+t "an NVIDIA-only machine is not a supported device (3)" rc 3
+# no card or unit number is written into the tools
+t "no card number or drm unit number is hardcoded in the tools" sh -c '! grep -rnE "card[0-9]|drmn?[0-9]" "$1/tools/providers" "$1/tools/lib" "$1/tools/strix-amdgpu" "$1/devd" "$1/rc.d" | grep -vE "^[^:]*:[0-9]+:[[:space:]]*#" | grep -q .' x "$SRC"
+t "no panel resolution is hardcoded in the tools" sh -c '! grep -rnE "2560|1600|1920|1080" "$1/tools/providers" "$1/tools/lib" "$1/tools/strix-amdgpu" | grep -q .' x "$SRC"
+# 8b. binding to the amdgpu instance: amdgpu is drmn1 here, drmn0 is another GPU
+printf '[drm] amdgpu kernel modesetting enabled.\n[drm] Display Core v3.2.301 initialized on DCN 3.5\n[drm] Initialized amdgpu 3.57.0 20150101 for drmn1 on minor 1\nfb0: amdgpudrmfb frame buffer device\n' > "$T/dm.unit1"
+printf 'sys.device.drmn0.card0-eDP-2.status: connected\nsys.device.drmn1.card1-eDP-1.status: disconnected\n' > "$T/sc.other-connected"
+inst; XENV="FAKE_DMESG=$T/dm.unit1 FAKE_SYSCTL=$T/sc.other-connected"; run load
+t "another GPU's connected connector does not light amdgpu's panel: dark (1)" rc 1
+t "other GPU's connector: says no connector reports connected" has "no connector reports connected"
+printf 'sys.device.drmn0.card0-eDP-2.status: connected\nsys.device.drmn1.card1-eDP-1.status: connected\n' > "$T/sc.both"
+inst; XENV="FAKE_DMESG=$T/dm.unit1 FAKE_SYSCTL=$T/sc.both"; run load
+t "amdgpu is drmn1 and its own connector is connected: lit (0)" rc 0
+t "the evidence says which unit it was bound to" grep -q "bound-to drmn1" "$ROOT/$S/panel.evidence"
+printf 'sys.device.card0-eDP-1.status: connected\n' > "$T/sc.nounit"
+inst; XENV="FAKE_DMESG=$T/dm.unit1 FAKE_SYSCTL=$T/sc.nounit"; run load
+t "a sysctl tree that names no unit falls back to every connector: lit (0)" rc 0
+t "the fallback is recorded" grep -q "bound-to unit-unknown" "$ROOT/$S/panel.evidence"
+# the backlight of another GPU does not stand in for amdgpu's
+rm -rf "$T/bl2"; mkdir -p "$T/bl2"; : > "$T/bl2/nvidia_bl0"; : > "$T/bl2/amdgpu_bl0"
+inst; XENV="FAKE_DMESG=$DM_GOOD FAKE_SYSCTL=$SC_GOOD STRIX_BACKLIGHT_DIR=$T/bl2 FAKE_BRIGHTNESS_nvidia_bl0=0 FAKE_BRIGHTNESS_amdgpu_bl0=40"; run load
+t "another GPU's backlight at 0 does not darken amdgpu's lit panel (0)" rc 0
+inst; XENV="FAKE_DMESG=$DM_GOOD FAKE_SYSCTL=$SC_GOOD STRIX_BACKLIGHT_DIR=$T/bl2 FAKE_BRIGHTNESS_nvidia_bl0=60 FAKE_BRIGHTNESS_amdgpu_bl0=0"; run load
+t "another GPU's backlight on does not light amdgpu's dark one: dark (1)" rc 1
+t "dark amdgpu backlight: says brightness 0" has "reads brightness 0"
+mkdir "$T/foreign"; : > "$T/foreign/nvidia_bl0"
+for brightness in 0 50; do
+	inst; XENV="FAKE_DMESG=$DM_GOOD FAKE_SYSCTL=$SC_GOOD STRIX_BACKLIGHT_DIR=$T/foreign FAKE_BRIGHTNESS=$brightness"; run load
+	t "NVIDIA alone at $brightness gives no AMD evidence" has "no amdgpu backlight evidence"
+	t "NVIDIA alone at $brightness leaves the guard unconfirmed" grep -q '^state=unconfirmed$' "$ROOT/$GF"
+done
+# 8c. an external display alone: no internal panel, so no backlight is required
+printf 'sys.device.drmn0.card0-eDP-1.status: disconnected\nsys.device.drmn0.card0-DP-1.status: connected\n' > "$T/sc.external"
+inst; XENV="FAKE_DMESG=$DM_GOOD FAKE_SYSCTL=$T/sc.external STRIX_BACKLIGHT_DIR=$T/nobl"; run load
+t "external display only, no backlight node: lit (0)" rc 0
+t "external only: the connector is judged by its modeset, not a backlight" grep -q "connector card0-DP-1 connected driven\|connector DP-1 connected driven" "$ROOT/$S/panel.evidence"
+printf 'sys.device.drmn0.card0-eDP-1.status: disconnected\nsys.device.drmn0.card0-DP-1.status: disconnected\n' > "$T/sc.nothing"
+inst; XENV="FAKE_DMESG=$DM_GOOD FAKE_SYSCTL=$T/sc.nothing STRIX_BACKLIGHT_DIR=$T/nobl"; run load
+t "nothing connected at all is still dark (1)" rc 1
+# an internal panel connected with no backlight is unconfirmed
+inst; XENV="FAKE_DMESG=$DM_GOOD FAKE_SYSCTL=$SC_GOOD STRIX_BACKLIGHT_DIR=$T/nobl"; run load
+t "internal panel connected but no backlight node: unknown (0)" rc 0
+# 8d. firmware follows the discovered IP versions: every file set names files for the chip's own IP blocks
+ipcheck() { awk -v M="$SRC/firmware/devices.manifest" '
+	$1=="chip" { cur=$2; next }
+	$1=="ip" && cur { for (i = 2; i <= NF; i++) { split($i, kv, "="); ip[cur, kv[1]] = kv[2] } }
+	$1=="fwset" && cur { fw[cur] = $2 }
+	$1=="file" || $1=="optional" { names[$2] = names[$2] " " $3 }
+	END { bad = 0
+		for (c in fw) for (k in ip) { split(k, kk, SUBSEP); if (kk[1] != c) continue
+			blk = kk[2]; if (blk != "gc" && blk != "vcn" && blk != "sdma" && blk != "vpe" && blk != "psp" && blk != "dcn") continue
+			v = ip[k]; n = split(v, p, "."); full = blk "_" p[1] "_" p[2] "_" p[3]; mm = blk "_" p[1] "_" p[2]
+			found = 0; m = split(names[fw[c]], f, " ")
+			for (j = 1; j <= m; j++) if (index(f[j], full) == 1 || index(f[j], mm "_") == 1) found = 1
+			if (!found) { print c, blk, v, "has no file"; bad = 1 } }
+		exit bad }' "$SRC/firmware/devices.manifest"; }
+t "every chip lists firmware files for each of its own IP versions" ipcheck
+t "the Strix ISP is IP 4.1.0 and no isp_4_1_1 file is pinned" sh -c 'grep -q "isp=4.1.0" "$1" && ! grep -q "isp_4_1_1" "$1"' x "$SRC/firmware/devices.manifest"
+
+echo "== 9. the family table: sources, every family ID, an unknown ID, the runtime IP cross-check"
+FT=$SRC/firmware/families.table
+t "the table records pci.ids with its version" grep -q "^source pci.ids [0-9][0-9.]* sha256 [0-9a-f]\{64\}$" "$FT"
+t "the table records the Mesa AMD tables with a full revision and licence" grep -q "^source mesa-amd-tables [0-9a-f]\{40\} files .* licence MIT$" "$FT"
+t "the table records the linux-firmware revision and name count" grep -q "^source linux-firmware [0-9a-f]\{40\} names [0-9][0-9]* file " "$FT"
+t "the firmware name list is names only and carries its revision" sh -c 'grep -q "^# linux-firmware-revision [0-9a-f]\{40\}$" "$1" && ! grep -v "^#" "$1" | grep -qv "^[a-z0-9_]*\.bin$"' x "$SRC/firmware/amdgpu-fwnames.txt"
+t "the pinned firmware revision is the manifest's" sh -c '[ "$(sed -n "s/^source linux-firmware \([0-9a-f]*\) .*/\1/p" "$1")" = "$(sed -n "s/^revision //p" "$2" | sed -n 1p)" ]' x "$FT" "$SRC/firmware/devices.manifest"
+t "no Linux or GPL driver table is named as a source" sh -c '! grep -qiE "linux.*(pci|amdgpu_drv|drivers/gpu)|gpl" "$1"' x "$FT"
+GEN=$SRC/tools/gen-families.sh
+if [ -r /usr/local/share/hwdata/pci.ids ] && [ -d "${STRIX_MESA_DIR:-/nonexistent}/src/amd/common" ]; then
+	OUT=$(sh "$GEN" --out "$T/fam.regen" 2>&1); RC=$?
+	t "the generator runs from the three sources (0)" rc 0
+	t "the shipped table is what the generator writes from its sources" cmp -s "$T/fam.regen" "$FT"
+	seed_case() {
+		grep '^# mesa-revision ' "$SRC/firmware/families.seed" > "$T/seed.$1" &&
+		    printf '%s\n' "$2" >> "$T/seed.$1"
+	}
+	seed_case badid 'id 1002:ffff chip nothing status recognized gc unknown basis inferred'
+	OUT=$(sh "$GEN" --seed "$T/seed.badid" --out "$T/fam.bad" 2>&1); RC=$?
+	t "a seed ID that pci.ids does not list fails the generator (1)" rc 1
+	t "unknown seed ID: says it is not in pci.ids" has "is not in pci.ids"
+	t "failed generator writes nothing" absent "$T/fam.bad"
+	seed_case badgfx 'id 1002:150e chip strix1 status supported gc 11.5.1 basis mesa-device-table mesa CHIP_STRIX1'
+	OUT=$(sh "$GEN" --seed "$T/seed.badgfx" --out "$T/fam.bad" 2>&1); RC=$?
+	t "a GC version that the Mesa device table contradicts fails (1)" rc 1
+	t "contradicting GC: says what Mesa names" has "Mesa device table has CHIP_STRIX1"
+	seed_case badfw 'id 1002:164f chip phoenix status recognized gc 11.9.9 basis inferred'
+	OUT=$(sh "$GEN" --seed "$T/seed.badfw" --out "$T/fam.bad" 2>&1); RC=$?
+	t "a GC version with no firmware names fails (1)" rc 1
+	t "no firmware names: says so" has "no gc_11_9_9_pfp.bin"
+	seed_case badsym 'id 1002:150e chip strix1 status supported gc 11.5.0 basis mesa-device-table mesa CHIP_NOSUCH'
+	OUT=$(sh "$GEN" --seed "$T/seed.badsym" --out "$T/fam.bad" 2>&1); RC=$?
+	t "a chip symbol Mesa does not have fails (1)" rc 1
+	t "unknown symbol: names the symbol" has "Mesa has no CHIP_NOSUCH"
+	OUT=$(sh "$GEN" --pci-ids "$T/nosuch.ids" --out "$T/fam.bad" 2>&1); RC=$?
+	t "a missing source is a usage-level refusal (2)" rc 2
+fi
+mkpci() { printf 'hostb0@pci0:0:0:0:\tclass=0x060000 rev=0x00 hdr=0x00 vendor=0x1022 device=0x1507 subvendor=0x1234 subdevice=0x5678\nnone0@pci0:9:0:0:\tclass=0x038000 rev=0x00 hdr=0x00 vendor=0x1002 device=0x%s subvendor=0x1234 subdevice=0x5678\n' "$1" > "$T/pci.$1"; }
+for id in $(awk '$1=="id"{sub(/1002:/, "", $2); print $2}' "$FT"); do
+	mkpci "$id"; line=$(grep "^id 1002:$id " "$FT"); st=$(printf '%s\n' "$line" | awk '{print $6}'); nm=$(printf '%s\n' "$line" | sed 's/.* name //'); chip=$(printf '%s\n' "$line" | awk '{print $4}')
+	newroot; XENV="STRIX_PCI_FILE=$T/pci.$id"; run --json check
+	t "family ID $id: check reports it as known" has '"family":{"known":true'
+	t "family ID $id: check reports the chip $chip and status $st" has "\"chip\":\"$chip\",\"status\":\"$st\""
+	newroot; XENV="STRIX_PCI_FILE=$T/pci.$id"; run install
+	case $st in
+	supported) t "family ID $id: a supported chip installs (0)" rc 0 ;;
+	test)
+		t "family ID $id: a test chip is refused without --test-device (3)" rc 3
+		t "family ID $id: the refusal says it is a test device" has "a test device"
+		newroot; XENV="STRIX_PCI_FILE=$T/pci.$id"; run --test-device install
+		t "family ID $id: a test chip installs with --test-device (0)" rc 0 ;;
+	recognized)
+		t "family ID $id: a recognized chip is refused (3)" rc 3
+		t "family ID $id: says it is recognized as its name" has "is recognized as $nm"
+		t "family ID $id: says there is no pinned firmware set" has "no pinned firmware set"
+		t "family ID $id: nothing was changed" absent "$ROOT/boot"
+		t "family ID $id: gives a next step" has "next:" ;;
+	esac
+done
+mkpci ffff; newroot; XENV="STRIX_PCI_FILE=$T/pci.ffff"; run install
+t "an unknown 1002 ID is refused (3)" rc 3
+t "unknown ID: says it is not a known AMD GPU ID" has "is not a known AMD GPU ID"
+t "unknown ID: names the sources it was checked against" has "pci.ids "
+t "unknown ID: nothing was changed" absent "$ROOT/boot"
+t "unknown ID: gives a next step" has "next:"
+newroot; XENV="STRIX_PCI_FILE=$T/pci.ffff"; run --json check
+t "unknown ID: check says the family is not known" has '"family":{"known":false}'
+# the runtime IP version is the family key: a display core of another DCN than the table's means unconfirmed
+printf '[drm] amdgpu kernel modesetting enabled.\n[drm] Display Core v3.2.369 initialized on DCN 3.1\n[drm] Initialized amdgpu 3.57.0 20150101 for drmn0 on minor 0\nfb0: amdgpudrmfb frame buffer device\n' > "$T/dm.dcn31"
+inst; XENV="FAKE_DMESG=$T/dm.dcn31"; run load
+t "a display core of another DCN version than the table's is unconfirmed, not lit (0)" rc 0
+t "DCN mismatch: says what the display core reports" has "reports DCN 3.1"
+t "DCN mismatch: leaves the boot guard" test -f "$ROOT/$S/boot-guard"
+t "DCN mismatch: evidence records both versions" grep -q "ip-check dcn observed 3.1 expected 3.5.0" "$ROOT/$S/panel.evidence"
+inst; XENV=; run load
+t "the matching DCN is recorded as such" grep -q "ip-check dcn observed 3.5 expected 3.5.0" "$ROOT/$S/panel.evidence"
+
 echo "== 6. the stubs are gone"
 t "the real providers do not say not implemented" sh -c "! grep -rq 'not implemented\|not written yet\|not available yet' $SRC/tools/providers $SRC/README.md $SRC/man"
+
+echo "== 8. a second load or attach with amdgpu already loaded (a devd event takes the same path, tests/test-gpufw-hook.sh): the panel is judged by the whole buffer, and a guard needs positive evidence"
+GUARD=boot-guard
+# the driver loaded and the panel lit (the good buffer, which holds the once-only initialised lines): lit, and no guard
+inst; XENV="FAKE_LOADED=amdgpu"; run load
+t "loaded driver, lit panel: rc 0" rc 0
+t "loaded driver, lit panel: says the panel is lit" has "panel is lit"
+t "loaded driver, lit panel: no boot guard is written" absent "$ROOT/var/db/strix-amdgpu/$GUARD"
+t "loaded driver, lit panel: nothing is loaded twice" notinlog "kldload"
+inst; XENV="FAKE_LOADED=amdgpu"; run attach
+t "attach with the driver loaded and the panel lit: rc 0" rc 0
+t "attach with the driver loaded: no boot guard" absent "$ROOT/var/db/strix-amdgpu/$GUARD"
+# the buffer has lost the once-only lines (it wrapped, or the machine ran long): nothing is known, so nothing is disabled
+inst; XENV="FAKE_LOADED=amdgpu FAKE_DMESG=$T/dm.wrapped"; echo "nothing about the gpu here" > "$T/dm.wrapped"; run load
+t "loaded driver, no evidence in the buffer: rc 0, it cannot tell" rc 0
+t "loaded driver, no evidence: says it cannot tell" has "cannot tell"
+t "loaded driver, no evidence: no boot guard is written" absent "$ROOT/var/db/strix-amdgpu/$GUARD"
+# a failure the driver printed is positive evidence: the guard is written
+inst; XENV="FAKE_LOADED=amdgpu FAKE_DMESG=$T/dm.lfail"; { cat "$DM_GOOD"; echo "drmn0: amdgpu_device_ip_init failed"; } > "$T/dm.lfail"; run load
+t "loaded driver, a failure line: dark (1)" rc 1
+t "loaded driver, a failure line: the guard says dark" grep -q "state=dark" "$ROOT/var/db/strix-amdgpu/$GUARD"
+# a guard from an earlier boot is cleared by a lit panel on a second load
+inst; printf 'state=unconfirmed\nreason=earlier\ntime=2026-12-23T00:00:00Z\n' > "$ROOT/var/db/strix-amdgpu/$GUARD"; XENV="FAKE_LOADED=amdgpu"; run load
+t "loaded driver, lit panel clears an old guard" absent "$ROOT/var/db/strix-amdgpu/$GUARD"
+# a variable in the caller's environment does not turn a first load into a reload: a buffer without the lines is dark
+inst; XENV="PM_RELOAD=1 FAKE_DMESG=$T/dm.other2"; echo "nothing about the gpu here" > "$T/dm.other2"; run load
+t "PM_RELOAD from the environment does not soften a first load (1)" rc 1
+t "the first load still writes its guard" grep -q "state=dark" "$ROOT/var/db/strix-amdgpu/$GUARD"
+# an external display that is lit, the driver loaded earlier and the buffer wrapped (no modeset line left): cannot tell, never dark
+inst; XENV="$EXT FAKE_LOADED=amdgpu FAKE_DMESG=$T/dm.notdriven FAKE_SYSCTL=$PX/hdmi-connected.sysctl"; run load
+t "loaded driver, HDMI display, modeset line gone from the buffer: rc 0" rc 0
+t "loaded driver, HDMI display, modeset line gone: it cannot tell" has "cannot tell"
+t "loaded driver, HDMI display, modeset line gone: no boot guard" absent "$ROOT/var/db/strix-amdgpu/$GUARD"
+# the same buffer on a first load is a dark panel: the modeset line must be there after the load the check watched
+inst; XENV="$EXT FAKE_DMESG=$T/dm.notdriven FAKE_SYSCTL=$PX/hdmi-connected.sysctl"; run load
+t "first load, HDMI display, no modeset line: dark (1)" rc 1
+# an older guard stays when the check cannot tell, and the message says so
+inst; printf 'state=unconfirmed\nreason=earlier\ntime=2026-12-23T00:00:00Z\n' > "$ROOT/var/db/strix-amdgpu/$GUARD"; XENV="FAKE_LOADED=amdgpu FAKE_DMESG=$T/dm.other2"; run load
+t "cannot tell with an older guard: rc 0" rc 0
+t "cannot tell with an older guard: the older guard stays" grep -q "state=unconfirmed" "$ROOT/var/db/strix-amdgpu/$GUARD"
+t "cannot tell with an older guard: the message names it" has "boot guard of an earlier boot stays"
+inst; XENV="FAKE_LOADED=amdgpu FAKE_DMESG=$T/dm.other2"; run load
+t "cannot tell without a guard: the message says the next boot is not affected" has "the next boot is not affected"
 
 echo
 echo "real providers: passed $PASS, failed $FAILN"

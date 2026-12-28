@@ -1,0 +1,13 @@
+--- drivers/gpu/drm/amd/display/dc/resource/dcn35/dcn35_resource.c.orig
++++ drivers/gpu/drm/amd/display/dc/resource/dcn35/dcn35_resource.c
+@@ -1969,7 +1969,9 @@
+ 		}
+ 	}
+-	/*temp till dml2 fully work without dml1*/
++	/* temp till dml2 fully work without dml1; dml_init_instance() is FP code (display_mode_lib.c). */
++	DC_FP_START();
+ 	dml_init_instance(&dc->dml, &dcn3_5_soc, &dcn3_5_ip, DML_PROJECT_DCN31);
++	DC_FP_END();
+ 
+ 	/* TODO: DCCG */
+ 	pool->base.dccg = dccg35_create(ctx, &dccg_regs, &dccg_shift, &dccg_mask);

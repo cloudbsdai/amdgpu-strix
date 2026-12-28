@@ -1,0 +1,341 @@
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 15, 2026
+.Dt GPUFW 8
+.Os
+.Sh NAME
+.Nm gpufw
+.Nd fetch, verify and install GPU firmware from a sha256-pinned manifest
+.Sh SYNOPSIS
+.Nm
+.Op Fl n
+.Op Fl -json | Fl -jsonl
+.Op Fl -manifest Ar file
+.Op Fl -root Ar dir
+.Op Fl -set Ar name | Fl -id Ar vendor:device
+.Op Fl -from Ar dir
+.Op Fl -fetcher Ar command
+.Op Fl -fetch-limit Cm total Ns | Ns Cm stall
+.Op Fl -config Ar file
+.Cm fetch | verify | status | list | config
+.Nm
+.Op Fl -manifest-version Ar V
+.Cm convert Ar linemanifest
+.Nm
+.Fl -version
+.Sh DESCRIPTION
+The
+.Nm
+tool places the firmware files a GPU needs.
+It never carries firmware.
+Each file is named by a manifest, with the address it is fetched from and the
+size and sha256 it must have.
+A file is downloaded to a hidden temporary name in the destination directory,
+checked against its pinned size and hash, and moved into place with one rename,
+so a reader sees either the old file or the checked new one and a refused file
+leaves nothing behind.
+Files are placed read-only in
+.Pa root/install_dir ,
+by default
+.Pa /boot/firmware/amdgpu ,
+where
+.Xr firmware 9
+looks for them.
+.Pp
+One manifest shape serves every vendor: the provider is the manifest, which
+the vendor package ships.
+The shape is
+.Pa schema/gpufw-manifest-1.schema.json ;
+every version in it is a string with integer major, minor and patch.
+.Pp
+The commands are:
+.Bl -tag -width Ds
+.It Cm fetch
+Place the files of the selected sets that are missing or do not match.
+A file that is already installed and matches is left alone, so a second run
+changes nothing and needs no network.
+.It Cm verify
+Check the installed files against the manifest.
+Status 1 when one is corrupt or a required one is missing.
+.It Cm status
+The same check, worded for people: how many files are in place, which are
+missing or corrupt, and what to run next.
+.It Cm list
+Print the manifest: one line per file with its size, the start of its hash and
+whether it is installed.
+.It Cm config
+Print each setting of the configuration file with its value, its default and
+what it accepts.
+.It Cm convert Ar file
+Read the line manifest of the strix-amdgpu package (firmware/devices.manifest)
+and print a manifest of this schema, with each address filled from the pinned
+revision.
+Hashes are copied, never typed.
+.El
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl -manifest Ar file
+The manifest to use, or the environment variable
+.Ev GPUFW_MANIFEST .
+.It Fl -provider Ar name
+Use the manifest of that provider.
+Each vendor's package ships one manifest,
+.Pa share/gpufw/manifests/ Ns Ar provider Ns Pa .json ,
+under the prefix the tool is installed in (the fixed
+.Pa /usr/local/share/gpufw/manifests
+when there is none beside the tool, and always for a root run on behalf of
+another user).
+Without
+.Fl -manifest
+or
+.Fl -provider ,
+.Fl -id
+picks the provider whose manifest lists that device, and when only one
+provider is installed there is nothing to choose.
+With several and nothing to choose by, the command stops with status 2 and
+names them.
+.It Fl -manifests Ar dir
+The directory of provider manifests.
+.It Fl -root Ar dir
+The firmware root, default
+.Pa /boot/firmware .
+.It Fl -set Ar name
+Work on one set of files.
+.It Fl -id Ar vendor:device
+Work on the set of this PCI identifier in lower case hex, such as
+.Li abcd:0123 .
+The identifier is resolved from the live device list by the caller, never from a
+bus address.
+Without
+.Fl -set
+or
+.Fl -id
+every set is selected.
+.It Fl -config Ar file
+The configuration file (written --config), default
+.Pa /usr/local/etc/gpufw.conf ,
+or the environment variable
+.Ev GPUFW_CONFIG .
+See the manual page
+gpufw.conf(5).
+.It Fl -from Ar dir
+Take the files from
+.Ar dir
+instead of fetching them.
+A symbolic link in
+.Ar dir
+is not followed: it answers as a file that is not there
+.Pq Li source-missing .
+.It Fl -fetch-limit Cm total Ns | Ns Cm stall
+How long a fetch may go on.
+.Cm total
+(the default, for the boot and devd paths that wait for this command) allows
+300 seconds for the whole fetch.
+.Cm stall
+(for an install, which keeps what it fetched and finishes over several runs)
+allows 300 seconds without a file placed.
+.It Fl -fetcher Ar command
+Fetch with
+.Ar command url dest
+instead of
+.Xr fetch 1
+(always
+.Pa /usr/bin/fetch ,
+never the one first on the caller's PATH).
+It exits 0 when the file is in
+.Ar dest ,
+2 when the source has no such file and anything else when the transfer failed.
+.It Fl n
+Change nothing.
+.Cm fetch
+says what it would place.
+.It Fl -json
+Print one JSON object, described by
+.Pa schema/gpufw-result-1.schema.json .
+.It Fl -jsonl
+Print one JSON line per file as it finishes, then one summary line, described by
+.Pa schema/gpufw-event-1.schema.json .
+.It Fl -manifest-version Ar V
+With
+.Cm convert ,
+the version of the manifest written, such as 2026.12.1.
+.It Fl -vendor Ar name , Fl -package Ar name , Fl -install-dir Ar dir
+With
+.Cm convert ,
+the vendor, the package and the install directory the manifest names.
+All three are needed: the tool holds no vendor of its own.
+.It Fl -version
+Print the version of the tool and do nothing else.
+.El
+.Pp
+When
+.Nm
+runs as root for another user
+(through doas or sudo),
+the
+.Cm convert
+command is refused before opening its input.
+The options
+.Fl -fetcher ,
+.Fl -manifest ,
+.Fl -manifests ,
+.Fl -root ,
+.Fl -from
+and the variable
+.Ev GPUFW_MANIFEST
+are refused with status 2.
+Configuration files, manifests and conversion inputs must be regular files
+of at most 1 MiB.
+.Pp
+The attach-time trigger of the strix-amdgpu package calls
+.Nm
+as follows.
+At boot,
+.Cm verify
+re-hashes every file of the card's set;
+when a file is missing or wrong, and only then, and only if the network is up,
+one
+.Cm fetch
+runs for the files the manifest names;
+.Cm verify
+runs again.
+When devd reports a card the order is the same.
+In both, only a clean verify lets the driver load.
+The card is named by
+.Fl -id
+with its vendor and device, never by a bus address.
+A device with no set in the manifest is refused with the reason
+.Li no-set .
+.Sh OUTPUT
+Each file gets one action:
+.Li placed ,
+.Li replaced ,
+.Li present ,
+.Li would-place ,
+.Li would-replace ,
+.Li skipped-optional ,
+.Li missing ,
+.Li bad
+or
+.Li failed .
+A failure carries one named reason:
+.Bl -tag -width Ds
+.It Li bad-sha256
+The file has not the pinned size or hash, or an installed file cannot be read
+or is a link.
+It is not installed.
+.It Li truncated
+The download is shorter than the pinned size.
+.It Li oversize
+The download is longer than the pinned size, or was stopped at the size limit.
+.It Li fetch-failed
+The transfer failed, for example with no network.
+The first failed transfer stops the fetch: a network that fails once fails
+for every file, and boot waits for this command.
+A transfer that waited out its whole timeout, whether it failed or fetch(1)
+fell back to IPv4 by itself and succeeded, tells that the network has no IPv6
+route to the internet: a failed one is asked once more for IPv4 only, and if
+that works, the rest of
+the run asks for IPv4 from the start.
+.Pp
+A file the fetch never started (after a failed transfer, or when the limit of
+.Fl -fetch-limit
+passed; the file in progress finishes, no further file is started) is reported
+with this reason as well, and with
+.Li \&"tried": false
+in the JSON and
+.Dq not tried
+in the text.
+A note on standard error names the cause.
+A file the source does not have
+.Pq Li source-missing
+does not stop the fetch.
+.It Li source-missing
+The source has no such file.
+An absent optional file is
+.Li skipped-optional
+when the source lacks it or fetching is disabled.
+An installed optional file must match its pin or be repaired.
+.It Li write-failed
+The checked file could not be put in place.
+.It Li missing
+With
+.Cm verify
+or
+.Cm status :
+a required file is not installed.
+.It Li optional-absent
+An optional file is not installed, or the source does not have it.
+It is not an error.
+.It Li no-set
+With
+.Fl -id :
+the manifest has no firmware set for that device.
+Nothing is fetched or checked; status 2.
+.It Li symlink
+The firmware directory is a link.
+It is not read or written through; status 1.
+An installed file that is a link is
+.Li bad-sha256 :
+a link is never the pinned file, and
+.Cm fetch
+replaces it with the checked file.
+.It Li bad-config
+The configuration file cannot be read or has a line, a setting or a value
+that is not accepted; status 1, nothing is changed.
+.It Li fetch-disabled
+Fetching is turned off in the configuration file; status 3.
+Use
+.Fl -from .
+.It Li no-manifest
+The manifest cannot be read.
+Use
+.Fl -manifest
+.Ar file ,
+set
+.Ev GPUFW_MANIFEST ,
+or reinstall the package.
+.It Li bad-manifest
+The manifest is not valid: not JSON, a different schema, a file name that is
+not plain, an address that is not https or file, a hash that is not 64 hex
+digits, a repeated name or a set that does not exist.
+Nothing is touched.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa /usr/local/share/gpufw/manifests/ Ns Ar provider Ns Pa .json
+The manifest of a provider.
+.It Pa /boot/firmware/ Ns Ar install_dir
+Where a provider's files go: the install_dir its manifest names.
+.El
+.Sh EXIT STATUS
+.Bl -tag -width Ds
+.It 0
+The command did what it was asked.
+.It 1
+A file does not match its pin, a write failed or the manifest is not valid.
+.It 2
+An option or word the command does not take.
+.It 3
+The firmware or the manifest could not be had: no network, no such file at the
+source, no such manifest.
+.It 4
+Another run holds the lock of the directory (reason
+.Li locked ) .
+A fetch waits up to 60 seconds for the lock, because the rc script and a device
+event can start it together and the first run usually finishes the work; after
+that it stops with the message that another gpufw run holds the lock.
+.El
+.Sh EXAMPLES
+Say what the Strix set needs, without fetching anything:
+.Dl gpufw --id 1002:150e -n fetch
+.Pp
+Place it and check it:
+.Dl doas gpufw --id 1002:150e fetch
+.Dl gpufw --id 1002:150e verify --json
+.Pp
+One line per file as it finishes:
+.Dl doas gpufw --id 1002:150e --jsonl fetch
+.Sh SEE ALSO
+.Xr fetch 1 ,
+.Xr firmware 9

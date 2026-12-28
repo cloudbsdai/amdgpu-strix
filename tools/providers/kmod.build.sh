@@ -59,8 +59,24 @@ kb_record() {
 	} > "$_od/build.json"
 }
 
-# kb_lld FILE: was the module linked by LLD? (GNU ld makes a module that will not unload)
-kb_lld() { grep -aq 'Linker: LLD' "$1"; }
+# kb_gnu_ld FILE: does the module carry a mark of GNU ld or gold? (such a module will not unload)
+KB_GNU_MARKS='.note.gnu.gold-version|GNU ld|GNU gold'
+kb_gnu_ld() { grep -aqE -- "$KB_GNU_MARKS" "$1"; }
+# kb_lld FILE [LOG]: was the module linked by LLD, and not by GNU ld? A GNU mark refuses it. The
+# older LLD writes "Linker: LLD" into the module; LLD 21 writes nothing (the base system's own
+# modules carry no mark either), so its proof is the build record LOG: a link line of ld.lld
+# whose output is this module. For prebuilt modules the matching signed index row
+# must supply linker=lld21 after the archive name if a mark is absent.
+kb_lld() {
+	kb_gnu_ld "$1" && return 1
+	grep -aq 'Linker: LLD' "$1" && return 0
+	if [ $# -lt 2 ]; then
+		[ "$_index_signed" = yes ] && [ "$_linker" = linker=lld21 ]
+		return
+	fi
+	_kn=${1##*/}
+	grep -Eq -- "^([^ ]*/)?ld\.lld .* -o ([^ ]*/)?${_kn}(\.full)? " "$2" 2>/dev/null
+}
 
 # ---- the prebuilt path -----------------------------------------------------
 # STRIX_PREBUILT_URL names a directory (https:// or file://) with an "index" file whose lines are
@@ -91,6 +107,7 @@ kb_pubkey() { # the key to verify with: the packaged one wins; an operator key i
 # kb_index URL: fetch the index into $WORK/pre/index and verify its signature.
 # 1: no index; dies (4) when the index cannot be verified.
 kb_index() {
+	_index_signed=no
 	fetch_url "$1/index" "$WORK/pre/index" 65536 || return 1
 	_kp=$(kb_pubkey)
 	if [ -z "$_kp" ]; then
@@ -102,6 +119,7 @@ kb_index() {
 	command -v "$_ossl" >/dev/null 2>&1 || die 4 "the prebuilt index must be verified and openssl is not installed; refused" "install openssl, or unset STRIX_PREBUILT_URL to build from source"
 	fetch_url "$1/index.sig" "$WORK/pre/index.sig" 4096 || die 4 "the prebuilt index at $1 has no signature (index.sig); refused" "unset STRIX_PREBUILT_URL to build from source"
 	"$_ossl" dgst -sha256 -verify "$_kp" -signature "$WORK/pre/index.sig" "$WORK/pre/index" >/dev/null 2>&1 || { rm -f "$WORK/pre/index"; die 4 "the prebuilt index at $1 failed its signature check; refused" "unset STRIX_PREBUILT_URL to build from source, or report that the source serves a changed index"; }
+	_index_signed=yes
 	return 0
 }
 kb_prebuilt() { # kb_prebuilt OUTDIR
@@ -115,7 +133,8 @@ kb_prebuilt() { # kb_prebuilt OUTDIR
 	_l=$(awk -v a="$K_ARCH" -v k="$K_K" -v i="$K_IDENT" '$1=="module" && $2==a && $3==k && $4==i {print; exit}' "$WORK/pre/index")
 	[ -n "$_l" ] || { say "no prebuilt modules for $K_ARCH kernel $K_K ($K_IDENT); building from source" >&2; return 1; }
 	set -- $_l
-	_sz=$5; _sh=$6; _fn=$7
+	_sz=$5; _sh=$6; _fn=$7; _linker=
+	[ "$#" -ne 8 ] || _linker=$8
 	printf '%s\n' "$_fn" | grep -Eq '^[A-Za-z0-9._+-]+$' && printf '%s\n' "$_sz" | grep -Eq '^[0-9]+$' && printf '%s\n' "$_sh" | grep -Eq '^[0-9a-f]{64}$' || die 4 "the prebuilt index has a malformed line; refused" "unset STRIX_PREBUILT_URL to build from source"
 	_rc=0; fetch_url "$_pu/$_fn" "$WORK/pre/$_fn" "$_sz" || _rc=$?
 	if [ $_rc -ne 0 ]; then
@@ -244,7 +263,7 @@ kmod_build() { # kmod_build SRCDIR OUT ARCH K IDENT
 		_f=$(find "$_obj" -type f -name "$_m.ko" | sed -n 1p)
 		[ -n "$_f" ] || die 1 "the build finished but made no $_m.ko (log: $_log)" "report this with the log"
 		cp "$_f" "$_od/$_m.ko" || die 1 "cannot stage $_m.ko in $_od" "free space, then run again"
-		kb_lld "$_od/$_m.ko" || die 3 "$_m.ko was not linked by LLD ('Linker: LLD' is absent); such a module will not unload" "make /usr/bin come first in PATH and use the base linker, then run again"
+		kb_lld "$_od/$_m.ko" "$_log" || die 3 "$_m.ko was not linked by LLD (it carries a GNU ld mark, or neither 'Linker: LLD' nor an ld.lld link line in $_log shows LLD); such a module will not unload" "make /usr/bin come first in PATH and use the base linker, then run again"
 	done
 	kb_record "$_od" built "$_j"
 }

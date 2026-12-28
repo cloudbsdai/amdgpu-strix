@@ -1,0 +1,65 @@
+{
+ "schema": 1,
+ "vendor": "amd",
+ "package": "fixture",
+ "version": {
+  "string": "1.2.3",
+  "major": 1,
+  "minor": 2,
+  "patch": 3
+ },
+ "revision": "0123456789abcdef0123456789abcdef01234567",
+ "install_dir": "amdgpu",
+ "sets": [
+  {
+   "name": "strix",
+   "description": "fixture",
+   "files": [
+    {
+     "name": "gc_a.bin",
+     "url": "https://fw.invalid/gc_a.bin",
+     "size": 233,
+     "sha256": "0154dc29795e4bfd57dd36c50965c21ec3af57220b8ad2d2765bc0fd1fe625e0",
+     "optional": false
+    },
+    {
+     "name": "gc_b.bin",
+     "url": "https://fw.invalid/gc_b.bin",
+     "size": 383,
+     "sha256": "94713eeb835f939ae84656aab0e9e186631acedcd90e12508a314f2d0a38f075",
+     "optional": false
+    },
+    {
+     "name": "opt_c.bin",
+     "url": "https://fw.invalid/opt_c.bin",
+     "size": 84,
+     "sha256": "16b22dc94b8a2e67eb26e6e924702774263d0662612a2cd9367ad394fa50b2e9",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "name": "other",
+   "files": [
+    {
+     "name": "other_d.bin",
+     "url": "https://fw.invalid/other_d.bin",
+     "size": 186,
+     "sha256": "1eda87831827447076883c9ca30007df6f47269002a05f22508dec7302fadf50",
+     "optional": false
+    }
+   ]
+  }
+ ],
+ "devices": [
+  {
+   "id": "1002:150e",
+   "name": "Strix",
+   "set": "strix"
+  },
+  {
+   "id": "1002:7480",
+   "set": "other"
+  }
+ ]
+}
