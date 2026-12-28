@@ -13,7 +13,7 @@ BUILD = build
 SH = sh
 STAGE = $(BUILD)/stage/usr/local
 
-.PHONY: help purpose arch preflight install-deps build dist test manifest sign-index dcfpcheck install uninstall clean
+.PHONY: products help purpose arch preflight install-deps build dist test manifest sign-index dcfpcheck install uninstall clean
 
 help:
 	@printf "%s\n" "purpose: $(REPO_PURPOSE)"
@@ -74,8 +74,11 @@ uninstall: build
 	@if [ -z "$(DESTDIR)" ] && [ -z "$(YES)" ]; then printf "Remove strix-amdgpu from the running system? [y/N] "; read a; case $$a in y|Y) ;; *) exit 1;; esac; fi; \
 	STRIX_ROOT="$(DESTDIR)" $(SH) $(STAGE)/sbin/strix-amdgpu uninstall
 
+products:
+	@$(SH) tools/register-products.sh firmware
+
 manifest:
-	@if [ -z "$(COMMIT)" ]; then echo "usage: make manifest COMMIT=<40 character linux-firmware revision>" >&2; exit 2; fi; $(SH) tools/gen-manifest.sh --commit "$(COMMIT)" --out firmware/devices.manifest
+	@if [ -z "$(COMMIT)" ]; then echo "usage: make manifest COMMIT=<40 character linux-firmware revision>" >&2; exit 2; fi; tmp=`mktemp firmware/refresh.XXXXXX` || exit 1; trap 'rm -f "$$tmp"' EXIT; $(SH) tools/gen-manifest.sh --commit "$(COMMIT)" --out "$$tmp" && $(SH) tools/register-products.sh firmware "$$tmp"
 
 clean:
 	rm -rf $(BUILD)

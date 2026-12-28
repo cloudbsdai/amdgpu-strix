@@ -93,7 +93,8 @@ SC_GOOD=$T/sysctl.good; printf 'kern.ostype: FreeBSD\nsys.device.drmn0.card0-eDP
 
 HARN="STRIX_PROVIDER_NET=fake STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$T/kernel-newk.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console STRIX_SRC=$T/src STRIX_TOOLBIN=$T/tb FAKE_LOG=$T/fake.log FAKE_DMESG=$DM_GOOD FAKE_DMESG_BEFORE=$T/empty FAKE_SYSCTL=$SC_GOOD STRIX_PANEL_WAIT=1 STRIX_PANEL_CONNECTOR_WAIT=1 STRIX_BACKLIGHT_DIR=$T/bl"
 XENV=
-newroot() { N=$((N + 1)); ROOT=$T/r$N; mkdir -p "$ROOT"; XENV=; : > "$T/console"; : > "$T/fake.log"; rm -f "$T/fake.log.sc" "$T/fake.log.dm"; }
+. "$SRC/tests/fixture-python.sh"
+newroot() { N=$((N + 1)); ROOT=$T/r$N; target_python; XENV=; : > "$T/console"; : > "$T/fake.log"; rm -f "$T/fake.log.sc" "$T/fake.log.dm"; }
 run() { OUT=$(env $HARN $XENV PATH="$T/fb:$PATH" STRIX_ROOT=$ROOT timeout 120 "$TOOL" "$@" 2>&1); RC=$?; }
 S=var/db/strix-amdgpu
 GF=$S/boot-guard
@@ -285,7 +286,7 @@ t "firmware blobs are not committed" sh -c "! find $SRC -name '*.bin' -not -path
 sh "$SRC/tools/mkfw.sh" files "$UP/$COMMIT"
 cp "$T/gen.manifest" "$SH/devices.manifest"
 # the installer fetches with gpufw, which reads its own manifest: written from the line manifest, as the build does
-python3 -I -B "$SRC/tools/gpufw" convert --vendor amd --package strix-amdgpu --install-dir amdgpu "$SH/devices.manifest" > "$T/gpufw-gen.json" && cp "$T/gpufw-gen.json" "$T/st/usr/local/share/gpufw/manifests/amdgpu.json"
+"$SRC/tools/gpufw" convert --vendor amd --package strix-amdgpu --install-dir amdgpu "$SH/devices.manifest" > "$T/gpufw-gen.json" && cp "$T/gpufw-gen.json" "$T/st/usr/local/share/gpufw/manifests/amdgpu.json"
 newroot; run install
 t "install fetches every file from the pinned upstream source (0)" rc 0
 GOODFW=1

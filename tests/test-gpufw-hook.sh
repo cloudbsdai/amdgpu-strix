@@ -32,7 +32,8 @@ FW=boot/firmware/amdgpu
 BASEENV="STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_KMOD=mock STRIX_PROVIDER_KLD=fake STRIX_PROVIDER_PANEL=mock STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$KFX/kernel-match.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console STRIX_KLD_LOG=$T/kld.log STRIX_KLD_STATE=$T/kld.state STRIX_SEQ_LOG=$T/seq.log STRIX_PROVIDER_FETCH=fakesrc FAKE_SRC=$T/fwsrc STRIX_PROVIDER_NET=fake STRIX_GPUFW=$SRC/tests/providers/gpufw.trace.sh STRIX_GPUFW_REAL=$STAGE/sbin/gpufw"
 XENV=
 mkdir -p "$T/fwsrc"; cp "$SERVER"/firmware/*.bin "$T/fwsrc/"
-newroot() { N=$((N + 1)); ROOT=$T/r$N; mkdir -p "$ROOT"; XENV=; : > "$T/console"; : > "$T/seq.log"; rm -f "${T:?}/kld.log" "${T:?}/kld.state"; cp "$SERVER"/firmware/*.bin "$T/fwsrc/"; }
+. "$SRC/tests/fixture-python.sh"
+newroot() { N=$((N + 1)); ROOT=$T/r$N; target_python; initial=$(find "$ROOT" | sort); XENV=; : > "$T/console"; : > "$T/seq.log"; rm -f "${T:?}/kld.log" "${T:?}/kld.state"; cp "$SERVER"/firmware/*.bin "$T/fwsrc/"; }
 run() { OUT=$(env $BASEENV $XENV STRIX_ROOT=$ROOT "$TOOL" "$@" 2>&1); RC=$?; }
 installed() { # a fresh root with the package installed; the logs start empty
 	newroot; run install
@@ -47,7 +48,112 @@ loads() { [ -f "$T/kld.log" ] && wc -l < "$T/kld.log" | tr -d ' ' || echo 0; }
 # words: the sequence log reduced to what ran, in order: verify, fetch, load
 words() { awk '/^gpufw /{ for (i = 2; i <= NF; i++) if ($i == "verify" || $i == "fetch") { printf "%s ", $i; break } } /^kldload/{ printf "load " } END { print "" }' "$T/seq.log" | sed 's/ $//'; }
 
-# ---- the devd rule: a fake devd event drives the rule's own action ------------------------
+
+# Base FreeBSD has no Python. Exercise each public path without a package manager.
+base=/bin:/usr/bin:/sbin:/usr/sbin
+no_python() {
+	newroot
+	OUT=$(env $BASEENV PATH=$base STRIX_ROOT=$ROOT "$@" </dev/null 2>&1); RC=$?
+	t "$* explains the Python prerequisite" has "install -y python3"
+	t "$* refuses without writing" test "$RC" != 0 -a "$(find "$ROOT" | sort)" = "$initial"
+}
+no_python sh "$SERVER/install.sh" --dry-run
+no_python "$TOOL" install --dry-run
+no_python "$TOOL" firmware
+no_python "$TOOL" attach
+no_python "$TOOL" load --fetch
+no_python "$TOOL" hook vendor 0x1002 device 0x150e class 0x030000
+no_python "$STAGE/sbin/gpufw" verify
+no_python "$STAGE/sbin/gpufw" fetch
+t "gpufw exits 1 without Python" rc 1
+t "gpufw gives the exact install command" same "$OUT" "gpufw requires Python 3.9 or newer. Run: pkg install -y python3"
+# A fake pkg records the requested target and fails. No installer may continue.
+mkdir "$T/pkg-bin"
+cat > "$T/pkg-bin/pkg" <<'PKG'
+#!/bin/sh
+echo "$*" > "$PKG_LOG"
+exit 1
+PKG
+chmod +x "$T/pkg-bin/pkg"
+pkg_target() {
+	newroot
+	: > "$T/pkg.log"
+	OUT=$(env $BASEENV PATH=$T/pkg-bin:$base STRIX_ROOT=$ROOT PKG_LOG=$T/pkg.log "$@" --yes 2>&1); RC=$?
+	t "$* targets the selected root" same "$(cat "$T/pkg.log")" "-r $ROOT install -y python3"
+	t "$* stops on package failure" test "$RC" != 0 -a "$(find "$ROOT" | sort)" = "$initial"
+}
+pkg_target sh "$SERVER/install.sh"
+pkg_target "$TOOL" install
+# An alternate system can lack Python even when the running host has it.
+newroot
+: > "$T/pkg.log"
+OUT=$(env PATH="$T/pkg-bin:$PATH" STRIX_ROOT=$ROOT STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_URL=file://$SERVER PKG_LOG=$T/pkg.log sh "$SERVER/install.sh" --yes 2>&1); RC=$?
+t "host Python cannot satisfy a target system dependency" same "$(cat "$T/pkg.log")" "-r $ROOT install -y python3"
+
+without_python() {
+	installed
+	: > "$T/pkg.log"
+	: > "$ROOT/var/db/strix-amdgpu/boot-guard"
+	OUT=$(env $BASEENV PATH=$T/pkg-bin:$base STRIX_ROOT=$ROOT PKG_LOG=$T/pkg.log "$@" 2>&1); RC=$?
+	t "$* uninstalls without Python" rc 0
+	t "$* leaves pkg alone" test ! -s "$T/pkg.log"
+	t "$* removes guard" absent "$ROOT/var/db/strix-amdgpu/boot-guard"
+	t "$* removes service" absent "$ROOT/usr/local/etc/rc.d/strix_amdgpu"
+}
+without_python sh "$SERVER/install.sh" --uninstall --yes
+without_python "$TOOL" uninstall
+newroot
+for harness in 0 1; do
+	OUT=$(env STRIX_TEST_HARNESS=$harness STRIX_ROOT=$ROOT PATH=$T/pkg-bin:$PATH PKG_LOG=$T/pkg.log "$TOOL" install --dry-run 2>&1); RC=$?
+	t "missing target package (harness=$harness)" has "Python 3.9"
+done
+for version in 3.8 3.9 3.10; do
+	ln -sf "$T/packages/interpreter" "$ROOT/usr/local/bin/python$version"
+	ln -sf "python$version" "$ROOT/usr/local/bin/python3"
+	printf '#!/bin/sh\necho %s.0\n' "$version" > "$T/pkg-bin/pkg"
+	OUT=$(env $BASEENV PATH=$T/pkg-bin:$PATH STRIX_ROOT=$ROOT "$TOOL" install --dry-run 2>&1); RC=$?
+	case $version in
+	3.8) t "reject old target" rc 3 ;;
+	*) t "accept target $version" rc 0 ;;
+	esac
+done
+t "target was never executed" absent "$T/ran-target"
+
+# Redirect only the reference rc service. Run the packaged hook unchanged.
+mkdir -p "$ROOT/etc/rc.conf.d"
+. "$SRC/tests/fixture-rc.sh"
+compare_rc() {
+	OUT=$(env $BASEENV STRIX_ROOT=$ROOT sh "$TOOL" hook vendor 0x1002 device 0x150e class 0x030000 2>&1)
+	if STRIX_ROOT=$ROOT sh "$T/service" start 2>&1 | grep -q '^enabled '; then state=on; else state=off; fi
+	t "$1 rc result" same "$state" "$2"
+	t "$1 devd agrees with rc" has "enable=$state,"
+}
+conf=$ROOT/etc/rc.conf
+printf 'strix_amdgpu_enable=YES\nif false; then\n strix_amdgpu_enable=NO\nfi\n' > "$conf"
+compare_rc conditional-off on
+sed 's/YES/TMP/;s/NO/YES/;s/TMP/NO/' "$conf" > "$conf.new"
+mv "$conf.new" "$conf"
+compare_rc conditional-on off
+printf 'strix_amdgpu_enable=YES\nstrix_amdgpu_enable=NO\n' > "$conf"
+compare_rc repeated off
+echo strix_amdgpu_enable=YES > "$ROOT/etc/rc.conf.local"
+compare_rc local on
+echo strix_amdgpu_enable=NO > "$ROOT/etc/rc.conf.local"
+compare_rc local-off off
+echo strix_amdgpu_enable=YES > "$ROOT/etc/rc.conf.d/strix_amdgpu"
+compare_rc override on
+rm "$ROOT/etc/rc.conf.d/strix_amdgpu"
+echo rc_conf_files=/etc/site.conf >> "$conf"
+echo strix_amdgpu_enable=YES > "$ROOT/etc/site.conf"
+OUT=$(env $BASEENV STRIX_ROOT=$ROOT "$TOOL" hook vendor 0x1002 device 0x150e class 0x030000 2>&1)
+t "rc.conf can add a second pass of configuration files" has "enable=on,"
+
+installed
+rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"
+XENV="STRIX_NET_DOWN=1 STRIX_FW_URL=file://$SERVER/firmware/@NAME@ STRIX_PROVIDER_FETCH=fetch"
+run load --fetch
+t "local URL repairs without a route" same "$(words)" "verify fetch verify load"
+t "package selects its provider" seqhas "gpufw .*--provider amdgpu"
 RULE=$SRC/devd/strix-amdgpu.conf
 rule_action() { sed -n 's/^[[:space:]]*action "\(.*\)";$/\1/p' "$RULE"; }
 rule_matches() { # rule_matches VENDOR CLASS DEVNAME: do the rule's own lines accept this event (a regex must match the whole value, as in devd)
@@ -117,7 +223,7 @@ installed
 run_event "$FX/devd-event-strix.txt"
 t "a clean set: the event succeeds" rc 0
 t "a clean set: verify, then load, with no fetch (no network access for a card that is fine)" same "$(words)" "verify load"
-installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; XENV="STRIX_NET_DOWN=1"; run_event "$FX/devd-event-strix.txt"
+installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; XENV="STRIX_NET_DOWN=1 STRIX_FW_URL=https://mirror.invalid/@NAME@"; run_event "$FX/devd-event-strix.txt"
 t "a missing file and no network: the event is refused (5), named no-network" rc 5
 t "a missing file and no network: the reason is named" has "no-network"
 t "a missing file and no network: no fetch was tried" same "$(words)" "verify"
@@ -180,12 +286,12 @@ t "the source lacks a file: names the file" has "gc_11_5_0_me.bin"
 t "the source lacks a file: verify then fetch, no load" same "$(words)" "verify fetch"
 t "the source lacks a file: nothing loaded" refused_quietly
 t "the source lacks a file: the operator is told on the console" grep -q "gc_11_5_0_me.bin" "$T/console"
-installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; XENV="STRIX_NET_DOWN=1"; boot
+installed; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; XENV="STRIX_NET_DOWN=1 STRIX_FW_URL=https://mirror.invalid/@NAME@"; boot
 t "no network while a file is missing: refused (5)" rc 5
 t "no network: named no-network" has "no-network"
 t "no network: verify only, no fetch tried" same "$(words)" "verify"
 t "no network: nothing loaded" refused_quietly
-installed; printf 'X' | dd of="$ROOT/$FW/gc_11_5_0_me.bin" bs=1 seek=3 conv=notrunc 2>/dev/null; H=$(sha256 -q "$ROOT/$FW/gc_11_5_0_me.bin"); XENV="STRIX_NET_DOWN=1"; boot
+installed; printf 'X' | dd of="$ROOT/$FW/gc_11_5_0_me.bin" bs=1 seek=3 conv=notrunc 2>/dev/null; H=$(sha256 -q "$ROOT/$FW/gc_11_5_0_me.bin"); XENV="STRIX_NET_DOWN=1 STRIX_FW_URL=https://mirror.invalid/@NAME@"; boot
 t "no network, a corrupt file: refused (5)" rc 5
 t "no network, a corrupt file: the file is not touched" same "$(sha256 -q "$ROOT/$FW/gc_11_5_0_me.bin")" "$H"
 installed; mv "$ROOT/$FW" "$T/realfw$N"; ln -s "$T/realfw$N" "$ROOT/$FW"; boot
@@ -234,7 +340,7 @@ dry_install() { # the dry-run output with the scratch paths and the architecture
 }
 dry_install
 t "install --dry-run output is what it was before gpufw" same "$OUT" "$(cat "$GOLDEN")"
-t "install --dry-run wrote nothing" same "$(find "$ROOT" | wc -l | tr -d ' ')" 1
+t "install --dry-run wrote nothing" same "$(find "$ROOT" | sort)" "$initial"
 t "install --dry-run ran gpufw to check the source" seqhas '^gpufw .*fetch'
 newroot; run install
 t "install succeeds (0)" rc 0
@@ -349,7 +455,7 @@ t "gpufw verified the installed card's set" seqhas '--id 1002:150e verify'
 t "gpufw verified the second card's set" seqhas '--id 1002:7480 verify'
 t "the driver loaded once" same "$(loads)" 1
 t "the second card's firmware is in place" exists "$ROOT/$FW/gc_11_0_2_pfp.bin"
-installed; printf 'X' | dd of="$ROOT/$FW/gc_11_5_0_me.bin" bs=1 seek=3 conv=notrunc 2>/dev/null; XENV="STRIX_NET_DOWN=1"
+installed; printf 'X' | dd of="$ROOT/$FW/gc_11_5_0_me.bin" bs=1 seek=3 conv=notrunc 2>/dev/null; XENV="STRIX_NET_DOWN=1 STRIX_FW_URL=https://mirror.invalid/@NAME@"
 run_event "$T/event-second.txt"
 t "a second card with the installed set corrupt and no network: refused" not rc 0
 t "nothing was loaded on bad firmware" same "$(loads)" 0
@@ -451,7 +557,7 @@ t "an event before the rc script: the hook says the rc script serves this boot" 
 boot
 t "the rc script's attach loads the driver (setup)" same "$(loads)" 1
 t "the rc script's attach leaves the mark that boot is done" exists "$ROOT/var/run/strix_amdgpu.boot-done"
-installed; rm -f "${ROOT:?}/var/run/strix_amdgpu.boot-done"; XENV="STRIX_NET_DOWN=1"; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; boot
+installed; rm -f "${ROOT:?}/var/run/strix_amdgpu.boot-done"; XENV="STRIX_NET_DOWN=1 STRIX_FW_URL=https://mirror.invalid/@NAME@"; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; boot
 t "a boot attach that fails leaves the mark too" exists "$ROOT/var/run/strix_amdgpu.boot-done"
 # an install that was cut short names the files it kept
 newroot; XENV="FAKE_FETCH_LOG=$T/fetch.log FAKE_FETCH_FAIL_AFTER=2"; : > "$T/fetch.log"; run install
@@ -460,7 +566,7 @@ t "the message for the failed transfer says the files fetched are kept" has "kep
 # ---- review hold 6 on b3d60cf: the boot attach keeps the library's cleanup; the rc variable in every place rc reads ----
 echo "== the boot attach cleans up after itself; strix_amdgpu_enable wherever rc.conf.d keeps it"
 workdirs() { ls -d "$T/tmp"/strix-amdgpu.* 2>/dev/null | wc -l | tr -d ' '; }
-installed; rm -f "${ROOT:?}/var/run/strix_amdgpu.boot-done"; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; XENV="STRIX_NET_DOWN=1"; W0=$(workdirs); boot
+installed; rm -f "${ROOT:?}/var/run/strix_amdgpu.boot-done"; rm "${ROOT:?}/$FW/gc_11_5_0_me.bin"; XENV="STRIX_NET_DOWN=1 STRIX_FW_URL=https://mirror.invalid/@NAME@"; W0=$(workdirs); boot
 t "a failed boot attach (5)" rc 5
 t "a failed boot attach leaves no lock" absent "$ROOT/var/db/strix-amdgpu/lock"
 t "a failed boot attach leaves no work directory" same "$(workdirs)" "$W0"
@@ -502,5 +608,17 @@ t "no bare exit number in the glue, the shim, the hook and the installer's fetch
 t "the shared exit names are defined once, in lib.sh" same "$(grep -rh "EXIT_USAGE=" "$SRC/tools" | wc -l | tr -d " ")" 1
 t "STRIX_FWDIR's rule is in the manual page" sh -c "tr '\\n' ' ' < '$SRC/man/strix-amdgpu.8' | grep -q 'must end in .Pa /amdgpu'"
 
+t "live evidence runner parses" sh -n "$SRC/tests/live/run.sh"
+plan() { OUT=$(sh "$SRC/tests/live/run.sh" --dry-run "$@" "$T/live" 1002:7590 https://example.invalid/release); RC=$?; }
+plan
+t "both live actions default off" has "devd attach disabled"
+t "rc defaults off" has "rc start disabled"
+plan --attach pci0:1:0:0
+t "live devd records the requested address" has "devd: attach_event pci0:1:0:0"
+t "attach alone keeps rc off" has "rc start disabled"
+plan --rc-start
+t "live rc records service start" has "rc-start: /usr/local/etc/rc.d/strix_amdgpu start"
+t "rc alone keeps attach off" has "devd attach disabled"
+t "preview writes nothing" absent "$T/live"
 echo "== results: $PASS passed, $FAILN failed"
 [ "$FAILN" -eq 0 ]

@@ -1,0 +1,2 @@
+# DCN 4.0.1: DC_DISABLE_PSR | DC_DISABLE_REPLAY | DC_DISABLE_IPS (see docs/navi44-delta.md).
+first navi44 compat.linuxkpi.amdgpu_dcdebugmask 0xc10

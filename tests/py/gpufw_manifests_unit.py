@@ -8,11 +8,12 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PATH = os.path.join(HERE, "..", "..", "tools", "gpufw")
+PATH = os.path.join(HERE, "..", "..", "tools", "gpufw.py")
 LOADER = importlib.machinery.SourceFileLoader("gpufw_tool", PATH)
 SPEC = importlib.util.spec_from_loader("gpufw_tool", LOADER)
 G = importlib.util.module_from_spec(SPEC)
 LOADER.exec_module(G)
+from gpufwlib import parsing
 
 fails = 0
 
@@ -28,8 +29,8 @@ def check(name, got, want):
 
 import tempfile
 
-FIXED = getattr(G, "FIXED_MANIFEST_DIR", None)
-manifest_dir = getattr(G, "manifest_dir", None)
+FIXED = getattr(parsing, "FIXED_MANIFEST_DIR", None)
+manifest_dir = getattr(parsing, "manifest_dir", None)
 check("the tool names the fixed installed manifest directory", isinstance(FIXED, str) and FIXED.endswith("manifests"), True)
 check("the tool has a manifest_dir function", callable(manifest_dir), True)
 if callable(manifest_dir) and FIXED:

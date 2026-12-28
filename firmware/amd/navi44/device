@@ -1,0 +1,8 @@
+chip navi44
+  name Radeon RX 9060 XT (Navi 44)
+  target test
+  family gfx12
+  flags dgpu psp-sos dcn4.0
+  id 1002:7590
+  ip gc=12.0.0 dcn=4.0.1 vcn=5.0.0 sdma=7.0.0 psp=14.0.2 smu=14.0.2 mes=12.0.0 imu=12.0.0
+  fwset navi44

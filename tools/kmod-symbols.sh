@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
 #
 # kmod-symbols.sh - check that a FreeBSD kernel module's undefined symbols can
 # all be resolved, and diff two modules' undefined-symbol sets.
@@ -34,7 +36,6 @@
 # Exit status: 0 on success, 1 on a usage or tool error (including a file nm
 # could not read), 2 when "check" finds an unresolved symbol.
 #
-# Copyright (c) 2026 REVYTECH, Inc.
 # All rights reserved.
 
 set -u

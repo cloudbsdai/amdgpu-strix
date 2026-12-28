@@ -20,7 +20,7 @@ SHARE=$TREE/share/strix-amdgpu
 usage() {
 	cat <<'USAGE'
 usage: strix-amdgpu [--json] [--dry-run] [--test-device] [--url URL] [--from-dir DIR] COMMAND
-  install [--files-only] [--test-device]   set up the driver: module for this kernel, firmware, hooks
+  install [--yes] [--files-only] [--test-device]   set up the driver: module for this kernel, firmware, hooks
   uninstall                remove everything install put in place
   firmware                 fetch and verify the firmware files only
   build [--out DIR]        build or fetch the modules for this kernel into DIR (no install, no root)
@@ -35,7 +35,7 @@ usage: strix-amdgpu [--json] [--dry-run] [--test-device] [--url URL] [--from-dir
 USAGE
 }
 
-AUTO= HOOK= HOOK_ID= HOOK_VENDOR= HOOK_DEVICE= HOOK_CLASS= TESTFLAG= JSON= DRYRUN= FILESONLY= FROMDIR= FETCHFLAG= WAIT=0 OUTDIR= TUNES=
+CONSENT= AUTO= HOOK= HOOK_ID= HOOK_VENDOR= HOOK_DEVICE= HOOK_CLASS= TESTFLAG= JSON= DRYRUN= FILESONLY= FROMDIR= FETCHFLAG= WAIT=0 OUTDIR= TUNES=
 hook_usage() {
 	echo "usage: strix-amdgpu hook vendor V device D class C" >&2
 	exit "$EXIT_USAGE"
@@ -59,6 +59,7 @@ parse_hook() {
 CMD=
 while [ $# -gt 0 ]; do
 	case $1 in
+	--yes|-y) CONSENT=yes ;;
 	--json) JSON=1 ;;
 	--dry-run|-n) DRYRUN=1 ;;
 	--files-only) FILESONLY=1 ;;
@@ -95,6 +96,14 @@ https://*|file://*) printf '%s\n' "${URL#*://}" | grep -Eq '^[A-Za-z0-9._/+:-]*$
 *) die 2 "the source URL must start with https:// or file:// (got '$URL')" "pass --url or set STRIX_URL" ;;
 esac
 URL=${URL%/}
+case $CMD in
+install|firmware|attach|hook|load)
+	. "$TREE/libexec/python.sh"
+	if [ "$CMD" = install ] && [ -z "$DRYRUN" ]; then need_root; fi
+	_python_mode=$CMD
+	[ -z "$FILESONLY" ] || _python_mode=stage
+	require_python "$R" "$_python_mode" "$DRYRUN" "$CONSENT" || exit "$EXIT_REFUSED" ;;
+esac
 
 # ---- fetching --------------------------------------------------------
 NEXT_OFFLINE="get the release directory on a machine with network, then run: strix-amdgpu install --url file:///path/to/release"
@@ -435,16 +444,12 @@ cmd_install() {
 		note "next: strix-amdgpu load   (or reboot; the rc script loads it with the firmware checked)"; fi
 }
 
-# The shell retains the open description after Python takes flock on it.
+# The shell retains the open description after FreeBSD lockf takes flock on it.
 lock_firmware() {
 	[ ! -L "$FWDIR" ] && [ ! -L "$FWDIR/.gpufw.lock" ] || die "$EXIT_ERROR" "linked firmware directory or lock"
 	[ -d "$FWDIR" ] || return 0
 	exec 9>>"$FWDIR/.gpufw.lock"
-	python3 -c 'import fcntl
-try:
-    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except BlockingIOError:
-    raise SystemExit("firmware lock held")' || die "$EXIT_LOCK" "cannot lock $FWDIR" "retry after gpufw finishes"
+	lockf -t 0 9 || die "$EXIT_LOCK" "cannot lock $FWDIR" "retry after gpufw finishes"
 }
 
 cmd_uninstall() {
@@ -638,13 +643,55 @@ cmd_attach() { # boot: verify the device's firmware (fetching what is wrong, if 
 	[ -n "$DRYRUN" ] || BOOT_MARK=1   # the hook leaves a boot to this command: the cleanup leaves the mark when it has ended, win or lose
 	cmd_load
 }
-# rc_enabled: strix_amdgpu_enable as the rc system reads it (rc.conf, rc.conf.local, then rc.conf.d), off when unset
-rc_enabled() {
-	_rv=$(for _rf in "$R/etc/rc.conf" "$R/etc/rc.conf.local" "$RCCONF" "$RCCONF"/* "$R/usr/local/etc/rc.conf.d/strix_amdgpu" "$R/usr/local/etc/rc.conf.d/strix_amdgpu"/*; do
-		[ -f "$_rf" ] && sed -n "s/^[[:space:]]*strix_amdgpu_enable=[\"']\{0,1\}\([A-Za-z0-9]*\).*/\1/p" "$_rf"
-	done | tail -n 1)
-	case $(printf '%s' "$_rv" | tr 'A-Z' 'a-z') in yes|true|on|1) return 0 ;; *) return 1 ;; esac
+# load_rc_config hardcodes /etc. For an alternate root use rc.subr's dot
+# reader in the same order, including service directories in local_startup.
+target_service_config() {
+	local path entry
+	path=$R${1%/rc.d}/rc.conf.d/$name
+	if [ -f "$path" ]; then
+		dot "$path"
+	elif [ -d "$path" ]; then
+		for entry in "$path"/*; do
+			[ ! -f "$entry" ] || dot "$entry"
+		done
+	fi
 }
+
+target_rc_files() {
+	local file
+	for file in $rc_conf_files; do
+		case $sourced in *:"$file":*) continue ;; esac
+		sourced=$sourced$file:
+		dot "$R$file"
+	done
+}
+
+target_rc_config() {
+	local dir local_startup rc_conf_files sourced=:
+	local_startup=/usr/local/etc/rc.d
+	rc_conf_files="/etc/rc.conf /etc/rc.conf.local"
+	unset strix_amdgpu_enable
+	dot "$R/etc/defaults/rc.conf"
+	target_rc_files
+	# Like source_rc_confs, pick up rc_conf_files redefined on the first pass.
+	target_rc_files
+	for dir in /etc $local_startup; do target_service_config "$dir"; done
+}
+
+# rc_enabled: strix_amdgpu_enable as the rc system reads it (rc.conf, rc.conf.local, then rc.conf.d), off when unset
+rc_enabled() (
+	set +u
+	. /etc/rc.subr
+	name=strix_amdgpu
+	rcvar=strix_amdgpu_enable
+	if [ -n "$R" ]; then
+		target_rc_config
+	else
+		load_rc_config "$name"
+	fi
+	: ${strix_amdgpu_enable:=NO}
+	checkyesno "$rcvar"
+)
 
 cmd_tunables() {
 	man_check
@@ -701,11 +748,13 @@ cmd_hook() {
 	_dev=$HOOK_DEVICE
 	HOOK_ID=$(printf '%s:%04x' "$AMD_VENDOR_ID" $((_dev)))
 	# one line per event the hook receives: the record of what devd delivered, at boot and later
-	_hl="hook event: vendor $HOOK_VENDOR device $_dev class $HOOK_CLASS, enable=$(rc_enabled && echo on || echo off), rc-done=$([ -f "$BOOT_DONE" ] && echo yes || echo no)"
+	_enabled=off
+	rc_enabled && _enabled=on
+	_hl="hook event: vendor $HOOK_VENDOR device $_dev class $HOOK_CLASS, enable=$_enabled, rc-done=$([ -f "$BOOT_DONE" ] && echo yes || echo no)"
 	note "$_hl"; [ -n "$R" ] || logger -t "$PROG" "$_hl" 2>/dev/null
 	# devd works through the attach events the kernel queued during boot before the network and the rc script: the rc
 	# script serves the boot, and the owner's strix_amdgpu_enable=NO is respected
-	rc_enabled || { note "strix_amdgpu_enable is off: the hook does nothing"; return 0; }
+	[ "$_enabled" = on ] || { note "strix_amdgpu_enable is off: the hook does nothing"; return 0; }
 	[ -f "$BOOT_DONE" ] || { note "the rc script has not finished in this boot: it serves the boot, the hook does nothing"; return 0; }
 	HOOK=1; AUTO=1; FETCHFLAG=1; [ "$WAIT" -gt 0 ] || WAIT=60
 	cmd_load

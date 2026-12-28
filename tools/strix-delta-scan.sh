@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
 #
 # strix-delta-scan.sh - walk the shared scope manifest over two amdgpu source
 # trees and rank the files that differ, by changed-line count.
@@ -22,7 +24,6 @@
 # are enumerated, so a file added by treeB is not missed.
 #
 # SPDX-License-Identifier: BSD-2-Clause
-# Copyright (c) 2026 REVYTECH, Inc.
 
 set -eu
 

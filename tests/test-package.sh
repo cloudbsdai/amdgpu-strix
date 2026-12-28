@@ -40,7 +40,8 @@ VER=$(cat "$STAGE/share/strix-amdgpu/VERSION"); VMAJ=$(echo $VER | cut -d. -f1 |
 PKGTAR=strix-amdgpu-$VER.tar
 BASEENV="STRIX_PROVIDER_NET=fake STRIX_TEST_HARNESS=1 STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_KMOD=mock STRIX_PROVIDER_KLD=dryrun STRIX_PROVIDER_PANEL=mock STRIX_PROVIDER_PCI=fixture STRIX_PCI_FILE=$FX/pci-strix.txt STRIX_PROVIDER_KERNEL=fixture STRIX_KERNEL_FILE=$KFX/kernel-match.txt STRIX_PROVIDER_ID=fixture STRIX_UID=0 STRIX_URL=file://$SERVER STRIX_CONSOLE=$T/console STRIX_KLD_LOG=$T/kld.log"
 XENV=
-newroot() { N=$((N + 1)); ROOT=$T/r$N; mkdir -p "$ROOT"; XENV=; : > "$T/console"; rm -f "${T:?}/kld.log"; }
+. "$SRC/tests/fixture-python.sh"
+newroot() { N=$((N + 1)); ROOT=$T/r$N; target_python; initial=$(find "$ROOT" | sort); XENV=; : > "$T/console"; rm -f "${T:?}/kld.log"; }
 run() { OUT=$(env $BASEENV $XENV STRIX_ROOT=$ROOT "$TOOL" "$@" 2>&1); RC=$?; }
 runi() { OUT=$(env $BASEENV $XENV STRIX_ROOT=$ROOT sh "$SERVER/install.sh" "$@" 2>&1); RC=$?; }
 snap() { (cd "$1" && find . ! -path './var' ! -path './var/db' ! -path './var/db/strix-amdgpu*' | sort; find . -type f ! -path './var/db/strix-amdgpu/*' | sort | while read f; do cat "$f"; done | cksum); }
@@ -86,7 +87,7 @@ echo "== positive: install, status, load, rerun, uninstall"
 newroot; run --dry-run install
 t "dry-run install succeeds" rc 0
 t "dry-run says it wrote nothing" has "nothing was written"
-t "dry-run leaves the root empty" same "$(find "$ROOT" | wc -l | tr -d ' ')" 1
+t "dry-run preserves the root" same "$(find "$ROOT" | sort)" "$initial"
 newroot; run install
 t "install succeeds" rc 0
 t "install reports the prebuilt module" has "module (prebuilt)"
@@ -165,7 +166,7 @@ t "hook with no Strix device live ignores the event" has "ignoring"
 echo "== positive: one-line installer"
 newroot; runi --dry-run
 t "installer --dry-run passes" rc 0
-t "installer --dry-run writes nothing" same "$(find "$ROOT" | wc -l | tr -d ' ')" 1
+t "installer --dry-run writes nothing" same "$(find "$ROOT" | sort)" "$initial"
 runi
 t "installer installs" rc 0
 t "installer put the firmware in place" exists "$ROOT/$FW/vcn_4_0_5.bin"
@@ -621,6 +622,9 @@ t "every STRIX_ setting is in the man page:$MISSING" same "$MISSING" ""
 echo "== files-only and make install"
 newroot; run install --files-only
 t "files-only install succeeds" rc 0
+t "files-only installs the firmware entry point" exists "$ROOT/usr/local/libexec/gpufw.py"
+t "files-only installs the shared Python check" exists "$ROOT/usr/local/libexec/python.sh"
+t "the installed launcher imports its modules" "$ROOT/usr/local/sbin/gpufw" --version
 t "files-only puts the tool in place" exists "$ROOT/usr/local/sbin/strix-amdgpu"
 t "files-only does not touch firmware" absent "$ROOT/$FW"
 run status

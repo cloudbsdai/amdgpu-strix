@@ -15,7 +15,7 @@ ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fail=1; }
 check() { n=$1; shift; if "$@" >/dev/null 2>&1; then ok "$n"; else bad "$n"; fi; }
 PY="python3 -I -B"
-GPUFW="$PY $root/tools/gpufw"
+GPUFW="$root/tools/gpufw"
 FIX=$W/fix
 $PY "$here/py/gpufw_fixture.py" "$FIX"
 export FAKE_SRC=$FIX/src
@@ -119,17 +119,18 @@ gp "$W/r" fetch --set strix >/dev/null 2>&1; [ $? -eq 0 ] && ok fetch-never-good
 conf fetch=auto; newroot; gp "$W/r" fetch --set strix >/dev/null 2>&1; [ $? -eq 0 ] && ok fetch-auto-fetches || bad fetch-auto-fetches
 # timeout: the transfer program is told the seconds (in process, with a stand-in fetch(1): the tool runs the absolute one)
 LIMITS=$W/limits.out
-$PY "$here/py/gpufw_limits_unit.py" "$root/tools/gpufw" "$MAN" "$FIX/src" >"$LIMITS" 2>&1
+$PY "$here/py/gpufw_limits_unit.py" "$root/tools/gpufw.py" "$MAN" "$FIX/src" >"$LIMITS" 2>&1
 grep -q "^ok   the timeout of gpufw.conf reaches the transfer" "$LIMITS" && ok timeout-reaches-the-transfer || bad timeout-reaches-the-transfer
 grep -q "^ok   the absolute program was run with the timeout" "$LIMITS" && ok default-timeout-reaches-the-transfer || bad default-timeout-reaches-the-transfer
 
 # ---- one reader, named constants -------------------------------------------------------------------------
-[ "$(grep -c '^def read_config' "$root/tools/gpufw")" = 1 ] && ok one-config-reader || bad one-config-reader
-[ "$(grep -c 'read_config(' "$root/tools/gpufw")" = 2 ] && ok config-read-in-one-place || bad "config-read-in-one-place: $(grep -c 'read_config(' "$root/tools/gpufw")"
+cat "$root/tools/gpufw" "$root/tools/gpufw.py" "$root"/tools/gpufwlib/*.py > "$W/code"
+[ "$(grep -c '^def read_config' "$W/code")" = 1 ] && ok one-config-reader || bad one-config-reader
+[ "$(grep -c 'read_config(' "$W/code")" = 2 ] && ok config-read-in-one-place || bad "config-read-in-one-place: $(grep -c 'read_config(' "$W/code")"
 for c in TIMEOUT_MIN TIMEOUT_MAX TIMEOUT_DEFAULT SLACK_MIN SLACK_MAX SLACK_DEFAULT FETCH_AUTO FETCH_NEVER; do
-	[ "$(grep -c "^[A-Z_, ]*${c}[A-Z_, ]* = \|^$c = " "$root/tools/gpufw")" = 1 ] && ok "constant-$c-defined-once" || bad "constant-$c-defined-once"
+	[ "$(grep -c "^[A-Z_, ]*${c}[A-Z_, ]* = \|^$c = " "$W/code")" = 1 ] && ok "constant-$c-defined-once" || bad "constant-$c-defined-once"
 done
-if grep -nE '\b(600|1048576|4096)\b' "$root/tools/gpufw" | grep -v '^[0-9]*:\(TIMEOUT\|SLACK\)' | grep -q .; then bad no-literal-knob-values-outside-the-constants; else ok no-literal-knob-values-outside-the-constants; fi
+if grep -nE '\b(600|1048576|4096)\b' "$W/code" | grep -v '^[0-9]*:\(TIMEOUT\|SLACK\)' | grep -q .; then bad no-literal-knob-values-outside-the-constants; else ok no-literal-knob-values-outside-the-constants; fi
 
 # ---- the manual page, the sample and the schema --------------------------------------------------------------
 check man-gpufw-conf-lints-clean mandoc -T lint "$root/man/gpufw.conf.5"

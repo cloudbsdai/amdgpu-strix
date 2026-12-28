@@ -1,3 +1,5 @@
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
 # mkhostile.py KIND OUT: write a hostile package tar. Run with python3 -I.
 import io, sys, tarfile
 kind, out = sys.argv[1], sys.argv[2]

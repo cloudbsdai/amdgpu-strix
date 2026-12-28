@@ -20,9 +20,10 @@ archive_listing_ok() {
 # when the transfer failed; a transfer cut off by the cap fails with a status
 # above 128.
 FETCH_SOURCE_MISSING=2
+FILE_LIMIT_UNIT=512 FILE_LIMIT_SLACK=2 FETCH_TIMEOUT_DEFAULT=30
 capped_fetch() {
 	case $1 in https://*|file://*) ;; *) return 1 ;; esac
-	_fetch_error=$( ( ulimit -f $(( ($3 + 511) / 512 + 2 )) 2>/dev/null; LC_ALL=C fetch -q -T "${STRIX_FETCH_TIMEOUT:-30}" -o "$2" "$1"  ) 2>&1 >/dev/null) && return 0
+	_fetch_error=$( ( ulimit -f $(( ($3 + FILE_LIMIT_UNIT - 1) / FILE_LIMIT_UNIT + FILE_LIMIT_SLACK )) 2>/dev/null; LC_ALL=C fetch -q -T "${STRIX_FETCH_TIMEOUT:-$FETCH_TIMEOUT_DEFAULT}" -o "$2" "$1"  ) 2>&1 >/dev/null) && return 0
 	_fetch_status=$?
 	case "$1:$_fetch_error" in
 	https://*": Not Found"|file://*": No such file or directory") return "$FETCH_SOURCE_MISSING" ;;

@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
 #
 # strix-objects.sh - check that a built drm-kmod module really contains the
 # Strix Point IP blocks.
@@ -32,7 +34,6 @@
 # Exit status: 0 when every symbol is present, 1 on a usage or tool error
 # (including a module nm cannot read), 2 when a symbol is missing.
 #
-# Copyright (c) 2026 REVYTECH, Inc.
 # All rights reserved.
 
 set -u

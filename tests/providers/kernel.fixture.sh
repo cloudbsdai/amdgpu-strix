@@ -1,3 +1,5 @@
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
 # shellcheck shell=sh
 # kernel provider: key=value lines (K, IDENT, ARCH, CPU) in STRIX_KERNEL_FILE.
 _kf() { sed -n "s/^$1=//p" "${STRIX_KERNEL_FILE:-/dev/null}" | sed -n 1p; }

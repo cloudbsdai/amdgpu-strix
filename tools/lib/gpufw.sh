@@ -65,7 +65,7 @@ gpufw_call() {
 	[ -x "$GPUFW" ] || die $EXIT_ERROR "gpufw is not installed at $GPUFW" "reinstall the package"
 	[ -n "$WORK" ] || mkwork
 	gpufw_source
-	gpufw_run --id "$_gid" "$@" > "$WORK/gw.out" 2> "$WORK/gw.err"
+	gpufw_run --provider "$GPUFW_PROVIDER" --id "$_gid" "$@" > "$WORK/gw.out" 2> "$WORK/gw.err"
 	GW_RC=$?
 	GW_REASON=$(sed -n 1p "$WORK/gw.err" | sed 's/^gpufw: //' | LC_ALL=C tr -d '\000-\010\013-\037\177')
 	gpufw_events > "$WORK/gw.events"
@@ -119,7 +119,11 @@ fw_attach_set() {
 		feedback "firmware in $FWDIR is missing or changed:${FW_DESC:- $GW_BAD}. amdgpu was not loaded." "strix-amdgpu firmware   (offline: strix-amdgpu firmware --from-dir DIR)"
 		die $EXIT_INTEGRITY "firmware in $FWDIR is missing or changed:${FW_DESC:- $GW_BAD}" "strix-amdgpu firmware"
 	fi
-	if [ -z "$FROMDIR" ] && ! net_up; then
+	case $(fw_url @NAME@) in
+	file://*) _local_source=yes ;;
+	*) _local_source= ;;
+	esac
+	if [ -z "$_local_source" ] && ! net_up; then
 		feedback "firmware is missing or changed [$GW_BAD] and the network is not up, so it was not fetched. amdgpu was not loaded." "run again when the network is up, or: strix-amdgpu firmware --from-dir DIR"
 		die $EXIT_NETWORK "no network (no-network); firmware not fetched; amdgpu was not loaded" "strix-amdgpu firmware --from-dir DIR"
 	fi

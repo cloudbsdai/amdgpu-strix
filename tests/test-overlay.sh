@@ -31,12 +31,13 @@ SHARE=$T
 guarded_call() {
 	awk '
 		/^void dcn401_prepare_mcache_programming\(/ { in_function = 1 }
-		in_function && /if \(dc->debug.using_dml21\) \{/ { step = 1 }
-		step == 1 && /DC_FP_START\(\)/ { step = 2 }
-		step == 2 && /dml2_prepare_mcache_programming\(/ { step = 3 }
-		step == 3 && /DC_FP_END\(\)/ { step = 4 }
-		in_function && /^}/ { exit }
-		END { exit (step != 4) }
+		in_function && /if \(dc->debug.using_dml21\) \{/ { step = "branch" }
+		in_function && step == "branch" && /DC_FP_START\(\)/ { step = "guard" }
+		{ calls += gsub(/dml2_prepare_mcache_programming/, "&") }
+		in_function && step == "guard" && /dml2_prepare_mcache_programming\(/ { step = "call" }
+		in_function && step == "call" && /DC_FP_END\(\)/ { step = "end" }
+		in_function && /^}/ { in_function = 0 }
+		END { exit (calls != 1 || step != "end") }
 	' "$1"
 }
 for arch in amd64 arm64; do
@@ -64,3 +65,8 @@ fi
 grep -Fq 'overlay patch patch-dcn401-mcache-fp.diff does not apply' "$T/drift.log" ||
 	die 1 "$(cat "$T/drift.log")"
 echo 'ok   overlay refuses source drift inside the DCN401 guard target'
+
+cp "$T/amd64/drm-kmod-$tag/$dc" "$T/extra.c"
+echo 'dml2_prepare_mcache_programming(dc, context, params);' >> "$T/extra.c"
+if guarded_call "$T/extra.c"; then die 1 "second call accepted"; fi
+echo 'ok   overlay rejects an additional call'

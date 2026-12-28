@@ -1,3 +1,5 @@
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
 # shellcheck shell=sh
 # kmod provider (mock): "builds" a placeholder from the verified src.txz. It
 # never produces a loadable module and installs outside /boot/modules.

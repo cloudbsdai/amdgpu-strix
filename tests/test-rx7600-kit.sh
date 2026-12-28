@@ -18,6 +18,35 @@ export TESTBOOT_REPO
 REPO=$TESTBOOT_REPO
 if ! git -C "$REPO" cat-file -e df30e62^{commit} 2> /dev/null; then echo "skip: no commit df30e62 in $REPO"; exit 0; fi
 if sh "$root/docs/rx7600-boot/make-kit.sh" "$d/out" > "$d/make.txt" 2>&1; then ok "make-kit makes the kit"; else bad "make-kit failed: $(tail -2 "$d/make.txt")"; exit 1; fi
+doc=$root/docs/test-boot-rx7600.md
+verify='(cd "$OUT/kit" && LC_ALL=C mtree -f ../kit.mtree) || exit 1'
+if grep -Fxq "    $verify" "$doc"; then ok "documented inventory comparison"; else bad "inventory command differs"; fi
+inventory_matches() (cd "$1/kit" && LC_ALL=C mtree -f ../kit.mtree)
+if inventory_matches "$d/out"; then ok "unchanged kit matches"; else bad "kit inventory differs"; fi
+
+# The pinned archive contains no links. Add one before indexing a second kit.
+cp -R "$root/docs/rx7600-boot" "$d/fixture"
+sed -i '' '/^echo .* > .*COMMIT"$/a\
+ln -s COMMIT "$N/reference"
+' "$d/fixture/make-kit.sh"
+sh "$d/fixture/make-kit.sh" "$d/probe" > "$d/probe.log" 2>&1 || exit 1
+kit=$d/probe/kit
+[ -L "$kit/reference" ] && inventory_matches "$d/probe" || exit 1
+detect_change() {
+	if inventory_matches "$d/probe" > "$d/difference" 2>&1; then bad "missed $1"; else ok "detected $1"; fi
+}
+mode=$(stat -f %Lp "$kit/COMMIT")
+chmod u+x "$kit/COMMIT"
+detect_change mode
+chmod "$mode" "$kit/COMMIT"
+cp "$kit/COMMIT" "$d/saved"
+printf X | dd of="$kit/COMMIT" conv=notrunc 2>/dev/null
+detect_change byte
+cp "$d/saved" "$kit/COMMIT"
+ln -sf VERSION "$kit/reference"
+detect_change link
+ln -sf COMMIT "$kit/reference"
+inventory_matches "$d/probe" || exit 1
 if [ "$(cat "$d/out/kit/COMMIT")" = "$(git -C "$REPO" rev-parse df30e62)" ]; then ok "the kit is exactly that commit"; else bad "COMMIT differs"; fi
 if [ ! -s "$d/out/commit.sha256" ]; then bad "commit.sha256 is missing or empty"
 elif (cd "$d/out/kit" && while read -r h f; do [ "$(sha256 -q "$f")" = "$h" ] || echo "$f"; done < ../commit.sha256) | grep -q .; then bad "a file of the commit differs from commit.sha256"

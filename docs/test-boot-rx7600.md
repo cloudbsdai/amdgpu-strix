@@ -44,6 +44,12 @@ The checksum lists are made from the tree that was read, so they alone cannot te
 `7c924bc39d6a2093909342f7b854fed8a9646ffeac8d217a264dc37f36a40e43`**, the digest of the list of the files of commit df30e62 as it is on 2026-12-24;
 any other digest is another kit and nothing is armed. (`own.sha256` and `kit.sha256` are read out at the same time and kept with the results.)
 
+Keep the generated `$OUT/kit.mtree` with the checksum lists. Before arming,
+compare the extracted tree with this inventory of file types, modes, symbolic
+link targets and regular file hashes. Stop if the comparison fails.
+
+    (cd "$OUT/kit" && LC_ALL=C mtree -f ../kit.mtree) || exit 1
+
 Before arming, and again on the day: `cat $OUT/kit/COMMIT` names df30e6246b27ac7a57216c098311c718b9059bad, the commit's files match
 `$OUT/commit.sha256` (`cd $OUT/kit && sha256 -c`-style check: `while read -r h f; do [ "$(sha256 -q "$f")" = "$h" ] || echo "$f"; done < ../commit.sha256`
 prints nothing), the files of the payload match `$OUT/own.sha256`, and the protection files match the pinned list (`make-kit.sh` did; run

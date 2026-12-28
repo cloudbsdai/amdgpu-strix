@@ -1,3 +1,5 @@
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
 # shellcheck shell=sh
 # test provider: fetch(1) after a pause, so two runs can overlap.
 fetch_url() {

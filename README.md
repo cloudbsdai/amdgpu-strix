@@ -14,6 +14,13 @@ release the tests use (placeholder module, stand-in firmware) is not shipped.
 
 ## Install from a live disk
 
+Firmware commands and boot hooks require Python 3.9 or newer.
+Run `pkg install -y python3` or approve the installer prompt.
+For unattended setup pass `--yes` to install.sh or `strix-amdgpu install`.
+Dry runs and boot hooks never install packages. Uninstall needs no Python.
+For a full alternate-root installation, setup checks the target python3
+link and its interpreter package with `pkg -r` as well as the host Python.
+
 Boot the FreeBSD 16-CURRENT live disk on the laptop, become root, and run:
 
     fetch -qo - URL/install.sh | sh
@@ -168,6 +175,7 @@ The settings of `gpufw` (transfer timeout, size slack, whether it may fetch at a
     make help
     make test                          # every positive and negative test (package, tools, real providers on fakes), no hardware
     make build                         # the real package tree in build/stage and the release directory in build/server
+    make products                      # regenerate all five tables with STRIX_MESA_DIR set
     make manifest COMMIT=SHA           # rewrite the firmware manifest from the real files at that linux-firmware revision
     make install DESTDIR=/some/dir     # stage the package files into a tree
     make install YES=1                 # install the package files into this system
@@ -186,7 +194,7 @@ test provider outside the harness. Run `make test` as a normal user (not root) t
 
 `make test ARCH=amd64|arm64` runs the same suite for either architecture (`ARCH` may also be
 set in the environment; it defaults to this machine, and `make arch` prints the one in use; it picks the kernel fixtures and the mock prebuilt module, so it is one parameter,
-never a separate target). The package is shell and data, so the same tree builds on both.
+never a separate target). The package uses shell, Python and data, so the same tree builds on both.
 
 | Arch | Where | Command | Status |
 |---|---|---|---|
@@ -198,3 +206,37 @@ A CI step for both architectures (one job, an `ARCH` parameter):
     make preflight && make test ARCH="$ARCH" YES=1
 
 See `man strix-amdgpu` for every command, setting and exit status.
+
+
+### Registering an AMD product
+
+Add a directory in `firmware/amd/` and put its name once in `amd/products`
+relative to `firmware/`. Each directory supplies a `family` seed. A product
+with firmware also supplies `device`, `firmware` and `tunables` as in
+`firmware/amd/navi44/`. Set `STRIX_MESA_DIR` to the pinned Mesa checkout
+and run `make products` with the recorded pci.ids. Check in the generated
+tables and manifests together with their registration files.
+
+After `make manifest` with the pinned Mesa checkout, run `make products`
+again and check in all changes to these files together.
+
+    firmware/amd/devices.header
+    firmware/amd/navi33/firmware
+    firmware/amd/navi44/firmware
+    firmware/amd/strix/firmware
+    firmware/devices.manifest
+    firmware/families.seed
+    firmware/families.table
+    firmware/gpufw-manifest.json
+    firmware/tunables.table
+
+### Protected seat evidence
+
+With a real release installed, preview the plan with
+`sh tests/live/run.sh --dry-run NEW_ABSOLUTE_DIRECTORY 1002:7590 HTTPS_PREBUILT_DIRECTORY`.
+Omit `--dry-run` to fetch and repair the firmware in that new directory
+and check the matching signed prebuilt archive and a damaged signature.
+Only on a protected test boot, add `--attach pciD:B:S:F` for an already
+unbound AMD display device with devd running, or `--rc-start` for the
+installed rc script. Each option may load the driver. The script never
+detaches an active card.

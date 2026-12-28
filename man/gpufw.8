@@ -23,6 +23,11 @@
 .Nm
 .Fl -version
 .Sh DESCRIPTION
+The shell launcher checks for Python before running
+.Pa libexec/gpufw.py .
+It requires Python 3.9 or newer, available with
+.Cm pkg install -y python3 .
+.Pp
 The
 .Nm
 tool places the firmware files a GPU needs.

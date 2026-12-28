@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
 # preflight.sh [--json] --purpose PURPOSE: say what this checkout needs and lacks.
 PATH=$PATH:/sbin:/usr/sbin:/usr/local/bin
 json= purpose=

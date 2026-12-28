@@ -18,7 +18,7 @@ validator = root / "tests/py/validate.py"
 fetcher = root / "tests/providers/gpufw-fetch.fake.sh"
 # These command errors have no per-file entry.
 command_errors = {"R_BAD_MANIFEST", "R_NO_MANIFEST", "R_BAD_CONFIG", "R_NO_SET", "R_LOCKED", "R_SYMLINK"}
-expected = {value for key, value in runpy.run_path(str(tool)).items()
+expected = {value for key, value in runpy.run_path(str(tool.parent / "gpufwlib" / "common.py")).items()
             if key.startswith("R_") and key not in command_errors}
 
 
@@ -36,7 +36,7 @@ def exercise(work, case):
     config = work / "gpufw.conf"
     config.write_text("fetch=never\n" if case == "fetch-disabled" else "")
     env = dict(os.environ, FAKE_SRC=str(source), FAKE_NET_DOWN="1" if case == "fetch-failed" else "")
-    cmd = python + [tool, "--manifest", fixture / "manifest.json", "--root", dest,
+    cmd = [tool, "--manifest", fixture / "manifest.json", "--root", dest,
                     "--config", config, "--fetcher", fetcher, "--set", "strix", "--" + mode,
                     "verify" if case == "missing" else "fetch"]
     output = subprocess.run(cmd, env=env, capture_output=True, text=True)

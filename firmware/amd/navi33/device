@@ -1,0 +1,8 @@
+chip navi33
+  name Radeon RX 7600 (Navi 33)
+  target test
+  family gfx11
+  flags dgpu psp-sos dcn3.2
+  id 1002:7480
+  ip gc=11.0.2 dcn=3.2.1 vcn=4.0.4 sdma=6.0.2 psp=13.0.7 smu=13.0.7
+  fwset navi33

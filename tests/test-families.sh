@@ -53,3 +53,32 @@ done
 printf '\n/* changed locally */\n' >> "$T/mesa/$mesa_tables/amdgpu_devices.c"
 reason="Mesa $mesa_tables/amdgpu_devices.c differs from"
 refuses --mesa "$T/mesa"
+
+sed '/1002:7590/s/gc 12.0.0/gc 11.5.0/' "$seed" > "$T/wrong-gc.seed"
+reason='1002:7590: manifest GC'
+refuses --mesa "$mesa" --seed "$T/wrong-gc.seed"
+
+mkdir "$T/products"
+sh "$SRC/tools/register-products.sh" "$T/products"
+for output in devices.manifest families.seed families.table tunables.table gpufw-manifest.json; do
+	cmp "$SRC/firmware/$output" "$T/products/$output"
+	echo "ok   registered products reproduce $output"
+done
+
+# Refresh a private copy. Discover the write set even for byte-identical pins.
+mkdir "$T/refresh"
+cp -R "$SRC/firmware" "$SRC/tools" "$T/refresh/"
+(
+	cd "$T/refresh"
+	find firmware -type f -exec touch -t 200001010000 {} +
+	touch -t 200001020000 "$T/marker"
+	sh tools/register-products.sh firmware "$SRC/firmware/devices.manifest"
+	find firmware -type f -newer "$T/marker" | sort > "$T/written"
+	sed -n '/^After `make manifest`/,/^### /s/^    firmware\//firmware\//p' "$SRC/README.md" | sort > "$T/documented"
+	diff -u "$T/written" "$T/documented"
+	echo "ok   refresh checklist matches every published file"
+	cp -R firmware snapshot
+	sh tools/register-products.sh firmware
+	diff -ru snapshot firmware
+	echo "ok   products reproduce refreshed firmware"
+)

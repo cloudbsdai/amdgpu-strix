@@ -94,7 +94,10 @@ OUT=$(env STRIX_TEST_HARNESS=1 STRIX_PROVIDER_KMOD=mock STRIX_PROVIDER_PATH=$SRC
 t "the harness as root without a scratch root is refused (2)" rc 2
 newroot; OUT=$(env STRIX_TEST_HARNESS=1 STRIX_ROOT=$ROOT STRIX_PROVIDER_PATH=$SRC/tests/providers STRIX_PROVIDER_KMOD=mock "$TOOL" version 2>&1); RC=$?
 t "positive: the harness with a scratch root accepts a test provider" rc 0
-newroot; XENV="STRIX_KERNEL_FILE=$T/kernel-newk.txt STRIX_SRC=$T/nosrc"; runreal install
+newroot
+. "$SRC/tests/fixture-python.sh"
+target_python
+XENV="STRIX_KERNEL_FILE=$T/kernel-newk.txt STRIX_SRC=$T/nosrc"; runreal install
 t "default module provider (no prebuilt module, no matching source): refuses (3)" rc 3
 t "default module provider: nothing was installed" absent "$ROOT/boot"
 t "default module provider: names a next step" has "next:"

@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
 #
 # summarize-build-log.sh - reduce a drm-kmod build log to the lines that say
 # whether the build worked.
@@ -29,7 +31,6 @@
 # Exit status: 0 when the build succeeded, 1 on a usage or tool error, and 2
 # when the log shows the build failed.
 #
-# Copyright (c) 2026 REVYTECH, Inc.
 # All rights reserved.
 
 set -u

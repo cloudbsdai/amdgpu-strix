@@ -9,6 +9,7 @@ loader = importlib.machinery.SourceFileLoader("gpufw_tool", tool)
 spec = importlib.util.spec_from_loader("gpufw_tool", loader)
 g = importlib.util.module_from_spec(spec)
 loader.exec_module(g)
+from gpufwlib import transfer
 marker = os.path.join(scratch, "delegated-marker")
 script = os.path.join(scratch, "delegated-fetcher.sh")
 open(script, "w").write("#!/bin/sh\ntouch '%s'\nexit 1\n" % marker)
@@ -37,11 +38,11 @@ try:
 except g.Fail:
     pass
 os.environ.pop("DOAS_USER", None)
-if g.fetch_program() != g.FETCH_PROGRAM_ABSOLUTE:
+if transfer.fetch_program() != transfer.FETCH_PROGRAM_ABSOLUTE:
     bad.append("not delegated, the fetch program is still the absolute one")
 os.environ["DOAS_USER"] = "alice"
-if g.fetch_program() != g.FETCH_PROGRAM_ABSOLUTE:
-    bad.append("delegated run must use the fixed fetch(1) path, got %s" % g.fetch_program())
+if transfer.fetch_program() != transfer.FETCH_PROGRAM_ABSOLUTE:
+    bad.append("delegated run must use the fixed fetch(1) path, got %s" % transfer.fetch_program())
 if os.path.exists(marker):
     bad.append("the caller's fetcher ran")
 if bad:

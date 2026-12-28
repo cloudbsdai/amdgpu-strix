@@ -1,3 +1,5 @@
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
 # validate.py SCHEMA JSONFILE: a small JSON Schema subset check (type, required,
 # properties, enum, const, items, $ref to #/$defs). Run with python3 -I.
 import json, sys

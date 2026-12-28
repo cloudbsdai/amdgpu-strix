@@ -22,6 +22,7 @@ mkdir -p "$S/libexec/strix-amdgpu" "$S/share/strix-amdgpu/schemas" "$S/share/str
 cp "$SRC/tools/strix-amdgpu" "$S/sbin/"; chmod 755 "$S/sbin/strix-amdgpu"
 cp -R "$SRC/tools/providers" "$S/libexec/strix-amdgpu/"
 sed "s|@URL@|$URL|" "$SRC/tools/lib/lib.sh" > "$S/libexec/strix-amdgpu/lib.sh"
+cp "$SRC/tools/lib/python.sh" "$SRC/tools/gpufw.py" "$S/libexec/"
 cp "$SRC/tools/lib/archive.sh" "$S/libexec/strix-amdgpu/archive.sh"
 cp "$SRC/tools/lib/gpufw.sh" "$S/libexec/strix-amdgpu/gpufw.sh"
 cp "$SRC/tools/lib/gpufw-events.py" "$S/libexec/strix-amdgpu/gpufw-events.py"
@@ -46,11 +47,13 @@ mkdir -p "$S/share/gpufw/manifests"
 # the amdgpu provider: its manifest is named for it, and gpufw convert is told what the manifest says about it
 PROVIDER=$(sed -n 's/^GPUFW_PROVIDER=\([a-z0-9_-]*\).*/\1/p' "$SRC/tools/lib/gpufw.sh")
 CONVERT_OPTS="--vendor amd --package strix-amdgpu --install-dir amdgpu"
+mkdir -p "$S/libexec/gpufwlib"
+cp "$SRC"/tools/gpufwlib/*.py "$S/libexec/gpufwlib/"
 cp "$SRC/tools/gpufw" "$S/sbin/"; chmod 755 "$S/sbin/gpufw"
 if [ -n "${MOCK:-}" ]; then
 	# the stand-in firmware's manifest, written by gpufw convert from the stand-in line manifest, with a source template
 	{ cat "$S/share/strix-amdgpu/devices.manifest"; echo "fwsource url https://strix.invalid/firmware/@COMMIT@/@NAME@"; } > "$B/mock-devices.manifest"
-	python3 -I -B "$SRC/tools/gpufw" --manifest-version "$V" $CONVERT_OPTS convert "$B/mock-devices.manifest" > "$S/share/gpufw/manifests/$PROVIDER.json"
+	"$SRC/tools/gpufw" --manifest-version "$V" $CONVERT_OPTS convert "$B/mock-devices.manifest" > "$S/share/gpufw/manifests/$PROVIDER.json"
 else
 	cp "$SRC/firmware/gpufw-manifest.json" "$S/share/gpufw/manifests/$PROVIDER.json"
 fi
@@ -71,6 +74,6 @@ if [ -n "${MOCK:-}" ]; then
 	echo "src $(sz "$SV/src/src.txz") $(sha "$SV/src/src.txz") src.txz" >> "$idx"
 fi
 tar -cf "$SV/strix-amdgpu-$V.tar" -C "$B/stage" usr
-sed -e "s|@URL@|$URL|" -e "s|@VERSION@|$V|" -e "s|@PKG_SIZE@|$(sz "$SV/strix-amdgpu-$V.tar")|" -e "s|@PKG_SHA256@|$(sha "$SV/strix-amdgpu-$V.tar")|" "$SRC/install.sh" | awk -v lib="$SRC/tools/lib/archive.sh" '/^@ARCHIVE_LIB@$/ { while ((getline l < lib) > 0) print l; next } { print }' > "$SV/install.sh"
+sed -e "s|@URL@|$URL|" -e "s|@VERSION@|$V|" -e "s|@PKG_SIZE@|$(sz "$SV/strix-amdgpu-$V.tar")|" -e "s|@PKG_SHA256@|$(sha "$SV/strix-amdgpu-$V.tar")|" "$SRC/install.sh" | awk -v lib="$SRC/tools/lib/archive.sh" -v py="$SRC/tools/lib/python.sh" '/^@PYTHON_LIB@$/ { while ((getline l < py) > 0) print l; next } /^@ARCHIVE_LIB@$/ { while ((getline l < lib) > 0) print l; next } { print }' > "$SV/install.sh"
 chmod 755 "$SV/install.sh"
 echo "built $B/stage and $B/server (version $V)"

@@ -39,23 +39,24 @@ chmod 755 "$P/prefetch.sh"
 # run.sh: the payload strix's, with three lines put in (the guard at the start of payload_steps, hook_steps before the load,
 # hook_repair after the last step), then the functions
 awk '
-	$0 == "payload_steps()" { instep = 1 }
-	instep == 1 && $0 == "{" {
+	$0 == "payload_steps()" { instep = "signature" }
+	instep == "signature" && $0 == "{" {
 		print
 		print "\tif ! [ -s \"$DATA/guard.sh\" ]; then row guard fail \"$DATA/guard.sh is missing or empty\"; return 0; fi"
 		print "\t. \"$DATA/guard.sh\""
 		print "\tguard_protection || { row protection fail \"a part of the protection is not in force: nothing is loaded\"; return 0; }"
-		instep = 2
+		instep = "guarded"
 		next
 	}
 	index($0, "\trunning amdgpu-load ") == 1 { print "\thook_steps"; nload++ }
 	{ print }
 	index($0, "\trow boot-guard info ") == 1 { print "\thook_repair"; nrep++ }
-	END { if (nload != 1 || nrep != 1 || instep != 2) exit 1 }
+	END { if (nload != 1 || nrep != 1 || instep != "guarded") exit 1 }
 ' "$N/payloads/strix/run.sh" > "$P/run.sh" || die "the run.sh of the payload strix has not the three lines this expects: the kit changed; strix-protected has to be revised"
 cat "$HERE/hook-steps.sh" >> "$P/run.sh"
 sh -n "$P/run.sh" || die "the made run.sh does not parse: see hook-steps.sh"
 (cd "$N" && for f in payloads/strix-protected/payload.conf payloads/strix-protected/prefetch.sh payloads/strix-protected/run.sh; do echo "$(sha256 -q "$f")  $f"; done) > "$OUT/own.sha256"
 (cd "$N" && find . -type f | sort | while read -r f; do echo "$(sha256 -q "$f")  $f"; done) > "$OUT/kit.sha256"
+(cd "$N" && mtree -c -k type,mode,link,sha256digest -n) > "$OUT/kit.mtree"
 mv "$N" "$OUT/kit"
 echo "kit made from $C in $OUT/kit: commit.sha256 (the commit's files), own.sha256 (strix-protected), kit.sha256 (all)"

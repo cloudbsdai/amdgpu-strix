@@ -18,6 +18,18 @@
 .Nm install.sh
 .Op Fl -dry-run | Fl -uninstall | Fl -test-device
 .Sh DESCRIPTION
+Firmware commands and the boot hooks use the packaged
+.Pa gpufw
+launcher and require Python 3.9 or newer.
+Run
+.Cm pkg install -y python3
+or approve the installer prompt.
+Use
+.Cm install Fl -yes
+to approve this dependency in advance.
+The hooks never install packages.
+Uninstall needs no Python.
+.Pp
 .Nm
 sets up the amdgpu display driver on any machine with a
 Radeon 890M (Strix Point, for example the Ryzen AI 9 HX 370) running
@@ -467,6 +479,9 @@ After a dark panel the next boot is already safe; run
 only to remove the driver.
 .Cm uninstall
 removes the guard.
+It retains
+.Pa /boot/firmware/amdgpu/.gpufw.lock
+and its directory so concurrent firmware users keep locking the same inode.
 .Sh FIRMWARE
 Firmware is never part of the package.
 The manifest in the package names every file with its size and sha256, and the

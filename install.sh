@@ -1,6 +1,8 @@
 #!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
 # strix-amdgpu installer for a FreeBSD 16-CURRENT live disk (Radeon 890M).
-#   fetch -qo - URL/install.sh | sh -s -- [--dry-run | --uninstall]
+#   fetch -qo - URL/install.sh | sh -s -- [--yes] [--dry-run | --uninstall]
 # Needs root. Checks the laptop, downloads the package, verifies it, installs.
 set -u
 URL=${STRIX_URL:-@URL@}
@@ -10,17 +12,20 @@ PKG_SIZE=@PKG_SIZE@
 PKG_SHA256=@PKG_SHA256@
 PATH=$PATH:/sbin:/usr/sbin:/usr/local/sbin
 ROOT=${STRIX_ROOT:-}
+while [ "${ROOT%/}" != "$ROOT" ]; do ROOT=${ROOT%/}; done
 # the archive checks shared with the strix-amdgpu tool (tools/lib/archive.sh), inlined by the build
 @ARCHIVE_LIB@
+@PYTHON_LIB@
 fail() { echo "strix-amdgpu: $1" >&2; [ -n "${2:-}" ] && echo "next: $2" >&2; exit "${3:-1}"; }
 
-mode=install dry= testdev=
+mode=install consent= dry= testdev=
 for a; do
 	case $a in
+	--yes|-y) consent=yes ;;
 	--dry-run|-n) dry=1 ;;
 	--uninstall) mode=uninstall ;;
 	--test-device) testdev=--test-device ;;
-	-h|--help) echo "usage: fetch -qo - URL/install.sh | sh -s -- [--dry-run | --uninstall | --test-device]"; exit 0 ;;
+	-h|--help) echo "usage: fetch -qo - URL/install.sh | sh -s -- [--yes] [--dry-run | --uninstall | --test-device]"; exit 0 ;;
 	*) fail "unknown option $a" "use --dry-run, --uninstall or --test-device" 2 ;;
 	esac
 done
@@ -39,6 +44,8 @@ printf '%s\n' "$pci" | grep -Eq 'class=0x03[0-9a-f]{4}.*vendor=0x1002' ||
 	fail "no AMD GPU found; this installer is for machines with a Radeon 890M (Strix Point)" "nothing to do on this machine" 3
 
 case $URL in https://*|file://*) ;; *) fail "STRIX_URL must start with https:// or file://" "unset STRIX_URL" 2 ;; esac
+case $ROOT in *[!A-Za-z0-9._/+-]*|-*) fail "unsafe STRIX_ROOT" "use a plain directory path" 2 ;; esac
+require_python "$ROOT" "$mode" "$dry" "$consent" || exit 3
 W=$(mktemp -d "${TMPDIR:-/var/tmp}/strix-install.XXXXXX") || fail "cannot create a work directory" "set TMPDIR to a writable directory"
 trap 'rm -rf "$W"' EXIT INT TERM HUP
 

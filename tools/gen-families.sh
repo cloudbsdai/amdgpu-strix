@@ -94,6 +94,9 @@ check_basis() {
 		;;
 	inferred)
 		[ -z "$device" ] || die "$id: Mesa device table names $device; check the seed instead of inferring it"
+		pinned=$(awk -v id="$id" '$1=="chip" {match_id=0} $1=="id" && $2==id {match_id=1}
+		    match_id && $1=="ip" {for(i=2;i<=NF;i++) if ($i ~ /^gc=/) print substr($i,4)}' "${STRIX_DEVICE_MANIFEST:-$here/../firmware/devices.manifest}")
+		[ -z "$pinned" ] || [ "$gc" = "$pinned" ] || die "$id: manifest GC $pinned differs from $gc"
 		printf '%s\n' "gen-families: $id $chip: inferred PCI/chip association (no Mesa device table entry)" >&2
 		;;
 	*) die "$id: bad basis $basis" ;;

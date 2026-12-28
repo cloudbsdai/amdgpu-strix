@@ -16,7 +16,7 @@ check() { # check NAME COMMAND...
 	n=$1; shift
 	if "$@" >/dev/null 2>&1; then ok "$n"; else bad "$n"; fi
 }
-GPUFW="python3 -I -B $root/tools/gpufw"
+GPUFW="$root/tools/gpufw"
 # what the line manifest of the amdgpu package says about itself; gpufw has no defaults for these
 CONVERT_OPTS="--vendor amd --package strix-amdgpu --install-dir amdgpu"
 PY="python3 -I -B"
@@ -26,7 +26,7 @@ export FAKE_SRC=$FIX/src
 FETCHER=$here/providers/gpufw-fetch.fake.sh
 chmod +x "$FETCHER"
 MAN=$FIX/manifest.json
-$PY "$here/py/gpufw_edges.py" "$root/tools/gpufw" "$W" || fail=1
+$PY "$here/py/gpufw_edges.py" "$root/tools/gpufw.py" "$W" || fail=1
 for format in json jsonl; do
 	$PY "$here/py/gpufw_reasons.py" "$root" "$FIX" "$format" && ok "all-reasons-$format" || bad "all-reasons-$format"
 done
@@ -303,7 +303,7 @@ $GPUFW --manifest "$MAN" --root "$W/r" --from "$W/lk" fetch --set strix --json >
 
 # ---- the default fetcher tells a 404 from a failure --------------------------------------------
 LIMITS=$W/limits.out
-$PY "$here/py/gpufw_limits_unit.py" "$root/tools/gpufw" "$MAN" "$FIX/src" >"$LIMITS" 2>&1; rc=$?
+$PY "$here/py/gpufw_limits_unit.py" "$root/tools/gpufw.py" "$MAN" "$FIX/src" >"$LIMITS" 2>&1; rc=$?
 [ $rc -eq 0 ] && ok limits-unit-passes || bad "limits-unit-passes $(grep '^FAIL' "$LIMITS" | head -3)"
 for n in "the fetch program is the absolute one, not the one on PATH" "a 404 from fetch(1) is source-missing" "a refused connection is fetch-failed" \
 	"a transfer failure stops the fetch: the fetcher ran once" "the total time limit stops the fetch after the file in progress" \
@@ -342,7 +342,7 @@ $GPUFW convert $CONVERT_OPTS "$W/badsize.manifest" >"$W/o" 2>&1; rc=$?
 [ $rc -eq 1 ] && grep -q 'bad-manifest' "$W/o" && ok convert-bad-size-named || bad "convert-bad-size-named $rc"
 
 # ---- run for another user (doas): the caller cannot steer a root run ---------------------------------
-$PY "$here/py/gpufw_delegated.py" "$root/tools/gpufw" "$W" >"$W/o" 2>&1; rc=$?
+$PY "$here/py/gpufw_delegated.py" "$root/tools/gpufw.py" "$W" >"$W/o" 2>&1; rc=$?
 [ $rc -eq 0 ] && ok delegated-root-refuses-caller-options || bad "delegated-root-refuses-caller-options: $(cat "$W/o")"
 
 # ---- the captured samples are what the tool prints, and they validate -------------------------------
@@ -393,16 +393,25 @@ $GPUFW convert "$root/firmware/devices.manifest" >"$W/cv0.json" 2>"$W/cv0.err"; 
 if [ $rc -eq 2 ] && grep -q -- "--vendor" "$W/cv0.err" && [ ! -s "$W/cv0.json" ]; then ok convert-needs-its-vendor-package-and-install-dir; else bad "convert-needs-its-vendor-package-and-install-dir $rc"; fi
 # one manifest per provider: <prefix>/share/gpufw/manifests/<provider>.json, found beside the tool by the path it
 # was run as (a link is not resolved), the fixed installed directory in a checkout
-rm -rf "$W/pfx"; mkdir -p "$W/pfx/sbin" "$W/pfx/share/gpufw/manifests"; cp "$root/tools/gpufw" "$W/pfx/sbin/gpufw"; cp "$MAN" "$W/pfx/share/gpufw/manifests/fixture.json"
-env -u GPUFW_MANIFEST $PY "$W/pfx/sbin/gpufw" --root "$W/pfx/r" list >"$W/pfx/o" 2>&1; rc=$?
+rm -rf "$W/pfx"
+mkdir -p "$W/pfx/sbin" "$W/pfx/share/gpufw/manifests"
+mkdir -p "$W/pfx/libexec"
+cp -R "$root/tools/gpufwlib" "$root/tools/gpufw.py" "$root/tools/lib/python.sh" "$W/pfx/libexec/"
+cp "$root/tools/gpufw" "$W/pfx/sbin/gpufw"
+cp "$MAN" "$W/pfx/share/gpufw/manifests/fixture.json"
+env -u GPUFW_MANIFEST "$W/pfx/sbin/gpufw" --root "$W/pfx/r" list >"$W/pfx/o" 2>&1; rc=$?
 if [ $rc -eq 0 ] && grep -q gc_a.bin "$W/pfx/o"; then ok default-manifest-is-beside-the-tool; else bad "default-manifest-is-beside-the-tool $rc"; fi
 rm -rf "$W/lnk"; mkdir -p "$W/lnk/sbin" "$W/lnk/share/gpufw/manifests"; ln -s "$W/pfx/sbin/gpufw" "$W/lnk/sbin/gpufw"; cp "$MAN" "$W/lnk/share/gpufw/manifests/fixture.json"
 printf 'not a manifest' > "$W/pfx/share/gpufw/manifests/fixture.json"
-env -u GPUFW_MANIFEST $PY "$W/lnk/sbin/gpufw" --root "$W/lnk/r" list >"$W/lnk/o" 2>&1; rc=$?
+env -u GPUFW_MANIFEST "$W/lnk/sbin/gpufw" --root "$W/lnk/r" list >"$W/lnk/o" 2>&1; rc=$?
 if [ $rc -eq 0 ] && grep -q gc_a.bin "$W/lnk/o"; then ok default-manifest-follows-the-path-run-by; else bad "default-manifest-follows-the-path-run-by $rc"; fi
-rm -rf "$W/co"; mkdir -p "$W/co"; cp "$root/tools/gpufw" "$W/co/gpufw"
+rm -rf "$W/co"
+mkdir -p "$W/co/lib"
+cp "$root/tools/lib/python.sh" "$W/co/lib/"
+cp -R "$root/tools/gpufwlib" "$root/tools/gpufw.py" "$W/co/"
+cp "$root/tools/gpufw" "$W/co/gpufw"
 if [ -d /usr/local/share/gpufw/manifests ]; then ok "checkout-uses-the-fixed-directory (skipped: this host has one)"; else
-	env -u GPUFW_MANIFEST $PY "$W/co/gpufw" list >"$W/co/o" 2>&1; rc=$?
+	env -u GPUFW_MANIFEST "$W/co/gpufw" list >"$W/co/o" 2>&1; rc=$?
 	if [ $rc -eq 3 ] && grep -q "/usr/local/share/gpufw/manifests" "$W/co/o"; then ok checkout-uses-the-fixed-directory; else bad "checkout-uses-the-fixed-directory $rc"; fi
 fi
 # several providers: a device, a provider name or --manifest chooses; nothing to choose by is a usage error
@@ -434,7 +443,7 @@ gp2 --id 8086:ffff list >"$W/o" 2>&1; rc=$?
 if [ $rc -eq 2 ] && grep -q "no-set" "$W/o"; then ok device-in-no-provider-is-no-set; else bad "device-in-no-provider-is-no-set $rc"; fi
 $GPUFW --manifests "$W/prov" --manifest "$MAN" --root "$W/r" list >/dev/null 2>&1; [ $? -eq 0 ] && ok manifest-option-still-names-one-file || bad manifest-option-still-names-one-file
 # gpufw holds nothing of any one vendor: no AMD id, name or directory in the tool
-if grep -nEi '1002|150e|amd|strix' "$root/tools/gpufw" | grep -q .; then bad "gpufw-names-no-vendor: $(grep -nEi '1002|150e|amd|strix' "$root/tools/gpufw" | head -3)"; else ok gpufw-names-no-vendor; fi
+if grep -nEi '1002|150e|amd|strix|intel' "$root/tools/gpufw" "$root/tools/gpufw.py" "$root"/tools/gpufwlib/*.py "$root/schema/gpufw-manifest-1.schema.json" | grep -q .; then bad "gpufw-names-no-vendor: $(grep -nEi '1002|150e|amd|strix|intel' "$root/tools/gpufw" "$root/tools/gpufw.py" "$root"/tools/gpufwlib/*.py "$root/schema/gpufw-manifest-1.schema.json" | head -3)"; else ok gpufw-names-no-vendor; fi
 # an install directory that is a plain file: its files are missing, not "bad"
 newroot; : > "$W/r/amdgpu"
 gp "$W/r" verify --set strix --json >"$W/nd.json" 2>/dev/null; rc=$?

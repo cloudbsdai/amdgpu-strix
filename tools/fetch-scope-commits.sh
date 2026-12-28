@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
 #
 # fetch-scope-commits.sh - list upstream Linux commit subjects that touch the
 # Strix-relevant amdgpu paths, in a date window.
@@ -23,7 +25,6 @@
 # fails the old file is left untouched and the tool exits nonzero.
 #
 # SPDX-License-Identifier: BSD-2-Clause
-# Copyright (c) 2026 REVYTECH, Inc.
 
 set -eu
 

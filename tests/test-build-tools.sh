@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
 # test-build-tools.sh - positive and negative tests for kmod-symbols.sh, strix-objects.sh and summarize-build-log.sh.
 # Positive cases feed each tool good input and require success; negative
 # cases drive it into an error and require the documented status.

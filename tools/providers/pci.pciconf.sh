@@ -1,3 +1,5 @@
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
 # shellcheck shell=sh
 # pci provider: the live bus. pci_list prints "VENDOR DEVICE CLASS SUBVENDOR SUBDEVICE" (lowercase
 # hex, no 0x; the subsystem is 0000 0000 when pciconf shows none) for every device; the gate resolves the GPU from this each time.

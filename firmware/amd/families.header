@@ -1,0 +1,11 @@
+# The AMD display devices this package knows by name. Validate and generate the table with
+# tools/gen-families.sh. The pinned Mesa checkout supplies named devices and compiler targets.
+# mesa-revision 5fed6e6940317a729e963e1db7adc0221aa16adc
+#   id VENDOR:DEVICE chip KEY status supported|test|recognized gc GC|unknown basis BASIS [mesa CHIP_SYMBOL]
+# status: supported and test have pinned firmware in devices.manifest; recognized has no pinned set.
+# basis: mesa-device-table verifies the PCI ID, Mesa chip symbol and hardware GC discovery version.
+# inferred means the pinned Mesa table has no entry for the PCI ID. pci.ids gives the product name.
+# A Mesa gfx target is a compiler target, not proof of the hardware GC revision.
+# Navi 44's GC comes from devices.manifest. Strix Halo and Krackan1 GC candidates use the
+# Mesa target and matching firmware names. Phoenix2 shares gfx1103 with Phoenix1, so
+# keep its hardware GC unknown until verified by IP discovery.

@@ -14,4 +14,4 @@ if [ -n "${DOAS_USER:-}" ]; then
 		esac
 	done
 fi
-exec python3 -I -B "$STRIX_GPUFW_REAL" "$@"
+exec "$STRIX_GPUFW_REAL" "$@"

@@ -1,0 +1,14 @@
+# strix-amdgpu device and firmware manifest. The only authority for what is
+# supported and installed; it names files and hashes, never contains firmware.
+# The revision, fwsource, file and optional lines are written by tools/gen-manifest.sh
+# from the real files at the pinned upstream revision, never by hand. IDs are resolved
+# from the live PCI list; no bus address appears anywhere.
+manifest 1
+revision 139d861f488ee40fdcdf812927dca8463fdee5af
+fwsource commit 139d861f488ee40fdcdf812927dca8463fdee5af
+fwsource url https://gitlab.com/kernel-firmware/linux-firmware/-/raw/@COMMIT@/amdgpu/@NAME@
+
+# families: the shared base; chips decorate it with their own flags
+family gfx11 dc-fp mes-fw sdma6 psp-fw
+family gfx12 dc-fp mes-fw sdma7 psp-fw
+# product chips come first in the table

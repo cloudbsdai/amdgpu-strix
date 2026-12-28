@@ -2,7 +2,7 @@
 # strix-amdgpu shared functions (sourced by sbin/strix-amdgpu).
 # SPDX-License-Identifier: BSD-2-Clause
 
-PATH=$PATH:/sbin:/usr/sbin:/usr/local/sbin:/usr/local/bin
+PATH=$PATH:/sbin:/usr/sbin:/usr/local/sbin
 export PATH
 
 # Exit codes: 1 error, 2 usage, 3 refused (hardware, kernel, not root),
@@ -104,7 +104,7 @@ tune_table_ok() {
 	rt_table_ok || return 1
 	for _c in $(tbl_chips); do
 		_first_rows=$(tune_first "$_c")
-		[ -n "$_first_rows" ] || { TUNE_WHY="chip $_c has no row for first-light values"; return 3; }
+		[ -n "$_first_rows" ] || { TUNE_WHY="chip $_c has no row for first-light values"; return "$EXIT_REFUSED"; }
 		while read -r _n _v; do
 			tune_check "$_n" "$_v" || { TUNE_WHY="first-light value for $_c fails the table: $TUNE_WHY"; return 1; }
 		done <<ROWS
